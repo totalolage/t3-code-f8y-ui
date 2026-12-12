@@ -73,8 +73,11 @@ async function verifiedOrigin(host: string, coldStart: boolean) {
       signal: AbortSignal.timeout(coldStart ? 2000 : 10000),
     }).catch(() => null);
     if (!descriptor || [408, 502, 503, 504].includes(descriptor.status)) continue;
-    if (!descriptor.ok || (await descriptor.json())?.environmentId !== host)
-      throw new Error("Wrong local server");
+    if (!descriptor.ok) throw new Error("Wrong local server");
+    // A cold server can disconnect after headers. Only transport failures are retryable.
+    const body = await descriptor.text().catch(() => null);
+    if (body === null) continue;
+    if (JSON.parse(body)?.environmentId !== host) throw new Error("Wrong local server");
     if (primaryOrigin() === origin) return origin;
   }
   throw new Error("Local server unavailable");

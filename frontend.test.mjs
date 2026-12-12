@@ -198,3 +198,42 @@ test("a lost activation response never repeats the POST automatically", async ()
   await assert.rejects(context.request("activate", "1.0.2"), /Workflows/);
   assert.equal(posts.length, 1);
 });
+
+test("activation retries a reset after headers without entering old main", async () => {
+  const { context, posts, reloads } = renderer({ currentVersion: "1.0.2" });
+  const fetch = context.fetch;
+  let probes = 0, entered = false;
+  context.fetch = async (url, options) => {
+    if (url.endsWith("/.well-known/t3/environment") && ++probes === 1) {
+      return new Response(new ReadableStream({
+        start(controller) { controller.error(new TypeError("connection reset")); },
+      }));
+    }
+    return fetch(url, options);
+  };
+  void context.beforeMain().then(() => { entered = true; });
+  for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(entered, false);
+  assert.equal(probes, 2);
+  assert.equal(posts.length, 1);
+  assert.equal(reloads(), 1);
+});
+
+test("a changed primary origin must pass its own identity check before delivery", async () => {
+  const { context, posts } = renderer();
+  let primary = "http://127.0.0.1:8080";
+  context.window.desktopBridge.getLocalEnvironmentBootstraps = () => [
+    { id: "primary", httpBaseUrl: primary },
+  ];
+  const fetch = context.fetch;
+  const probes = [];
+  context.fetch = async (url, options) => {
+    if (options.body) return fetch(url, options);
+    probes.push(new URL(url).port);
+    primary = "http://127.0.0.1:8081";
+    return Response.json({ environmentId: probes.length === 1 ? "here" : "other" });
+  };
+  await assert.rejects(context.request("activate", "1.0.2"), /Wrong local server/);
+  assert.deepEqual(probes, ["8080", "8081"]);
+  assert.equal(posts.length, 0);
+});
