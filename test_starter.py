@@ -26,11 +26,25 @@ class Updates(unittest.TestCase):
         vp = self.root / "vp"
         vp.write_text("""#!/bin/sh
 set -eu
-if [ "$1" = build ]; then
+test "$1" = i
+mkdir -p node_modules/.bin
+cat >node_modules/.bin/vp <<'LOCAL'
+#!/bin/sh
+set -eu
+test "$(command -v vp)" = "$0"
+if [ "$1" = run ]; then
+  test "$2" = check
+  touch node_modules/checked
+elif [ "$1" = build ]; then
+  test -f ../../node_modules/checked
   mkdir -p dist/assets
   echo '<head><script src="/assets/main.js"></script></head>' >dist/index.html
   echo '"frontend-version:'"$APP_VERSION"'"' >dist/assets/main.js
+else
+  exit 1
 fi
+LOCAL
+chmod +x node_modules/.bin/vp
 """)
         vp.chmod(0o700)
         st.save(
@@ -49,7 +63,7 @@ fi
         self.git("init", "-b", "custom")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "user.name", "Test")
-        (self.repo / ".gitignore").write_text("dist/\n")
+        (self.repo / ".gitignore").write_text("dist/\nnode_modules/\n")
         self.write("bootstrap.ts", "stock")
         base = self.commit("base")
         self.git("tag", "v1.0.0")
@@ -137,6 +151,15 @@ fi
         self.assertNotEqual(self.app.snapshot()["branch"], "custom")
         with self.assertRaisesRegex(ValueError, "compatible"):
             self.app.local("rollback")
+
+    def test_resumed_build_requires_checkout_cli(self):
+        req = self.req()
+        self.steps(req, ["resolve", "rebase", "check"])
+        key = st.read(self.root / ("run-" + req["id"]))["key"]
+        tree = Path(st.read(self.root / ("job-" + key))["tree"])
+        (tree / "node_modules/.bin/vp").unlink()
+        with self.assertRaisesRegex(ValueError, "node_modules/.bin/vp"):
+            self.steps(req, ["build"])
 
     def test_interrupt_and_corruption(self):
         req = self.req()

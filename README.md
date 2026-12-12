@@ -6,7 +6,7 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 ## Prerequisites
 
-- Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and [Vite+](https://viteplus.dev/guide/). Use Node 24 for the renderer tests. Make `pnpm@12.26.0` available on PATH if Vite+ cannot find it. The release pins the package manager.
+- Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and Node.js with npm. Select Node 26.14.0 for the initial v0.1.16 checkout. For later releases check the target’s Node and package manager pins.
 - Start with a disposable stock v0.1.16 desktop profile and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.
 - Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the starter clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
 
@@ -17,6 +17,14 @@ Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` di
 ```sh
 git clone https://github.com/totalolage/t3-frontend-starter.git
 cd t3-frontend-starter
+
+# Use a persistent tools directory outside the starter and the fork.
+export TOOLS="$HOME/.local/share/t3-frontend-tools"
+npm install --prefix "$TOOLS" vite-plus@1.10.0 pnpm@12.26.0
+export PATH="$TOOLS/node_modules/.bin:$PATH"
+node --version  # v26.14.0
+pnpm --version  # 12.26.0
+
 python3 -m unittest
 node --test frontend.test.mjs
 
@@ -27,7 +35,11 @@ python3 starter.py "$FORK" workflow "$PROFILE/workflows"
 python3 starter.py "$FORK" publish
 ```
 
-With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. It runs `vp i`, `vp run check` and `APP_VERSION=<version> vp build` in the web package for the last command. No backend URL overrides are passed. Future targets must have a corresponding official stable or nightly tag. Missing tags, mismatched hosts and failed checks stop the operation.
+With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. The saved bootstrap `vp` runs only `vp i`. The helper then uses the worktree’s `node_modules/.bin/vp` for `run check` at the repository root and `APP_VERSION=<version> vp build` in `apps/web`. It also puts that local bin directory first on PATH for nested commands. The v0.1.16 workspace pins Vite+ 1.9.0. Running a global 1.10.0 build directly can fail with a mismatched `vite-plus-core`.
+
+If a previous build stopped at that version mismatch, update the starter clone with `git pull --ff-only` and rerun `python3 starter.py "$FORK" publish` or resume the failed build step in Workflows. The helper uses the CLI already installed in that worktree. Keep the saved bootstrap tools available for future installs.
+
+No backend URL overrides are passed. Future targets must have a corresponding official stable or nightly tag. Missing tags, mismatched hosts and failed checks stop the operation.
 
 1. Choose **View → Use Custom Frontend…** and select the absolute path printed for `$FORK/live`. Only this folder should be trusted by the desktop.
 2. Get the **frontend-v1** hook path from `t3 workflow hooks --base-dir "$PROFILE"`. Treat the entire path as a secret. Avoid terminal logs, screen sharing and shell history. For example, on Wayland, copy only this path directly to the clipboard.

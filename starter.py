@@ -258,11 +258,12 @@ class Installation:
             and not self.git("status", "--porcelain", cwd=tree),
             "Candidate source changed",
         )
-        vp = self.config["vp"]
+        local_bin = tree / "node_modules/.bin"
+        local_vp = local_bin / "vp"
 
         def run(cwd, *args, **env):
             subprocess.run(
-                [vp, *args],
+                args,
                 cwd=cwd,
                 env={**self.env, **env},
                 stdout=sys.stderr,
@@ -271,10 +272,18 @@ class Installation:
             )
 
         if phase == "check":
-            run(tree, "i")
-            run(tree, "run", "check")
-        if phase == "build":
-            run(web, "build", APP_VERSION=job["target"])
+            run(tree, self.config["vp"], "i")
+        if phase in ("check", "build"):
+            # The bootstrap CLI can require a different core than this release pins.
+            require(
+                local_vp.is_file() and os.access(local_vp, os.X_OK),
+                "Missing executable node_modules/.bin/vp after installation",
+            )
+            env_path = str(local_bin) + os.pathsep + self.env["PATH"]
+            if phase == "check":
+                run(tree, local_vp, "run", "check", PATH=env_path)
+                return {}
+            run(web, local_vp, "build", APP_VERSION=job["target"], PATH=env_path)
             validate(web / "dist", job["target"])
             return {"digest": digest(web / "dist")}
         if phase == "verify":
