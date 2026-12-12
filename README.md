@@ -1,24 +1,30 @@
-# T3 frontend starter
+# T3 Code Living Front-end
 
 Build a personal web frontend for stock T3 Code on Linux. Register its production folder once. The existing web bootstrap checks the desktop version before loading the app. A local T3 workflow prepares a matching build before restart and activates it only when that desktop is running.
 
-This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). The starter contains a web patch and build tooling. It downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
+This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. It downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
 ## Prerequisites
 
 - Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and Node.js with npm. Select Node 26.14.0 for the initial v0.1.16 checkout. For later releases check the target’s Node and package manager pins.
 - Start with a disposable stock v0.1.16 desktop profile and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.
-- Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the starter clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
+- Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the project clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
 
 ## Install
+
+If you cloned this project under its previous name, keep the directory in place so installed workflows can still find the helper. Update the remote from inside that clone.
+
+```sh
+git remote set-url origin https://github.com/totalolage/t3-code-living-frontend.git
+```
 
 Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` directory must contain `environment-id`. Choose a new directory for `FORK` outside the clone and the profile.
 
 ```sh
-git clone https://github.com/totalolage/t3-frontend-starter.git
-cd t3-frontend-starter
+git clone https://github.com/totalolage/t3-code-living-frontend.git
+cd t3-code-living-frontend
 
-# Use a persistent tools directory outside the starter and the fork.
+# Use a persistent tools directory outside the project and the fork.
 export TOOLS="$HOME/.local/share/t3-frontend-tools"
 npm install --prefix "$TOOLS" vite-plus@1.10.0 pnpm@12.26.0
 export PATH="$TOOLS/node_modules/.bin:$PATH"
@@ -37,7 +43,7 @@ python3 starter.py "$FORK" publish
 
 With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. The saved bootstrap `vp` runs only `vp i`. The helper then uses the worktree’s `node_modules/.bin/vp` for `run check` at the repository root and `APP_VERSION=<version> vp build` in `apps/web`. It also puts that local bin directory first on PATH for nested commands. The v0.1.16 workspace pins Vite+ 1.9.0. Running a global 1.10.0 build directly can fail with a mismatched `vite-plus-core`.
 
-If a previous build stopped at that version mismatch, update the starter clone with `git pull --ff-only` and rerun `python3 starter.py "$FORK" publish` or resume the failed build step in Workflows. The helper uses the CLI already installed in that worktree. Keep the saved bootstrap tools available for future installs.
+If a previous build stopped at that version mismatch, update the project clone with `git pull --ff-only` and rerun `python3 starter.py "$FORK" publish` or resume the failed build step in Workflows. The helper uses the CLI already installed in that worktree. Keep the saved bootstrap tools available for future installs.
 
 No backend URL overrides are passed. Future targets must have a corresponding official stable or nightly tag. Missing tags, mismatched hosts and failed checks stop the operation.
 
@@ -69,9 +75,9 @@ Use the regular sidebar, Settings or track switch action. Coordinated updates fi
 
 During preparation, confirm the live index stays unchanged and the current UI can still open new views. After restart the old bootstrap waits if versions differ. During a cold launch it retries local discovery at 1.5-second intervals for up to 21 probes, each with a two-second timeout. It rejects a wrong environment or non-loopback origin and never automatically repeats a webhook POST. The native updater can replace a download, and native menus or recovery can bypass frontend preparation. The actual host decides the target. Activation rechecks the server PID, version, source and live generation, then exchanges complete directories. The desktop watches the index. If the event is missed, a changed marker permits one explicit reload. Check the version, thread hash, local connection, customization and health run again.
 
-### Update a fork created with starter a5ef59c
+### Update a fork created at a5ef59c
 
-Pulling the starter updates the Python helper immediately. The web bootstrap also lives in your customization history. To bring the cold-start fix into an existing fork, start with both checkouts clean. From the starter clone, apply just the renderer change on top of the current approved branch.
+Pulling this repository updates the Python helper immediately. The web bootstrap also lives in your customization history. To bring the cold-start fix into an existing fork, start with both checkouts clean. From the project clone, apply just the renderer change on top of the current approved branch.
 
 ```sh
 git pull --ff-only

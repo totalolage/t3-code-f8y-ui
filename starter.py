@@ -100,8 +100,8 @@ class Installation:
             "LANG": "C.UTF-8",
             "CI": "true",
             "GIT_TERMINAL_PROMPT": "0",
-            "GIT_COMMITTER_NAME": "Frontend Starter",
-            "GIT_COMMITTER_EMAIL": "starter@example.invalid",
+            "GIT_COMMITTER_NAME": "T3 Code Living Front-end",
+            "GIT_COMMITTER_EMAIL": "living-frontend@example.invalid",
         }
 
     def command(self, cwd, *args, **env):
@@ -500,9 +500,9 @@ class Installation:
                 self.git("add", "apps/web/src")
                 self.git(
                     "-c",
-                    "user.name=Frontend Starter",
+                    "user.name=T3 Code Living Front-end",
                     "-c",
-                    "user.email=starter@example.invalid",
+                    "user.email=living-frontend@example.invalid",
                     "commit",
                     "-m",
                     "Integrate the local frontend workflow",
