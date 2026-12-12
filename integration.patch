@@ -1,0 +1,207 @@
+diff --git a/apps/web/src/bootstrap.ts b/apps/web/src/bootstrap.ts
+index bb68a57a..54a5b5fa 100644
+--- a/apps/web/src/bootstrap.ts
++++ b/apps/web/src/bootstrap.ts
+@@ -11,7 +11,9 @@ for (const name of ["dispose", "asyncDispose"] as const) {
+ }
+ 
+ // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
+-export const boot = import("./main")
++import { beforeMain } from "./fork";
++export const boot = beforeMain()
++  .then(() => import("./main"))
+   .then(({ startup }) => startup)
+   .catch((error: unknown) => {
+     if (!chunkLoadState.reloadScheduled) showBootError(error);
+diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
+index ad7a5432..0428fbf9 100644
+--- a/apps/web/src/components/desktopUpdate.logic.ts
++++ b/apps/web/src/components/desktopUpdate.logic.ts
+@@ -1,3 +1,4 @@
++import { prepare } from "../fork";
+ import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
+ import type {
+   DesktopBridge,
+@@ -246,7 +247,7 @@ export async function installDesktopUpdate(
+     if (awaitingFailure && state.errorContext === "install") reportFailure(state);
+   });
+   try {
+-    const result = await bridge.installUpdate(expectedVersion);
++    const result = await bridge.installUpdate(await prepare(expectedVersion));
+     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
+       return result;
+     }
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index f6fa7382..809c8f62 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -267,7 +267,7 @@ function AboutVersionSection() {
+         setIsUpdateActionPending(false);
+         return;
+       }
+-      void installDesktopUpdate(bridge)
++      void installDesktopUpdate(bridge, updateState?.downloadedVersion ?? undefined)
+         .then((result) => {
+           const actionError = getDesktopUpdateActionError(result);
+           if (!actionError) return;
+diff --git a/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx b/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
+index 7ed72cfa..f7558db3 100644
+--- a/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
++++ b/apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx
+@@ -161,10 +161,11 @@ function SwitchPlan({
+                   }
+                 : {}),
+               // Install only a build the database check covers, pinned so nothing replaces it.
+-              installLocal: async (reportError) => {
++              installLocal: async (reportError, pinned) => {
+                 const { downloadedVersion } = await bridge.getUpdateState();
+                 if (
+                   downloadedVersion === null ||
++                  (pinned !== undefined && downloadedVersion !== pinned) ||
+                   !acceptsTrackSwitchRelease(downloadedVersion, release.channel, release.version)
+                 ) {
+                   reportError(
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+index bf95ddc2..a26a3257 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+@@ -239,7 +239,11 @@ function SidebarUpdateControl() {
+   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
+   const isDownloading = state?.status === "downloading";
+   const localUpdateVersion =
+-    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
++    state && action === "download"
++      ? state.availableVersion
++      : state && action !== "none"
++        ? getDesktopUpdateDownloadedVersion(state)
++        : null;
+   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
+   const checkProviderUpdates = useCheckProviderUpdates();
+   const runsEverything = everything.hasUpdates && !isDownloading;
+@@ -348,7 +352,9 @@ function SidebarUpdateControl() {
+         setIsActionPending(false);
+         return;
+       }
+-      void installLocalUpdate(bridge).finally(() => setIsActionPending(false));
++      void installLocalUpdate(bridge, undefined, localUpdateVersion ?? undefined).finally(() =>
++        setIsActionPending(false),
++      );
+       return;
+     }
+ 
+@@ -399,7 +405,10 @@ function SidebarUpdateControl() {
+             }
+           : {}),
+         ...(bridge && action !== "none"
+-          ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
++          ? {
++              installLocal: (reportError, pinned) =>
++                installLocalUpdate(bridge, reportError, pinned),
++            }
+           : {}),
+       }),
+     );
+@@ -480,7 +489,13 @@ function SidebarUpdateControl() {
+                       failures: [],
+                       restarting: [],
+                     });
+-                    if (!(await installLocalUpdate(window.desktopBridge!))) {
++                    if (
++                      !(await installLocalUpdate(
++                        window.desktopBridge!,
++                        undefined,
++                        localUpdateVersion ?? undefined,
++                      ))
++                    ) {
+                       clearSavedUpdateEverythingResult();
+                     }
+                   },
+diff --git a/apps/web/src/components/sidebar/useUpdateEverything.ts b/apps/web/src/components/sidebar/useUpdateEverything.ts
+index 22f56292..c1e703ba 100644
+--- a/apps/web/src/components/sidebar/useUpdateEverything.ts
++++ b/apps/web/src/components/sidebar/useUpdateEverything.ts
+@@ -1,7 +1,12 @@
++import { installed, prepare } from "../../fork";
+ import { msg, useMessages } from "gt-react";
+ import { useAtomValue } from "@effect/atom-react";
+ import { connectionErrorText } from "@t3tools/client-runtime/connection";
+-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
++import {
++  acceptsTrackSwitchRelease,
++  cliReleaseChannelOf,
++  desktopUpdateChannelOf,
++} from "@t3tools/shared/cliRelease";
+ import * as AsyncResult from "effect/reactivity/AsyncResult";
+ import { Atom } from "effect/reactivity";
+ 
+@@ -132,7 +137,7 @@ export function useUpdateEverything(
+       installLocal,
+     }: {
+       downloadLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
+-      installLocal?: (reportError: ReportLocalUpdateError) => Promise<boolean>;
++      installLocal?: (reportError: ReportLocalUpdateError, pinned?: string) => Promise<boolean>;
+     }) => {
+       const localFailures: Array<string> = [];
+       const reportLocalError: ReportLocalUpdateError = (title, description) => {
+@@ -178,8 +183,24 @@ export function useUpdateEverything(
+       const providerFailures = new Map<UpdateRunMachine["environmentId"], string>();
+       const finishedServers: Array<{ label: string; outcome: ServerUpdateOutcome }> = [];
+       try {
++        let pinned: string | undefined;
++        if (installLocal && installed()) {
++          if (downloadLocal && !(await downloadLocal(reportLocalError)))
++            throw new Error(localFailures.join(" "));
++
++          pinned = await prepare(channelSwitch ? undefined : (localVersion ?? undefined));
++          if (
++            channelSwitch &&
++            (!pinned ||
++              !acceptsTrackSwitchRelease(pinned, channelSwitch.channel, channelSwitch.version))
++          )
++            throw new Error("Track download changed.");
++        }
++        const remainingDownload = pinned ? undefined : downloadLocal;
+         const outcome = await runUpdateEverything({
+-          ...(downloadLocal ? { downloadLocal: () => downloadLocal(reportLocalError) } : {}),
++          ...(remainingDownload
++            ? { downloadLocal: () => remainingDownload(reportLocalError) }
++            : {}),
+           updateProviders: async () => {
+             const runs = await providers.updateAll({ quiet: true });
+             const outcomes = runs.map((run) => {
+@@ -274,7 +295,7 @@ export function useUpdateEverything(
+               (run) => run && { ...run, phase: "installing", restartAt: null },
+             );
+             saveUpdateEverythingResult({ ...result(finishedServers), localVersion });
+-            if (await installLocal(reportLocalError)) return;
++            if (await installLocal(reportLocalError, pinned)) return;
+             clearSavedUpdateEverythingResult();
+           }
+         }
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index c447d6c9..3d75dac4 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -20,6 +20,14 @@ const router = startAppServices();
+ const cloudConfig = resolveCloudPublicConfig();
+ const { clerkPublishableKey } = cloudConfig;
+ 
++import { mounted } from "./fork";
++function FrontendHealth() {
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Notify the local workflow only after React commits the root.
++  React.useEffect(() => {
++    void mounted().catch(() => undefined);
++  }, []);
++  return null;
++}
+ const app = <AppRoot router={router} />;
+ 
+ // Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
+@@ -49,6 +57,7 @@ export const startup = Promise.all([
+     if (chunkLoadState.reloadScheduled) return;
+     ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+       <React.StrictMode>
++        <FrontendHealth />
+         {ManagedAuthShell && clerkPublishableKey ? (
+           <ManagedAuthShell publishableKey={clerkPublishableKey}>{app}</ManagedAuthShell>
+         ) : (

@@ -1,0 +1,589 @@
+"""Private per-installation state for the stock desktop frontend workflow."""
+
+import ctypes
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+UPSTREAM = "https://github.com/pingdotgg/t3code.git"
+FIRST = "0.1.16"
+PIN = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
+RECIPE = 1
+STEPS = ["resolve", "rebase", "check", "build", "verify"]
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def save(path, data):
+    tmp = path.with_name("." + uuid.uuid4().hex)
+    tmp.write_text(json.dumps(data, sort_keys=True))
+    tmp.replace(path)
+
+
+def release(value):
+    require(
+        re.fullmatch(
+            r"[0-9]{1,8}(?:\.[0-9]{1,8}){2}(?:-nightly\.[0-9]{8}\.[0-9]{1,12})?", value
+        ),
+        "Invalid release",
+    )
+    return value
+
+
+def digest(root):
+    h = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        require(not path.is_symlink(), "Unexpected symlink")
+        if path.is_file() and path != root / "frontend-progress.json":
+            h.update(os.fsencode(path.relative_to(root)) + b"\0")
+            with path.open("rb") as stream:
+                h.update(hashlib.file_digest(stream, "sha256").digest())
+    return h.hexdigest()
+
+
+def exchange(left, right):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.renameat2(-100, os.fsencode(left), -100, os.fsencode(right), 2):
+        raise OSError(ctypes.get_errno(), "Atomic directory exchange failed")
+
+
+def validate(root, target):
+    index = (root / "index.html").read_text()
+    entries = re.findall(r'<script[^>]+src="([^"]+)"', index)
+    require(entries, "Missing entry")
+    for path in entries + re.findall(r'href="(/assets/[^"]+)"', index):
+        require(
+            path.startswith("/assets/")
+            and ".." not in path
+            and (root / path[1:]).is_file(),
+            "Unexpected asset path " + path,
+        )
+    require(
+        any(
+            any(
+                ("frontend-version:" + target + quote).encode() in p.read_bytes()
+                for quote in ("`", chr(34), chr(39))
+            )
+            for p in (root / path[1:] for path in entries)
+        ),
+        "Version mismatch",
+    )
+
+
+class Installation:
+    def __init__(self, root):
+        self.lock_fds = ()
+        self.root = root
+        self.repo = root / "source"
+        self.live = root / "live"
+        self.config = read(root / "config.json")
+        self.profile = Path(self.config["home"]) / "userdata"
+        self.env = {
+            "HOME": str(Path.home()),
+            "PATH": self.config["path"],
+            "LANG": "C.UTF-8",
+            "CI": "true",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_COMMITTER_NAME": "Frontend Starter",
+            "GIT_COMMITTER_EMAIL": "starter@example.invalid",
+        }
+
+    def command(self, cwd, *args, **env):
+        return subprocess.check_output(
+            args, cwd=cwd, env={**self.env, **env}, text=True, pass_fds=self.lock_fds
+        ).strip()
+
+    def git(self, *args, cwd=None):
+        return self.command(cwd or self.repo, self.config["git"], *args)
+
+    def running(self, pid):
+        runtime = read(self.profile / "server-runtime.json")
+        require(
+            runtime["pid"] == pid and self.host() == self.config["host"],
+            "Wrong workflow host",
+        )
+        os.kill(pid, 0)
+        return release(runtime["serverVersion"])
+
+    def host(self):
+        return (self.profile / "environment-id").read_text().strip()
+
+    def resolve(self, target, reuse=False):
+        release(target)
+        ref = "refs/frontend/releases/" + target
+        tag = "refs/tags/v" + target
+        pinned = self.git("for-each-ref", "--format=%(objectname)", ref)
+        if reuse and pinned:
+            return pinned
+        self.git("fetch", "--depth=1", "--no-tags", UPSTREAM, tag)
+        sha = self.git("rev-parse", "FETCH_HEAD^{commit}")
+        require(not pinned or pinned == sha, "Moved release tag")
+        require(target != FIRST or sha == PIN, "Unexpected initial release")
+        self.git("update-ref", ref, sha)
+        return sha
+
+    def snapshot(self):
+        baseline = read(self.root / "baseline.json")
+        require(
+            not self.git("status", "--porcelain"), "Commit your edits before preparing"
+        )
+        if self.git("branch", "--show-current") != baseline["branch"]:
+            require(
+                self.git("rev-parse", "HEAD") == baseline.get("previous")
+                and self.git("rev-parse", "refs/heads/" + baseline["branch"])
+                == baseline["tip"],
+                "Commit edits and select " + baseline["branch"],
+            )
+            return baseline
+        tip = self.git("rev-parse", "HEAD")
+        self.git("merge-base", "--is-ancestor", baseline["tip"], tip)
+        require(
+            not self.git("rev-list", "--merges", baseline["base"] + ".." + tip),
+            "Linear history required",
+        )
+        return {**baseline, "tip": tip}
+
+    def replay(self, job):
+        # A fresh directory leaves interrupted attempts and conflicts available for inspection.
+        tree = self.root / ("work-" + uuid.uuid4().hex)
+        self.git("worktree", "add", "--detach", str(tree), job["tip"])
+        try:
+            self.git("rebase", "--onto", job["base"], job["old"], cwd=tree)
+        except subprocess.CalledProcessError:
+            print(
+                "Inspect",
+                tree,
+                self.git("diff", "--name-only", "--diff-filter=U", cwd=tree),
+                file=sys.stderr,
+            )
+            raise
+        commit = self.git("rev-parse", "HEAD", cwd=tree)
+        self.git("update-ref", "refs/frontend/candidates/" + job["key"], commit)
+        old, new = job["old"] + ".." + job["tip"], job["base"] + ".." + commit
+        diff = self.git("range-diff", "--no-color", old, new)
+        print(diff, file=sys.stderr)
+        require(
+            self.git("rev-list", "--count", old)
+            == self.git("rev-list", "--count", new),
+            "Lost customization",
+        )
+        for file, needle in [
+            ("bootstrap.ts", "beforeMain()"),
+            ("main.tsx", "<FrontendHealth"),
+            ("components/desktopUpdate.logic.ts", "await prepare("),
+            ("components/sidebar/useUpdateEverything.ts", "await prepare("),
+            ("fork.ts", "getUpdateState()"),
+            ("forkRun.ts", "workflowRun("),
+        ]:
+            require(
+                needle in (tree / "apps/web/src" / file).read_text(),
+                "Missing integration in " + file,
+            )
+        return {"tree": str(tree), "commit": commit}
+
+    def build_step(self, phase, job):
+        tree = Path(job["tree"])
+        web = tree / "apps/web"
+        require(
+            self.git("rev-parse", "HEAD", cwd=tree) == job["commit"]
+            and not self.git("status", "--porcelain", cwd=tree),
+            "Candidate source changed",
+        )
+        vp = self.config["vp"]
+
+        def run(cwd, *args, **env):
+            subprocess.run(
+                [vp, *args],
+                cwd=cwd,
+                env={**self.env, **env},
+                stdout=sys.stderr,
+                pass_fds=self.lock_fds,
+                check=True,
+            )
+
+        if phase == "check":
+            run(tree, "i")
+            run(tree, "run", "check")
+        if phase == "build":
+            run(web, "build", APP_VERSION=job["target"])
+            validate(web / "dist", job["target"])
+            return {"digest": digest(web / "dist")}
+        if phase == "verify":
+            validate(web / "dist", job["target"])
+            require(digest(web / "dist") == job["digest"], "Damaged build")
+        return {}
+
+    def live_marker(self):
+        return (
+            read(self.live / "frontend.json")
+            if self.live.exists()
+            else {"generation": "initial"}
+        )
+
+    def publish(self, job, guard):
+        source = Path(job["tree"]) / "apps/web/dist"
+        new = self.root / ("swap-" + uuid.uuid4().hex)
+        shutil.copytree(source, new, symlinks=True)
+        require(digest(new) == job["digest"], "Damaged candidate")
+        marker = {
+            "target": job["target"],
+            "generation": uuid.uuid4().hex,
+            "key": job["key"],
+        }
+        save(new / "frontend.json", marker)
+        index = new / "index.html"
+        html = index.read_text()
+        require("<head>" in html, "Missing head")
+        index.write_text(
+            html.replace(
+                "<head>",
+                '<head><meta name="frontend-v1" data-host="'
+                + self.config["host"]
+                + '" content="'
+                + marker["generation"]
+                + '">',
+                1,
+            )
+        )
+        if self.live.exists():
+            stamp = max(time.time(), (self.live / "index.html").stat().st_mtime + 1)
+            os.utime(index, (stamp, stamp))
+        save(
+            self.root / (marker["generation"] + ".json"),
+            {**job, "published": digest(new)},
+        )
+        guard()
+        if self.live.exists():
+            exchange(self.live, new)
+        else:
+            new.rename(self.live)
+        return marker
+
+    def confirm(self, marker):
+        record = read(self.root / (marker["generation"] + ".json"))
+        require(digest(self.live) == record["published"], "Live files changed")
+        baseline = self.root / "baseline.json"
+        if not record.get("rollback") and read(baseline)["tip"] != record["commit"]:
+            require(self.snapshot()["tip"] == record["tip"], "Source advanced")
+            branch = (
+                read(baseline)["branch"]
+                if record["tip"] == record["commit"]
+                else "custom-" + marker["generation"]
+            )
+            if branch != read(baseline)["branch"]:
+                ref = "refs/heads/" + branch
+                if self.git("branch", "--list", branch):
+                    require(
+                        self.git("rev-parse", ref) == record["commit"],
+                        "Candidate branch changed",
+                    )
+                else:
+                    self.git("branch", branch, record["commit"])
+            save(
+                baseline,
+                {
+                    "branch": branch,
+                    "base": record["base"],
+                    "tip": record["commit"],
+                    "previous": self.git("rev-parse", "HEAD"),
+                },
+            )
+        save(self.root / ("healthy-" + marker["generation"]), marker)
+        return marker
+
+    def step(self, phase, req, pid):
+        action = req["action"]
+        target = release(req["target"])
+        require(
+            str(uuid.UUID(req["id"])) == req["id"]
+            and req["host"] == self.config["host"],
+            "Invalid request",
+        )
+        require(
+            set(req) == {"id", "target", "action", "host", "generation"},
+            "Unexpected fields",
+        )
+        marker = self.live_marker()
+
+        def guard():
+            current = self.running(pid)
+            require(
+                self.live_marker()["generation"] == req["generation"],
+                "Stale publication",
+            )
+            require(action == "prepare" or target == current, "Wrong desktop version")
+
+        if (
+            action == "activate"
+            and marker["generation"] != req["generation"]
+            and marker.get("target") == target
+        ):
+            require(self.running(pid) == target, "Wrong desktop version")
+            return marker
+        guard()
+        if phase == action == "probe":
+            return {"ok": True}
+        if phase == action == "healthy":
+            require(marker["target"] == target, "Wrong build")
+            return self.confirm(marker)
+        require(action in ("prepare", "activate"), "Invalid phase")
+        snapshot = self.snapshot()
+        request = self.root / ("run-" + req["id"])
+        if phase == "resolve":
+            base = self.resolve(target, reuse=action == "activate")
+            key = hashlib.sha256(
+                json.dumps([target, base, snapshot, RECIPE], sort_keys=True).encode()
+            ).hexdigest()
+            save(request, {"key": key, "request": req, "snapshot": snapshot})
+            file = self.root / ("job-" + key)
+            if not file.exists():
+                save(
+                    file,
+                    {
+                        "key": key,
+                        "base": base,
+                        "tip": snapshot["tip"],
+                        "old": snapshot["base"],
+                        "target": target,
+                        "recipe": RECIPE,
+                        "done": ["resolve"],
+                    },
+                )
+        state = read(request)
+        require(
+            state["snapshot"] == snapshot and state["request"] == req,
+            "Request or source changed",
+        )
+        file = self.root / ("job-" + state["key"])
+        job = read(file)
+        if phase == "resolve" and "build" in job["done"]:
+            dist = Path(job["tree"]) / "apps/web/dist"
+            if not dist.is_dir() or digest(dist) != job["digest"]:
+                job["done"] = STEPS[:3]
+                save(file, job)
+        if phase == "activate":
+            require(
+                action == "activate" and job["done"] == STEPS, "Unverified activation"
+            )
+
+            def publish_guard():
+                require(self.snapshot() == snapshot, "Source changed")
+                guard()
+
+            return self.publish(job, publish_guard)
+        if phase not in job["done"] or phase == "verify":
+            require(
+                job["done"][: STEPS.index(phase)] == STEPS[: STEPS.index(phase)],
+                "Missing phase",
+            )
+            job.update(
+                self.replay(job) if phase == "rebase" else self.build_step(phase, job)
+            )
+            job["done"] = STEPS[: STEPS.index(phase) + 1]
+            save(file, job)
+        guard()
+        require(self.snapshot() == snapshot, "Source changed")
+        return {
+            **req,
+            **{
+                k: job[k]
+                for k in ("tip", "base", "recipe", "digest", "commit")
+                if k in job
+            },
+        }
+
+    def setup(self):
+        if not self.repo.exists():
+            self.repo.mkdir()
+        if not (self.repo / ".git").exists():
+            self.git("init", "-b", "custom")
+        if not (self.root / "baseline.json").exists():
+            base = self.resolve(FIRST)
+            if not self.git("branch", "--list", "custom"):
+                self.git("switch", "-c", "custom", base)
+            if self.git("rev-parse", "HEAD") == base:
+                patch = str(HERE / "integration.patch")
+                if not self.git("status", "--porcelain"):
+                    self.git("apply", patch)
+                else:
+                    self.git("apply", "--reverse", "--check", patch)
+                    require(
+                        not self.git("diff", "--cached", "--name-only"),
+                        "Inspect staged edits before resuming",
+                    )
+                for module in (HERE / "frontend").glob("*.ts"):
+                    destination = self.repo / "apps/web/src" / module.name
+                    require(
+                        not destination.exists()
+                        or destination.read_bytes() == module.read_bytes(),
+                        "Unexpected local module",
+                    )
+                    shutil.copyfile(module, destination)
+                self.git("add", "apps/web/src")
+                self.git(
+                    "-c",
+                    "user.name=Frontend Starter",
+                    "-c",
+                    "user.email=starter@example.invalid",
+                    "commit",
+                    "-m",
+                    "Integrate the local frontend workflow",
+                )
+            save(
+                self.root / "baseline.json",
+                {
+                    "branch": "custom",
+                    "base": base,
+                    "tip": self.git("rev-parse", "HEAD"),
+                },
+            )
+        print("Source:", self.repo, "\nApproved folder:", self.live)
+
+    def workflow(self, folder):
+        folder.mkdir(exist_ok=True, parents=True)
+        path = folder / "frontend-v1.ts"
+        runner = [sys.executable, str(HERE / "starter.py"), str(self.root), "step"]
+        script = (
+            (HERE / "workflow.ts").read_text().replace("__RUNNER__", json.dumps(runner))
+        )
+        require(
+            not path.exists() or path.read_text() == script, "Existing workflow differs"
+        )
+        path.write_text(script)
+        print("Workflow:", path)
+
+    def local(self, action):
+        pid = read(self.profile / "server-runtime.json")["pid"]
+        target = self.running(pid)
+        marker = self.live_marker()
+        if action == "rollback":
+            for copy in sorted(
+                self.root.glob("swap-*"), key=lambda p: p.stat().st_ctime, reverse=True
+            ):
+                if not (copy / "frontend.json").is_file():
+                    continue
+                old = read(copy / "frontend.json")
+                gen = old["generation"]
+                if (
+                    old["target"] != target
+                    or not (self.root / ("healthy-" + gen)).exists()
+                ):
+                    continue
+                if digest(copy) != read(self.root / (gen + ".json"))["published"]:
+                    continue
+                # Give rollback a fresh generation so old requests cannot become current again.
+                new = self.root / ("swap-" + uuid.uuid4().hex)
+                shutil.copytree(copy, new)
+                restored = {**old, "generation": uuid.uuid4().hex}
+                save(new / "frontend.json", restored)
+                index = new / "index.html"
+                index.write_text(
+                    index.read_text().replace(
+                        'content="' + gen + '"',
+                        'content="' + restored["generation"] + '"',
+                        1,
+                    )
+                )
+                stamp = max(time.time(), (self.live / "index.html").stat().st_mtime + 1)
+                os.utime(index, (stamp, stamp))
+                record = read(self.root / (gen + ".json"))
+                save(
+                    self.root / (restored["generation"] + ".json"),
+                    {**record, "published": digest(new), "rollback": True},
+                )
+                require(
+                    self.running(pid) == target and self.live_marker() == marker,
+                    "Desktop changed",
+                )
+                exchange(self.live, new)
+                return
+            raise ValueError("No compatible healthy backup. Restore Bundled Frontend.")
+        req = {
+            "action": "activate",
+            "id": str(uuid.uuid4()),
+            "generation": marker["generation"],
+            "host": self.host(),
+            "target": target,
+        }
+        for phase in [*STEPS, "activate"]:
+            print(phase, flush=True)
+            self.step(phase, req, pid)
+
+
+def main(root, action, *args):
+    os.umask(0o077)
+    root = Path(root).expanduser().resolve()
+    if action == "init":
+        home = Path(args[0]).expanduser().resolve()
+        host = (home / "userdata/environment-id").read_text().strip()
+        require(str(uuid.UUID(host)) == host, "Invalid local environment")
+        tools = {name: shutil.which(name) for name in ("vp", "git")}
+        require(all(tools.values()), "Install Git and Vite+")
+        root.mkdir(parents=True)
+        save(
+            root / "config.json",
+            {"home": str(home), "path": os.environ["PATH"], "host": host, **tools},
+        )
+    install = Installation(root)
+    with (root / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # If the workflow is cancelled, a surviving build must finish before another writer.
+        install.lock_fds = (lock.fileno(),)
+        if action in ("init", "setup"):
+            install.setup()
+        elif action == "workflow":
+            install.workflow(Path(args[0]).expanduser())
+        elif action == "step":
+            phase, body, pid = args
+            with (root / "build.log").open("a") as log:
+                os.dup2(log.fileno(), 2)
+                request = json.loads(body)
+
+                def progress(label):
+                    if (
+                        request.get("action") == "activate"
+                        and install.live.exists()
+                        and request.get("generation")
+                        == install.live_marker()["generation"]
+                        and request.get("host") == install.config["host"]
+                        and str(uuid.UUID(request["id"])) == request["id"]
+                    ):
+                        save(
+                            install.live / "frontend-progress.json",
+                            {"phase": label, "id": request["id"]},
+                        )
+
+                progress(phase)
+                try:
+                    print(json.dumps(install.step(phase, request, int(pid))))
+                except Exception:
+                    progress("failed")
+                    raise
+        elif action in ("publish", "rollback"):
+            install.local(action)
+        elif action == "branch":
+            print(read(root / "baseline.json")["branch"])
+        else:
+            raise ValueError(
+                "Expected init, setup, workflow, publish, branch or rollback"
+            )
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

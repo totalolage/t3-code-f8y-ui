@@ -1,0 +1,72 @@
+# T3 frontend starter
+
+Build a personal web frontend for stock T3 Code on Linux. Register its production folder once. The existing web bootstrap checks the desktop version before loading the app. A local T3 workflow prepares a matching build before restart and activates it only when that desktop is running.
+
+This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). The starter contains a web patch and build tooling. It downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
+
+## Prerequisites
+
+- Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and [Vite+](https://viteplus.dev/guide/). Use Node 24 for the renderer tests. Make `pnpm@12.26.0` available on PATH if Vite+ cannot find it. The release pins the package manager.
+- Start with a disposable stock v0.1.16 desktop profile and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.
+- Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the starter clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
+
+## Install
+
+Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` directory must contain `environment-id`. Choose a new directory for `FORK` outside the clone and the profile.
+
+```sh
+git clone https://github.com/totalolage/t3-frontend-starter.git
+cd t3-frontend-starter
+python3 -m unittest
+node --test frontend.test.mjs
+
+export PROFILE="$HOME/.t3-frontend-test"
+export FORK="$HOME/.local/share/t3-frontend"
+python3 starter.py "$FORK" init "$PROFILE"
+python3 starter.py "$FORK" workflow "$PROFILE/workflows"
+python3 starter.py "$FORK" publish
+```
+
+With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. It runs `vp i`, `vp run check` and `APP_VERSION=<version> vp build` in the web package for the last command. No backend URL overrides are passed. Future targets must have a corresponding official stable or nightly tag. Missing tags, mismatched hosts and failed checks stop the operation.
+
+1. Choose **View → Use Custom Frontend…** and select the absolute path printed for `$FORK/live`. Only this folder should be trusted by the desktop.
+2. Get the **frontend-v1** hook path from `t3 workflow hooks --base-dir "$PROFILE"`. Treat the entire path as a secret. Avoid terminal logs, screen sharing and shell history. For example, on Wayland, copy only this path directly to the clipboard.
+
+   ```sh
+   t3 workflow hooks --base-dir "$PROFILE" --json |
+     python3 -c 'import json,sys; print(next(x["path"] for x in json.load(sys.stdin) if x["workflow"]=="frontend-v1"),end="")' |
+     wl-copy
+   ```
+
+3. In the custom frontend press **Ctrl+Alt+U**, paste the path and choose **Save locally**. Clear the clipboard. Any trusted renderer sharing this origin can read local storage. Use a separate profile if necessary. Only the primary loopback server with the configured environment ID receives the path. Requests omit credentials and reject redirects.
+4. Check **Open workflows** for a completed `frontend-v1` health run after connection. Reopen a thread and reload. Confirm the hash route, lazy views, preferences and local connection survive. In renderer tools, `document.documentElement.dataset.frontend` should show `frontend-version:0.1.16` on that release. A matching launch can open without calling the workflow.
+
+## Customize and update
+
+Use the editable branch printed by the helper. Switch to it after a successful upgrade before adding more commits.
+
+```sh
+git -C "$FORK/source" switch "$(python3 starter.py "$FORK" branch)"
+# Edit apps/web in that checkout, then commit the changes there.
+python3 starter.py "$FORK" publish
+```
+
+Keep a linear history above the integration commit. The helper checks for dirty edits and saves candidates under private Git refs. Each new base replays the stack in a detached worktree with `git rebase --onto`. It records the range comparison, rejects dropped commits and checks the integration hooks. The editable checkout stays in place. A healthy release advances the baseline only if the approved source still matches. If your old checkout is unchanged, subsequent automated builds can use the new branch before you switch.
+
+Use the regular sidebar, Settings or track switch action. Coordinated updates finish local download and preparation before provider and server changes. The workflow pins the exact tag, checks the source, builds and hashes the output. The renderer follows the returned run on the primary server and checks its receipt and the current download before calling the native installer. **Cancel restart** leaves staged work available. It cannot undo remote changes already made. A workflow alone cannot restart the app.
+
+During preparation, confirm the live index stays unchanged and the current UI can still open new views. After restart the old bootstrap waits if versions differ. The native updater can replace a download, and native menus or recovery can bypass frontend preparation. The actual host decides the target. Activation rechecks the server PID, version, source and live generation, then exchanges complete directories. The desktop watches the index. If the event is missed, a changed marker permits one explicit reload. Check the version, thread hash, local connection, customization and health run again.
+
+## Recovery
+
+- On a stalled repair, inspect **Open workflows** and the private `$FORK/build.log`. Retry from the repair screen. After fixing a transient failure, resume the paused run or start a fresh attempt. Leave existing workflow versions installed while runs are pending.
+- A conflict leaves its worktree and filenames in the log. Inspect the range comparison and resolve the intent on the editable branch. Commit a correction and retry. Never edit a served file or use an unreviewed conflict resolution.
+- **View → Restore Bundled Frontend** works independently of the fork. Use it if startup breaks, the workflow service is unavailable or the frontend fails before bootstrap. With the desktop running, repair the checkout and run `python3 starter.py "$FORK" publish`, then reselect the same folder.
+- `python3 starter.py "$FORK" rollback` restores a verified healthy backup for the running version only. If none exists, use bundled recovery. Rollback leaves source history and the desktop version alone. Matching versions alone cannot detect corruption on every launch.
+- Private worktrees, receipts and backups are retained. For removal, restore the bundled frontend first, finish or cancel outstanding runs, remove the generated definition and clear its origin-local capability. Preserve your customization branches before retiring the private directory.
+
+## Verification and limits
+
+The offline tests use temporary Git releases, a tiny build fixture, actual directory exchange and a simulated renderer bridge. They cover interrupted steps, changed targets, conflict preservation, bad output, rollback, duplicate activation, cancellation and receipt validation. They do not exercise a real desktop installation. For a release test use disposable data, confirm stock restore works, try a failed restart, then exercise consecutive signed releases. Check that preparation never changes the open build and no old main module loads into a mismatched host. Desktop bridge or workflow API changes can require a new integration patch.
+
+The [upstream MIT license](LICENSE) applies to the adapted source. T3 branding remains subject to [upstream trademark terms](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md).

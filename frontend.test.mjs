@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import vm from "node:vm";
+
+// Run the actual bootstrap and RPC gate with a per-window bridge and stock atom shapes.
+function renderer({ currentVersion = "1.0.0", downloaded = "1.0.1", host = "here", result = {}, status = "completed", cancel = false } = {}) {
+  const values = new Map([["frontend-v1here", "/api/hooks/wf-frontend-v1.update/fixture"]]);
+  const storage = {
+    getItem: k => values.get(k), setItem: (k,v) => values.set(k,v), removeItem: k => values.delete(k),
+  };
+  const posts = [];
+  let reads = 0, reloads = 0, dialog;
+  const bridge = {
+    getUpdateState: async () => ({currentVersion, downloadedVersion: reads++ ? downloaded : "1.0.1"}),
+    getLocalEnvironmentBootstraps: () => [
+      {id:"remote", httpBaseUrl:"https://example.invalid"},
+      {id:"primary", httpBaseUrl:"http://127.0.0.1:8080"},
+    ],
+  };
+  const context = vm.createContext({
+    crypto, URL, AbortSignal, localStorage:storage, sessionStorage:storage,
+    window:{desktopBridge:bridge, addEventListener(){}, setTimeout: f=>setImmediate(f)},
+    document:{
+      documentElement:{dataset:{}}, body:{append(){}},
+      querySelector:()=>({content:"old",dataset:{host:"here"}}),
+      getElementById:()=>({replaceChildren(){}}),
+      createElement(tag){
+        const el={append(){},prepend(){},remove(){},showModal(){this.open=true}};
+        if(tag==="dialog")dialog=el;
+        return el;
+      },
+    },
+    location:{reload(){reloads++}},
+    fetch: async (url,options)=>{
+      assert.equal(options.credentials,"omit");
+      assert.equal(options.redirect,"error");
+      if(url.startsWith("/"))return Response.json({target:currentVersion,generation:"new"});
+      assert.equal(new URL(url).origin,"http://127.0.0.1:8080");
+      if(!options.body)return Response.json({environmentId:host});
+      posts.push(JSON.parse(options.body));
+      if(cancel)dialog.open=false;
+      return Response.json({runId:"local-run"},{status:202});
+    },
+    primaryEnvironmentIdAtom:"primary",serverEnvironment:{workflowRun: x=>x},
+    registry:{
+      mount:()=>()=>{},
+      get(atom){
+        if(atom==="primary")return "here";
+        assert.equal(atom.environmentId,"here");
+        assert.equal(atom.input.runId,"local-run");
+        return {_tag:"Success",value:{run:{workflow:"frontend-v1",status,runId:"local-run",result:{
+          ...posts.at(-1),recipe:1,tip:"a".repeat(40),base:"b".repeat(40),commit:"c".repeat(40),digest:"d".repeat(64),...result
+        }}}};
+      }
+    },
+  });
+  const load = file => stripTypeScriptTypes(readFileSync(new URL("./frontend/"+file+".ts",import.meta.url),"utf8"))
+    .replace(/^import .*$/gm,"").replaceAll("export ","")
+    .replaceAll("import.meta.env.APP_VERSION",'"1.0.0"').replaceAll("import.meta.env.PROD","true")
+    .replaceAll('import("./forkRun")',"Promise.resolve(rpc)");
+  vm.runInContext('const rpc=(()=>{'+load("forkRun")+';return {verifyRun,connected}})();'+load("fork"),context);
+  return {context,posts,reloads:()=>reloads};
+}
+
+test("matching bootstrap stays local",async()=>{
+  const {context,posts}=renderer();
+  await context.beforeMain();
+  assert.equal(posts.length,0);
+});
+test("wait for a matching verified receipt and recheck the download",async()=>{
+  const {context,posts}=renderer();
+  assert.equal(await context.prepare("1.0.1"),"1.0.1");
+  assert.equal(posts[0].action,"prepare");
+  for(const settings of [{downloaded:"1.0.2"},{result:{id:"stale"}},{status:"cancelled"},{cancel:true},{host:"other"}]){
+    await assert.rejects(renderer(settings).context.prepare("1.0.1"));
+  }
+  await assert.rejects(context.prepare("1.0.2"));
+});
+test("activation holds main and reloads at most once per new generation",async()=>{
+  const {context,posts,reloads}=renderer({currentVersion:"1.0.2"});
+  let entered=false;
+  for(let i=0;i<2;i++){
+    void context.beforeMain().then(()=>{entered=true;});
+    for(let j=0;j<4;j++)await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.equal(entered,false);
+  assert.equal(reloads(),1);
+  assert.equal(posts[0].action,"activate");
+  assert.equal(posts[0].id,posts[1].id);
+});

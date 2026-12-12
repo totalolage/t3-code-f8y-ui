@@ -1,0 +1,217 @@
+"""Use real Git, file hashing and renameat2 with a tiny local release fixture."""
+
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+from unittest.mock import patch
+
+import starter as st
+
+
+class Updates(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.host = str(uuid.uuid4())
+        self.repo = self.root / "source"
+        self.repo.mkdir()
+        (self.root / "userdata").mkdir()
+        (self.root / "userdata/environment-id").write_text(self.host)
+        self.version("1.0.0")
+        vp = self.root / "vp"
+        vp.write_text("""#!/bin/sh
+set -eu
+if [ "$1" = build ]; then
+  mkdir -p dist/assets
+  echo '<head><script src="/assets/main.js"></script></head>' >dist/index.html
+  echo '"frontend-version:'"$APP_VERSION"'"' >dist/assets/main.js
+fi
+""")
+        vp.chmod(0o700)
+        st.save(
+            self.root / "config.json",
+            {
+                "host": self.host,
+                "git": shutil.which("git"),
+                "path": os.environ["PATH"],
+                "home": str(self.root),
+                "vp": str(vp),
+            },
+        )
+        self.app = st.Installation(self.root)
+        self.app.env.update(HOME=str(self.root), GIT_CONFIG_NOSYSTEM="1")
+        self.git = self.app.git
+        self.git("init", "-b", "custom")
+        self.git("config", "user.email", "test@example.invalid")
+        self.git("config", "user.name", "Test")
+        (self.repo / ".gitignore").write_text("dist/\n")
+        self.write("bootstrap.ts", "stock")
+        base = self.commit("base")
+        self.git("tag", "v1.0.0")
+        self.git("switch", "-c", "upstream")
+        self.write("release", "next")
+        self.commit("next")
+        self.git("tag", "v1.0.1")
+        self.write("bootstrap.ts", "conflicting")
+        self.commit("conflict")
+        self.git("tag", "v1.0.2")
+        self.git("switch", "custom")
+        for file, text in {
+            "bootstrap.ts": "beforeMain()",
+            "main.tsx": "<FrontendHealth",
+            "components/desktopUpdate.logic.ts": "await prepare(",
+            "components/sidebar/useUpdateEverything.ts": "await prepare(",
+            "fork.ts": "getUpdateState()",
+            "forkRun.ts": "workflowRun(",
+        }.items():
+            self.write(file, text)
+        self.tip = self.commit("customize")
+        st.save(
+            self.root / "baseline.json",
+            {"tip": self.tip, "base": base, "branch": "custom"},
+        )
+        upstream = patch.object(st, "UPSTREAM", self.repo.as_uri())
+        upstream.start()
+        self.addCleanup(upstream.stop)
+        self.app.local("publish")
+
+    def version(self, value):
+        st.save(
+            self.root / "userdata/server-runtime.json",
+            {"pid": os.getpid(), "serverVersion": value},
+        )
+
+    def write(self, path, content):
+        dest = self.repo / "apps/web/src" / path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content)
+
+    def commit(self, name):
+        self.git("add", ".")
+        self.git("commit", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def req(self, action="prepare", target="1.0.1"):
+        return {
+            "id": str(uuid.uuid4()),
+            "host": self.host,
+            "action": action,
+            "target": target,
+            "generation": self.app.live_marker()["generation"],
+        }
+
+    def steps(self, req, phases=st.STEPS):
+        for phase in phases:
+            receipt = self.app.step(phase, req, os.getpid())
+        return receipt
+
+    def test_prepared_reuse_host_race_and_replay(self):
+        old = self.app.live_marker()
+        before = (self.app.live / "index.html").stat().st_mtime_ns
+        receipt = self.steps(self.req())
+        self.assertEqual(self.app.live_marker(), old)
+        self.version("1.0.1")
+        activate = self.req("activate")
+        duplicate = self.req("activate")
+        with patch.object(self.app, "replay", side_effect=AssertionError):
+            self.assertEqual(receipt["digest"], self.steps(activate)["digest"])
+            self.steps(duplicate)
+        self.version("1.0.2")
+        with self.assertRaisesRegex(ValueError, "Wrong desktop"):
+            self.steps(activate, ["activate"])
+        self.assertEqual(self.app.live_marker(), old)
+        self.version("1.0.1")
+        result = self.steps(activate, ["activate"])
+        for request in [activate, duplicate]:
+            self.assertEqual(result, self.steps(request, ["activate"]))
+        self.assertGreater((self.app.live / "index.html").stat().st_mtime_ns, before)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.tip)
+        self.steps(self.req("healthy"), ["healthy"])
+        self.assertEqual(self.app.snapshot()["tip"], receipt["commit"])
+        self.assertNotEqual(self.app.snapshot()["branch"], "custom")
+        with self.assertRaisesRegex(ValueError, "compatible"):
+            self.app.local("rollback")
+
+    def test_interrupt_and_corruption(self):
+        req = self.req()
+        self.steps(req, ["resolve", "rebase", "rebase", "check"])
+        original = self.app.build_step
+
+        def crash(*args):
+            original(*args)
+            raise InterruptedError()
+
+        with (
+            patch.object(self.app, "build_step", crash),
+            self.assertRaises(InterruptedError),
+        ):
+            self.steps(req, ["build"])
+        receipt = self.steps(req, ["build", "verify"])
+        job = st.read(
+            self.root / ("job-" + st.read(self.root / ("run-" + req["id"]))["key"])
+        )
+        (Path(job["tree"]) / "apps/web/dist/assets/main.js").write_text("broken")
+        with self.assertRaises(ValueError):
+            self.steps(req, ["verify"])
+        self.assertEqual(self.steps(self.req())["digest"], receipt["digest"])
+        self.version("1.0.1")
+        old = self.app.live_marker()
+        with (
+            patch.object(st, "exchange", side_effect=InterruptedError),
+            self.assertRaises(InterruptedError),
+        ):
+            self.app.local("publish")
+        self.assertEqual(old, self.app.live_marker())
+        self.app.local("publish")
+        self.assertEqual(self.app.live_marker()["target"], "1.0.1")
+
+    def test_healthy_rollback_and_stale_request(self):
+        self.steps(self.req("healthy", "1.0.0"), ["healthy"])
+        stale = self.req()
+        old = self.app.live_marker()
+        self.write("custom", "edit")
+        self.commit("edit")
+        self.app.local("publish")
+        with self.assertRaisesRegex(ValueError, "Stale"):
+            self.steps(stale)
+        self.app.local("rollback")
+        self.assertEqual(old["key"], self.app.live_marker()["key"])
+        self.assertNotEqual(old["generation"], self.app.live_marker()["generation"])
+
+    def test_dirty_source_conflict_missing_and_moved_tag(self):
+        old = st.digest(self.app.live)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.steps(self.req(target="1.0.2"))
+        self.assertTrue(
+            any(
+                self.git("diff", "--name-only", "--diff-filter=U", cwd=p)
+                for p in self.root.glob("work-*")
+            )
+        )
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.steps(self.req(target="1.0.3"))
+        self.git("tag", "-f", "v1.0.0", "upstream")
+        with self.assertRaisesRegex(ValueError, "Moved"):
+            self.steps(self.req(target="1.0.0"))
+        self.write("custom", "unsaved")
+        with self.assertRaisesRegex(ValueError, "Commit"):
+            self.steps(self.req())
+        self.assertEqual(old, st.digest(self.app.live))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.tip)
+
+    def test_strict_request(self):
+        for request in [
+            self.req(target="../branch"),
+            dict(self.req(), cmd="no"),
+            dict(self.req(), host="other"),
+        ]:
+            with self.assertRaises(ValueError):
+                self.steps(request)
+        self.assertEqual(
+            st.release("0.1.16-nightly.20261201.3"), "0.1.16-nightly.20261201.3"
+        )
