@@ -67,7 +67,28 @@ Keep a linear history above the integration commit. The helper checks for dirty 
 
 Use the regular sidebar, Settings or track switch action. Coordinated updates finish local download and preparation before provider and server changes. The workflow pins the exact tag, checks the source, builds and hashes the output. The renderer follows the returned run on the primary server and checks its receipt and the current download before calling the native installer. **Cancel restart** leaves staged work available. It cannot undo remote changes already made. A workflow alone cannot restart the app.
 
-During preparation, confirm the live index stays unchanged and the current UI can still open new views. After restart the old bootstrap waits if versions differ. The native updater can replace a download, and native menus or recovery can bypass frontend preparation. The actual host decides the target. Activation rechecks the server PID, version, source and live generation, then exchanges complete directories. The desktop watches the index. If the event is missed, a changed marker permits one explicit reload. Check the version, thread hash, local connection, customization and health run again.
+During preparation, confirm the live index stays unchanged and the current UI can still open new views. After restart the old bootstrap waits if versions differ. During a cold launch it retries local discovery at 1.5-second intervals for up to 21 probes, each with a two-second timeout. It rejects a wrong environment or non-loopback origin and never automatically repeats a webhook POST. The native updater can replace a download, and native menus or recovery can bypass frontend preparation. The actual host decides the target. Activation rechecks the server PID, version, source and live generation, then exchanges complete directories. The desktop watches the index. If the event is missed, a changed marker permits one explicit reload. Check the version, thread hash, local connection, customization and health run again.
+
+### Update a fork created with starter a5ef59c
+
+Pulling the starter updates the Python helper immediately. The web bootstrap also lives in your customization history. To bring the cold-start fix into an existing fork, start with both checkouts clean. From the starter clone, apply just the renderer change on top of the current approved branch.
+
+```sh
+git pull --ff-only
+git -C "$FORK/source" switch "$(python3 starter.py "$FORK" branch)"
+git diff --full-index a5ef59c HEAD -- frontend/fork.ts |
+  git -C "$FORK/source" apply --3way -p2 --directory=apps/web/src
+git -C "$FORK/source" diff --cached
+```
+
+Review the staged change. If Git reports a conflict, preserve your customizations while resolving it and stage the resolved file before continuing.
+
+```sh
+git -C "$FORK/source" commit -m "Wait for the local backend before activating the frontend"
+python3 starter.py "$FORK" publish
+```
+
+Publish while the current desktop is running so the **outgoing** bootstrap includes the fix before the next restart. If an older build is already stuck waiting for the server, choose **Retry** once the backend is ready, then update the healthy branch. The workflow definition and private hook stay unchanged.
 
 ## Recovery
 

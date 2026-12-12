@@ -142,3 +142,59 @@ test("cancelling an outstanding POST cannot authorize the next restart",async()=
   assert.notEqual(posts[0].id,posts[1].id);
   assert.equal(installs,0);
 });
+
+test("cold launch waits through missing bootstrap, refused connection and startup 503", async () => {
+  const { context, posts, reloads } = renderer({ currentVersion: "1.0.2" });
+  const bridge = context.window.desktopBridge;
+  const bootstraps = bridge.getLocalEnvironmentBootstraps;
+  let reads = 0, probes = 0;
+  bridge.getLocalEnvironmentBootstraps = () => ++reads === 1 ? [] : bootstraps();
+  const fetch = context.fetch;
+  context.fetch = async (url, options) => {
+    if (url.endsWith("/.well-known/t3/environment")) {
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.redirect, "error");
+      if (++probes === 1) throw new TypeError("Failed to fetch");
+      if (probes === 2) return new Response(null, { status: 503 });
+    }
+    return fetch(url, options);
+  };
+  let entered = false;
+  void context.beforeMain().then(() => { entered = true; });
+  for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(entered, false);
+  assert.equal(probes, 3);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].action, "activate");
+  assert.equal(reloads(), 1);
+});
+
+test("readiness is bounded and fails closed on identity and loopback violations", async () => {
+  const { context, posts } = renderer({ host: "other" });
+  const bridge = context.window.desktopBridge;
+  const fetch = context.fetch;
+  let probes = 0;
+  context.fetch = (...args) => { probes++; return fetch(...args); };
+  await assert.rejects(context.request("activate", "1.0.2"), /Wrong local server/);
+  assert.equal(probes, 1);
+  bridge.getLocalEnvironmentBootstraps = () => [{ id: "primary", httpBaseUrl: "https://example.invalid" }];
+  await assert.rejects(context.request("activate", "1.0.2"), /Expected local server/);
+  let reads = 0;
+  bridge.getLocalEnvironmentBootstraps = () => { reads++; return []; };
+  await assert.rejects(context.request("activate", "1.0.2"), /Local server unavailable/);
+  assert.equal(reads, 21);
+  assert.equal(probes, 1);
+  assert.equal(posts.length, 0);
+});
+
+test("a lost activation response never repeats the POST automatically", async () => {
+  const { context, posts } = renderer();
+  const fetch = context.fetch;
+  context.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body) throw new TypeError("Failed to fetch");
+    return response;
+  };
+  await assert.rejects(context.request("activate", "1.0.2"), /Workflows/);
+  assert.equal(posts.length, 1);
+});

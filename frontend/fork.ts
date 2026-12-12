@@ -44,31 +44,55 @@ function configure() {
   dialog.showModal();
 }
 
+function primaryOrigin() {
+  let base: string | null | undefined;
+  try {
+    base = window.desktopBridge
+      ?.getLocalEnvironmentBootstraps()
+      .find((entry) => entry.id === "primary")?.httpBaseUrl;
+  } catch {
+    return null;
+  }
+  if (!base) return null;
+  const url = new URL(base);
+  if (url.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))
+    throw new Error("Expected local server");
+  return url.origin;
+}
+
+// The desktop can open the old index before its primary backend starts listening.
+// Retry only discovery. A rejected or lost POST must never trigger another delivery here.
+async function verifiedOrigin(host: string, coldStart: boolean) {
+  const attempts = coldStart ? 21 : 1;
+  for (let i = 0; i < attempts; i++) {
+    if (i > 0) await delay();
+    const origin = primaryOrigin();
+    if (!origin) continue;
+    const descriptor = await fetch(origin + "/.well-known/t3/environment", {
+      ...network,
+      signal: AbortSignal.timeout(coldStart ? 2000 : 10000),
+    }).catch(() => null);
+    if (!descriptor || [408, 502, 503, 504].includes(descriptor.status)) continue;
+    if (!descriptor.ok || (await descriptor.json())?.environmentId !== host)
+      throw new Error("Wrong local server");
+    if (primaryOrigin() === origin) return origin;
+  }
+  throw new Error("Local server unavailable");
+}
+
 async function request(action: "prepare" | "activate" | "healthy", target: string) {
   const { generation, host } = identity();
   const path = localStorage.getItem(key + host);
   if (!path || !/^\/api\/hooks\/wf-frontend-v1\.update\/[\w-]+$/.test(path))
     throw new Error("Press Ctrl+Alt+U to configure the frontend workflow.");
-  const base = window.desktopBridge
-    ?.getLocalEnvironmentBootstraps()
-    .find((entry) => entry.id === "primary")?.httpBaseUrl;
-  if (!base) throw new Error("Local server unavailable");
-  const url = new URL(base);
-  if (url.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))
-    throw new Error("Expected local server");
-  const descriptor = await fetch(url.origin + "/.well-known/t3/environment", {
-    ...network,
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!descriptor.ok || (await descriptor.json()).environmentId !== host)
-    throw new Error("Wrong local server");
+  const origin = await verifiedOrigin(host, action === "activate");
   const attempt = [key, generation, action, target].join("/");
   // Every restart intent requires fresh verification, even while a cancelled POST settles.
   const previous = action === "prepare" ? null : localStorage.getItem(attempt);
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Bootstrap runs before the app runtime exists.
   const id = previous ?? crypto.randomUUID();
   if (action !== "prepare") localStorage.setItem(attempt, id);
-  const response = await fetch(url.origin + path, {
+  const response = await fetch(origin + path, {
     ...network,
     method: "POST",
     body: JSON.stringify({ id, action, target, generation, host }),
@@ -101,10 +125,11 @@ export async function beforeMain() {
     const { currentVersion } = await bridge.getUpdateState();
     if (currentVersion === version) return;
     document.getElementById("boot-shell")?.replaceChildren(panel);
-    message.textContent = "Preparing frontend for " + currentVersion + "… " + recovery;
+    message.textContent = "Waiting for the local server… " + recovery;
     const run = await request("activate", currentVersion);
     attempt = run.attempt;
-    message.textContent += " Workflow " + run.runId;
+    message.textContent =
+      "Preparing frontend for " + currentVersion + "… Workflow " + run.runId + " · " + recovery;
     for (let i = 0; i < 1200; i++) {
       await delay();
       const progress = await fetch("/frontend-progress.json", {
