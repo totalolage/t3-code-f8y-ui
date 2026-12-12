@@ -164,8 +164,17 @@ class Installation:
         tree = self.root / ("work-" + uuid.uuid4().hex)
         self.git("worktree", "add", "--detach", str(tree), job["tip"])
         try:
-            self.git("rebase", "--onto", job["base"], job["old"], cwd=tree)
+            self.git(
+                "-c",
+                "rebase.updateRefs=false",
+                "rebase",
+                "--onto",
+                job["base"],
+                job["old"],
+                cwd=tree,
+            )
         except subprocess.CalledProcessError:
+            save(self.root / ("conflict-" + tree.name), {"key": job["key"]})
             print(
                 "Inspect",
                 tree,
@@ -173,8 +182,50 @@ class Installation:
                 file=sys.stderr,
             )
             raise
+        return self.record_series(job, tree)
+
+    def accept_resolution(self, tree):
+        tree = tree.resolve()
+        require(
+            tree.parent == self.root and re.fullmatch("work-[0-9a-f]{32}", tree.name),
+            "Unknown conflict directory",
+        )
+        key = read(self.root / ("conflict-" + tree.name))["key"]
+        file = self.root / ("job-" + key)
+        job = read(file)
+        require(
+            job["done"] == ["resolve"] and self.snapshot()["tip"] == job["tip"],
+            "Candidate or source changed",
+        )
+        require(
+            not self.git("status", "--porcelain", cwd=tree)
+            and not self.git("branch", "--show-current", cwd=tree),
+            "Finish the detached rebase first",
+        )
+        for state in ("rebase-merge", "rebase-apply"):
+            require(
+                not Path(
+                    self.git(
+                        "rev-parse",
+                        "--path-format=absolute",
+                        "--git-path",
+                        state,
+                        cwd=tree,
+                    )
+                ).exists(),
+                "Rebase still active",
+            )
+        job.update(self.record_series(job, tree))
+        job["done"].append("rebase")
+        save(file, job)
+
+    def record_series(self, job, tree):
         commit = self.git("rev-parse", "HEAD", cwd=tree)
-        self.git("update-ref", "refs/frontend/candidates/" + job["key"], commit)
+        self.git("merge-base", "--is-ancestor", job["base"], commit)
+        require(
+            not self.git("rev-list", "--merges", job["base"] + ".." + commit),
+            "Nonlinear candidate",
+        )
         old, new = job["old"] + ".." + job["tip"], job["base"] + ".." + commit
         diff = self.git("range-diff", "--no-color", old, new)
         print(diff, file=sys.stderr)
@@ -190,11 +241,13 @@ class Installation:
             ("components/sidebar/useUpdateEverything.ts", "await prepare("),
             ("fork.ts", "getUpdateState()"),
             ("forkRun.ts", "workflowRun("),
+            ("lib/bootError.ts", "bridge && import.meta.env.PROD"),
         ]:
             require(
                 needle in (tree / "apps/web/src" / file).read_text(),
                 "Missing integration in " + file,
             )
+        self.git("update-ref", "refs/frontend/candidates/" + job["key"], commit)
         return {"tree": str(tree), "commit": commit}
 
     def build_step(self, phase, job):
@@ -547,6 +600,8 @@ def main(root, action, *args):
         install.lock_fds = (lock.fileno(),)
         if action in ("init", "setup"):
             install.setup()
+        elif action == "accept-resolution":
+            install.accept_resolution(Path(args[0]))
         elif action == "workflow":
             install.workflow(Path(args[0]).expanduser())
         elif action == "step":
@@ -581,7 +636,7 @@ def main(root, action, *args):
             print(read(root / "baseline.json")["branch"])
         else:
             raise ValueError(
-                "Expected init, setup, workflow, publish, branch or rollback"
+                "Expected init, setup, workflow, publish, branch, accept-resolution or rollback"
             )
 
 

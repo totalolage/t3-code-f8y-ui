@@ -90,3 +90,27 @@ test("activation holds main and reloads at most once per new generation",async()
   assert.equal(posts[0].action,"activate");
   assert.equal(posts[0].id,posts[1].id);
 });
+
+test("a lost response never reuses a completed preparation after retry",async()=>{
+  const {context,posts}=renderer();
+  const fetch=context.fetch;
+  context.fetch=async (url,options)=>{
+    const response=await fetch(url,options);
+    if(options.body)throw new Error("response lost");
+    return response;
+  };
+  await assert.rejects(context.prepare("1.0.1"));
+  context.fetch=fetch;
+  await context.prepare("1.0.1");
+  assert.notEqual(posts[0].id,posts[1].id);
+});
+
+test("production boot failure leaves the native installer disconnected",()=>{
+  const patch=readFileSync(new URL("./integration.patch",import.meta.url),"utf8");
+  const block=patch.split("+++ b/apps/web/src/lib/bootError.ts")[1].split("diff --git")[0]
+    .split("\n").filter(line=>line.startsWith("+")).map(line=>line.slice(1)).join("\n");
+  const updateNote={hidden:true};
+  vm.runInNewContext(block.replace("import.meta.env.PROD","true"),{bridge:{},updateNote});
+  assert.equal(updateNote.hidden,false);
+  assert.match(updateNote.textContent,/Restore Bundled Frontend/);
+});

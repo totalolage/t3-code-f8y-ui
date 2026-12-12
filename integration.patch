@@ -178,6 +178,22 @@ index 22f56292..c1e703ba 100644
              clearSavedUpdateEverythingResult();
            }
          }
+diff --git a/apps/web/src/lib/bootError.ts b/apps/web/src/lib/bootError.ts
+index 8010aa97..75f43bf5 100644
+--- a/apps/web/src/lib/bootError.ts
++++ b/apps/web/src/lib/bootError.ts
+@@ -294,7 +294,10 @@ export function showBootError(error: unknown) {
+   reload.addEventListener("click", () => window.location.reload());
+   const update = element("button", { id: "boot-error-update", type: "button", hidden: true });
+   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
+-  if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
++  if (bridge && import.meta.env.PROD) {
++    updateNote.hidden = false;
++    updateNote.textContent = "Use View → Restore Bundled Frontend to recover and update.";
++  } else if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
+ 
+   const command = element("code", { textContent: FALLBACK_TRIAGE_COMMAND });
+   const copyCommand = element("button", {
 diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
 index c447d6c9..3d75dac4 100644
 --- a/apps/web/src/main.tsx

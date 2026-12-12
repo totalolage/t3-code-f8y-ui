@@ -63,6 +63,7 @@ fi
         self.git("switch", "custom")
         for file, text in {
             "bootstrap.ts": "beforeMain()",
+            "lib/bootError.ts": "bridge && import.meta.env.PROD",
             "main.tsx": "<FrontendHealth",
             "components/desktopUpdate.logic.ts": "await prepare(",
             "components/sidebar/useUpdateEverything.ts": "await prepare(",
@@ -202,6 +203,31 @@ fi
         with self.assertRaisesRegex(ValueError, "Commit"):
             self.steps(self.req())
         self.assertEqual(old, st.digest(self.app.live))
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.tip)
+
+    def test_approval_and_rebase_ref_isolation(self):
+        self.git("config", "rebase.updateRefs", "true")
+        self.git("branch", "approved", self.tip)
+        self.steps(self.req())
+        self.assertEqual(self.git("rev-parse", "approved"), self.tip)
+        req = self.req(target="1.0.2")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.steps(req)
+        tree = next(
+            p
+            for p in self.root.glob("work-*")
+            if (self.root / ("conflict-" + p.name)).exists()
+        )
+        with self.assertRaises(ValueError):
+            self.app.accept_resolution(tree)
+        (tree / "apps/web/src/bootstrap.ts").write_text("conflicting;beforeMain()")
+        self.git("add", "apps/web/src/bootstrap.ts", cwd=tree)
+        self.git("-c", "core.editor=true", "rebase", "--continue", cwd=tree)
+        self.app.accept_resolution(tree)
+        self.assertEqual(
+            self.steps(req)["commit"], self.git("rev-parse", "HEAD", cwd=tree)
+        )
+        self.assertEqual(self.git("rev-parse", "approved"), self.tip)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.tip)
 
     def test_strict_request(self):
