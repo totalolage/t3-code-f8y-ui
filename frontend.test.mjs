@@ -61,7 +61,7 @@ function renderer({ currentVersion = "1.0.0", downloaded = "1.0.1", host = "here
     .replaceAll("import.meta.env.APP_VERSION",'"1.0.0"').replaceAll("import.meta.env.PROD","true")
     .replaceAll('import("./forkRun")',"Promise.resolve(rpc)");
   vm.runInContext('const rpc=(()=>{'+load("forkRun")+';return {verifyRun,connected}})();'+load("fork"),context);
-  return {context,posts,reloads:()=>reloads};
+  return {context,posts,reloads:()=>reloads,cancelRestart:()=>{dialog.open=false;}};
 }
 
 test("matching bootstrap stays local",async()=>{
@@ -113,4 +113,32 @@ test("production boot failure leaves the native installer disconnected",()=>{
   vm.runInNewContext(block.replace("import.meta.env.PROD","true"),{bridge:{},updateNote});
   assert.equal(updateNote.hidden,false);
   assert.match(updateNote.textContent,/Restore Bundled Frontend/);
+});
+
+test("cancelling an outstanding POST cannot authorize the next restart",async()=>{
+  const {context,posts,cancelRestart}=renderer();
+  const fetch=context.fetch;
+  const sent=Promise.withResolvers();
+  const resume=Promise.withResolvers();
+  let installs=0;
+  context.fetch=async (url,options)=>{
+    const response=await fetch(url,options);
+    if(!options.body)return response;
+    if(posts.length===1){
+      sent.resolve();
+      await resume.promise;
+    }else if(posts[0].id!==posts[1].id){
+      return new Response(null,{status:409});
+    }
+    return response;
+  };
+  const install=async()=>{await context.prepare("1.0.1");installs++;};
+  const first=install();
+  await sent.promise;
+  cancelRestart();
+  await assert.rejects(install());
+  resume.resolve();
+  await assert.rejects(first,/cancelled/);
+  assert.notEqual(posts[0].id,posts[1].id);
+  assert.equal(installs,0);
 });

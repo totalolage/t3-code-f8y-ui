@@ -44,8 +44,6 @@ function configure() {
   dialog.showModal();
 }
 
-// A preparation may be shared only while this renderer is actively waiting for it.
-const preparing = new Map<string, string>();
 async function request(action: "prepare" | "activate" | "healthy", target: string) {
   const { generation, host } = identity();
   const path = localStorage.getItem(key + host);
@@ -65,11 +63,11 @@ async function request(action: "prepare" | "activate" | "healthy", target: strin
   if (!descriptor.ok || (await descriptor.json()).environmentId !== host)
     throw new Error("Wrong local server");
   const attempt = [key, generation, action, target].join("/");
-  const previous = action === "prepare" ? preparing.get(target) : localStorage.getItem(attempt);
+  // Every restart intent requires fresh verification, even while a cancelled POST settles.
+  const previous = action === "prepare" ? null : localStorage.getItem(attempt);
   // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Bootstrap runs before the app runtime exists.
   const id = previous ?? crypto.randomUUID();
-  if (action === "prepare") preparing.set(target, id);
-  else localStorage.setItem(attempt, id);
+  if (action !== "prepare") localStorage.setItem(attempt, id);
   const response = await fetch(url.origin + path, {
     ...network,
     method: "POST",
@@ -199,7 +197,6 @@ export async function prepare(expected?: string) {
       throw new Error("Desktop download changed. Retry.");
     return target;
   } finally {
-    preparing.delete(target);
     dialog.remove();
   }
 }
