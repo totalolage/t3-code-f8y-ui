@@ -106,8 +106,10 @@ test("a lost response never reuses a completed preparation after retry",async()=
 });
 
 test("production boot failure leaves the native installer disconnected",()=>{
-  const patch=readFileSync(new URL("./integration.patch",import.meta.url),"utf8");
-  const block=patch.split("+++ b/apps/web/src/lib/bootError.ts")[1].split("diff --git")[0]
+  const block=process.env.FRONTEND_TEST_SRC
+    ? readFileSync(process.env.FRONTEND_TEST_SRC+"/lib/bootError.ts","utf8")
+        .match(/if \(bridge && import\.meta\.env\.PROD\) \{[\s\S]*?\} else if \(bridge\) mountUpdateButton[^;]+;/)[0]
+    : readFileSync(new URL("./integration.patch",import.meta.url),"utf8").split("+++ b/apps/web/src/lib/bootError.ts")[1].split("diff --git")[0]
     .split("\n").filter(line=>line.startsWith("+")).map(line=>line.slice(1)).join("\n");
   const updateNote={hidden:true};
   vm.runInNewContext(block.replace("import.meta.env.PROD","true"),{bridge:{},updateNote});
