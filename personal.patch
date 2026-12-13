@@ -4135,7 +4135,7 @@ index 0000000000000000000000000000000000000000..0e709e270009fe9489c5287ec5141f23
 +  await expect.element(screen.getByRole("button", { name: "Submit answer" }).last()).toBeDisabled();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
-index eac5193f0f7fe1a370b43f56eda043decf930605..e71120362987bb225c4f98ed0f0f863bcd65322b 100644
+index eac5193f0f7fe1a370b43f56eda043decf930605..cde7b39985fea5b180ba40c5c18e0a11f57a41aa 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -4184,7 +4184,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..e71120362987bb225c4f98ed0f0f863b
 +  const { WorkflowRunFeed } =
 +    await vi.importActual<typeof import("./WorkflowRunFeed")>("./WorkflowRunFeed");
 +  const current = run("a", "إصلاح الإصدار رقم 2!");
-+  state.snapshot = { workflows: [], runs: [current], questions: [] };
++  state.unlisted[current.runId] = { run: current, questions: [] };
 +  await using screen = await render(
 +    <WorkflowRunFeed
 +      environmentId={environmentId}
