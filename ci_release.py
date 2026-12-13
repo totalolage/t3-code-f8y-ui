@@ -33,15 +33,27 @@ def pages(endpoint):
     return [item for page in json.loads(data) for item in page]
 
 
-def failures():
+def failure_issues():
     issues = pages(f"repos/{REPO}/issues?state=open&per_page=100")
     return {
-        issue["title"][len(TITLE) :]: issue["number"]
+        issue["title"][len(TITLE) :]: issue
         for issue in issues
         if issue["user"]["login"] == "github-actions[bot]"
         and issue["title"].startswith(TITLE)
         and "pull_request" not in issue
     }
+
+
+def failures():
+    return {version: issue["number"] for version, issue in failure_issues().items()}
+
+
+def failure_revision(issue):
+    match = re.match(
+        r"Failed during [*]{2}[a-z]+[*]{2} at `([a-f0-9]{40})`[.]",
+        issue.get("body") or "",
+    )
+    return match[1] if match else None
 
 
 def nightly(releases):
@@ -72,11 +84,17 @@ def plan():
         targets = {st.release(latest[1:])}
         if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
             targets.add(version)
-        opened = failures()
+        opened = failure_issues()
         if os.environ["GITHUB_EVENT_NAME"] == "push":
             targets.update(st.release(v) for v in opened)
         elif os.environ["GITHUB_EVENT_NAME"] == "schedule":
-            targets.difference_update(opened)
+            # A lock commit made by Actions may have no push run or dispatch.
+            # Only suppress a known failure on this exact packaging revision.
+            for version, issue in opened.items():
+                if failure_revision(issue) == REV:
+                    targets.discard(version)
+                else:
+                    targets.add(st.release(version))
     released = published_tags()
     print("repairs=" + json.dumps(sorted(v for v in opened if tag(v) in released)))
     print("targets=" + json.dumps(sorted(v for v in targets if tag(v) not in released)))
@@ -190,13 +208,9 @@ def close_repair(target, number):
         or issue["user"]["login"] != "github-actions[bot]"
     ):
         return
-    match = re.match(
-        r"Failed during [*]{2}[a-z]+[*]{2} at `([a-f0-9]{40})`[.]",
-        issue.get("body") or "",
-    )
-    if not match:
+    failed = failure_revision(issue)
+    if not failed:
         return
-    failed = match[1]
     if (
         failed != REV
         and gh("api", f"repos/{REPO}/compare/{failed}...{REV}", "--jq", ".status")

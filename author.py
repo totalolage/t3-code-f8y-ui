@@ -102,15 +102,18 @@ def dev(project, port):
         git(project, "fetch", "origin", "main")
         if git(project, "rev-parse", "FETCH_HEAD") != git(project, "rev-parse", "HEAD"):
             root = workspace(project)
-            if (root / "baseline.json").exists():
+            baseline = root / "baseline.json"
+            if baseline.exists() and (
+                git(root / "source", "rev-parse", "HEAD") != read(baseline)["tip"]
+                or git(root / "source", "status", "--porcelain")
+            ):
+                require(
+                    len(layers.manifest(project)["patches"]) == 1,
+                    "Unpublished edits. Preserve your source changes before updating.",
+                )
                 patch, data = capture(project, root)
                 require(
-                    data == patch.read_bytes()
-                    or (
-                        git(root / "source", "rev-parse", "HEAD")
-                        == read(root / "baseline.json")["tip"]
-                        and not git(root / "source", "status", "--porcelain")
-                    ),
+                    data == patch.read_bytes(),
                     "Unpublished edits. Run ./t3-frontend capture before integrating origin/main.",
                 )
             git(project, "merge", "--ff-only", "FETCH_HEAD")
