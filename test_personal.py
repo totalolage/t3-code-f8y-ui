@@ -48,3 +48,34 @@ class Personal(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.app.install_personal()
         self.assertEqual(self.app.git("show", ":other"), "keep")
+
+    def test_capture_custom_updater_on_updated_integration(self):
+        from capture import capture
+
+        git = self.app.git
+        git("reset", "--hard", "HEAD")
+        root = self.app.root
+        pin = git("rev-parse", "HEAD")
+        (root / "frontend").mkdir()
+        (root / "frontend/fork.ts").write_text("original\n")
+        (self.app.repo / "view").write_text("integration\n")
+        git("add", "view")
+        (root / "integration.patch").write_text(git("diff", "--cached") + "\n")
+        module = self.app.repo / "apps/web/src/fork.ts"
+        module.parent.mkdir(parents=True)
+        module.write_text("original\n")
+        def commit(message):
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", message)
+
+        commit("Integrate the local frontend workflow")
+        module.write_text("custom recovery\n")
+        commit("Change dialog")
+        (root / "frontend/new.ts").write_text("new integration\n")
+        capture(self.app.repo, root, pin)
+        self.assertEqual(git("status", "--porcelain"), "")
+        git("reset", "--hard", "HEAD^")
+        (module.parent / "new.ts").write_text("new integration\n")
+        commit("New integration")
+        self.app.install_personal()
+        self.assertEqual(module.read_text(), "custom recovery\n")

@@ -267,6 +267,7 @@ class Installation:
                 cwd=cwd,
                 env={**self.env, **env},
                 stdout=sys.stderr,
+                stderr=sys.stderr,
                 pass_fds=self.lock_fds,
                 check=True,
             )

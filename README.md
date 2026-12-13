@@ -17,23 +17,10 @@ git merge upstream/main
 To capture new **committed** UI edits from the original v0.1.16 checkout, run these commands in the project clone with `FORK` set as below. The base is the updater integration commit, the first commit after the pinned T3 release. Check the diff for private content before pushing.
 
 ```sh
-(
-  set -eu
-  src="${FORK:?Set FORK first}/source"
-  tip=$(git -C "$src" rev-parse HEAD)
-  base=$(git -C "$src" rev-list --reverse --first-parent 64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff.."$tip" | head -1)
-  test "$(git -C "$src" show -s --format=%s "$base")" = "Integrate the local frontend workflow"
-  git -C "$src" diff --no-ext-diff --no-renames --binary --full-index "$base" "$tip" > personal.patch
-  export GIT_INDEX_FILE=$(mktemp -d)/index
-  git -C "$src" read-tree "$tip"
-  git -C "$src" update-index --cacheinfo 100644,$(git -C "$src" hash-object -w "$PWD/frontend/fork.ts"),apps/web/src/fork.ts
-  git -C "$src" write-tree > personal.tree
-  rm "$GIT_INDEX_FILE"
-  rmdir "$(dirname "$GIT_INDEX_FILE")"
-)
+python3 capture.py "${FORK:?Set FORK first}/source"
 ```
 
-Verify a fresh install in a separate empty directory before committing both files. After an upstream release rebase, port changes back to the pinned source or update the bootstrap release and integration together. A patch generated against a different T3 version cannot be assumed to apply. Publishing a local build and pushing this Git repository are separate operations.
+The helper replays your changes over the current integration in a temporary Git index. If a patch conflicts, it stops before writing either output. Verify a fresh install in a separate empty directory before committing both files. After an upstream release rebase, port changes back to the pinned source or update the bootstrap release and integration together. A patch generated against a different T3 version cannot be assumed to apply. Publishing a local build and pushing this Git repository are separate operations.
 
 ## About the updater
 

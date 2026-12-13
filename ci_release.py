@@ -1,5 +1,8 @@
-"""GitHub Actions entry points. Only plan and publish receive a GitHub token."""
+"""GitHub Actions entry points. Builds run without publishing credentials."""
 
+import contextlib
+import io
+import tempfile
 import hashlib
 import json
 import os
@@ -162,19 +165,90 @@ def package(dist, target, base):
     )
 
 
+def reconcile():
+    """Retry a failed close independently of the build matrix."""
+    opened = failures()
+    if opened:
+        tags = published_tags()
+        for target, number in opened.items():
+            if tag(target) in tags:
+                gh(
+                    "issue",
+                    "close",
+                    str(number),
+                    "--comment",
+                    f"Published {tag(target)}",
+                )
+
+
+def excerpt(text):
+    lines = []
+    for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
+        if not re.search(r"error|fail|TS\d{4}|exception|warning|^\s*[×x] ", line, re.I):
+            continue
+        if re.search(
+            r"token|secret|password|authorization|bearer|private.key|gh[pousr]_|github_pat_|https?://",
+            line,
+            re.I,
+        ):
+            continue
+        line = re.sub(r"[^a-zA-Z0-9 .,:/()_=+\[\]'-]", " ", line)
+        lines.append(line.strip()[:240])
+    return "\n".join(lines[-6:])
+
+
 def build(target):
+    with tempfile.TemporaryFile(mode="w+b") as log:
+        with contextlib.redirect_stderr(
+            io.TextIOWrapper(log, encoding="utf-8", write_through=True)
+        ) as stream:
+            try:
+                build_candidate(target)
+            except Exception as error:
+                stream.flush()
+                log.seek(max(0, log.tell() - 32768))
+                tail = log.read().decode("utf-8", errors="replace")
+                print(excerpt(tail), file=sys.__stderr__)
+                status = OUT / "status.json"
+                if status.exists():
+                    st.save(
+                        status,
+                        st.read(status)
+                        | {"diagnostic": excerpt(tail + "\n" + str(error))},
+                    )
+                raise
+            finally:
+                stream.detach()
+
+
+def build_candidate(target):
     job = st.read(ROOT / "job.json")
     tree = Path(job["tree"])
     _, manager, vp = pins(tree)
     tools = ROOT / "tools"
-    subprocess.run(["npm", "install", "--prefix", tools, manager, vp], check=True)
+    subprocess.run(
+        ["npm", "install", "--prefix", tools, manager, vp],
+        check=True,
+        stdout=sys.stderr,
+        stderr=sys.stderr,
+    )
     bin_dir = tools / "node_modules/.bin"
     install = st.Installation(ROOT)
     install.config["vp"] = str(bin_dir / "vp")
     install.env["PATH"] = str(bin_dir) + os.pathsep + os.environ["PATH"]
     stage("tests")
-    subprocess.run([sys.executable, "-m", "unittest"], check=True)
-    subprocess.run(["node", "--test", "frontend.test.mjs"], check=True)
+    subprocess.run(
+        [sys.executable, "-m", "unittest"],
+        check=True,
+        stdout=sys.stderr,
+        stderr=sys.stderr,
+    )
+    subprocess.run(
+        ["node", "--test", "frontend.test.mjs"],
+        check=True,
+        stdout=sys.stderr,
+        stderr=sys.stderr,
+    )
     for phase in ("check", "build", "verify"):
         stage(phase)
         job.update(install.build_step(phase, job))
@@ -192,6 +266,8 @@ def report(target, number, status):
     ]
     run = f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     body = f"Failed during **{phase}** at `{REV}`. [Diagnostics]({run})\n\n"
+    if detail := excerpt(str(status.get("diagnostic", ""))[:2000]):
+        body += f"Build diagnostics (untrusted output)\n\n```text\n{detail}\n```\n\n"
     if paths:
         body += "Conflicting files\n\n" + "".join(f"- `{p}`\n" for p in paths)
     body += (
@@ -269,7 +345,9 @@ def publish(target):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "plan":
+    if sys.argv[1] == "reconcile":
+        reconcile()
+    elif sys.argv[1] == "plan":
         plan()
     else:
         if (

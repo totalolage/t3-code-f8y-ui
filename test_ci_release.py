@@ -84,6 +84,32 @@ class Releases(unittest.TestCase):
         ]
         self.assertEqual(self.targets(), [])
 
+    def test_reconcile_closes_only_published_failures(self):
+        with (
+            patch.object(ci, "failures", return_value={"1.0.0": 7, "1.1.0": 8}),
+            patch.object(ci, "published_tags", return_value={ci.tag("1.0.0")}),
+        ):
+            ci.reconcile()
+        self.gh.assert_called_once_with(
+            "issue", "close", "7", "--comment", f"Published {ci.tag('1.0.0')}"
+        )
+
+    def test_build_failure_excerpt(self):
+        def fail(target):
+            ci.stage("check")
+            print("error token=private", file=ci.sys.stderr)
+            print("TS2322: Type mismatch @someone ```" + "!" * 8000, file=ci.sys.stderr)
+            raise ValueError("check failed")
+
+        with patch.object(ci, "build_candidate", fail), self.assertRaises(ValueError):
+            ci.build("1.0.0")
+        ci.report("1.0.0", None, ci.st.read(self.out / "status.json"))
+        body = self.gh.call_args.args[-1]
+        self.assertIn("TS2322: Type mismatch", body)
+        self.assertNotIn("private", body)
+        self.assertNotIn("@someone", body)
+        self.assertLess(len(body), 2000)
+
     def test_manual(self):
         os.environ["VERSION"] = "v1.0.0"
         with self.assertRaises(ValueError):
