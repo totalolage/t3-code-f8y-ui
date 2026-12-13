@@ -1909,7 +1909,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17d57f76bd 100644
+index 0f99901b30a81c72cb09d71708deb3df913a7742..f60e761dc3cc76a104b13ccc610cc47fc9f30d46 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -15,6 +15,7 @@ import "~/index.css";
@@ -1966,25 +1966,10 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
    state.commandSucceeds = false;
    state.relatedShells = [];
    state.remoteShells.clear();
-@@ -260,7 +274,12 @@ it("opens an idle child beside the thread, and in its place with the modifier",
-       showSideChats
-     />,
-   );
--  await screen.getByRole("button", { name: /Previous agents/ }).click();
-+  await expect.element(screen.getByRole("heading", { name: "Agents" })).toBeVisible();
-+  expect(screen.container.textContent).not.toContain("Lineage");
-+  const history = screen.getByRole("button", { name: /Previous agents/ });
-+  await expect.element(history).toHaveAttribute("aria-expanded", "false");
-+  expect(screen.container.textContent).not.toContain("Idle child");
-+  await history.click();
-   const child = screen.getByRole("button", { name: /Idle child/ });
-   await expect.element(child).toBeEnabled();
-   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
-@@ -280,3 +299,274 @@ it("opens an idle child beside the thread, and in its place with the modifier",
-   );
-   expect(panel().surfaces).toHaveLength(1);
+@@ -221,6 +235,277 @@ it("waits for the title lookup before showing a transfer whose thread has no she
+   await expect.element(failed.getByText(deletedSideChat, { exact: true })).toBeVisible();
  });
-+
+ 
 +it("keeps live descendants visible and stacks finished siblings independently by width and count", async () => {
 +  setup();
 +  const projection = makeThreadProjectionFixture();
@@ -2255,6 +2240,24 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
 +    await expect.element(fromRoot.getByText("Nested remote task", { exact: true })).toBeVisible();
 +  },
 +);
++
+ it("opens an idle child beside the thread, and in its place with the modifier", async () => {
+   setup();
+   const projection = makeThreadProjectionFixture();
+@@ -260,7 +545,12 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+       showSideChats
+     />,
+   );
+-  await screen.getByRole("button", { name: /Previous agents/ }).click();
++  await expect.element(screen.getByRole("heading", { name: "Agents" })).toBeVisible();
++  expect(screen.container.textContent).not.toContain("Lineage");
++  const history = screen.getByRole("button", { name: /Previous agents/ });
++  await expect.element(history).toHaveAttribute("aria-expanded", "false");
++  expect(screen.container.textContent).not.toContain("Idle child");
++  await history.click();
+   const child = screen.getByRole("button", { name: /Idle child/ });
+   await expect.element(child).toBeEnabled();
+   const panelRef = scopeThreadRef(environmentId, projection.thread.id);
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d36712d7389a 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
@@ -4128,351 +4131,6 @@ index 0000000000000000000000000000000000000000..dba0f5cffd9a48788a5dc144b0cf27e4
 +  await expect.element(screen.getByRole("textbox").last()).toHaveValue("");
 +  await expect.element(screen.getByRole("button", { name: "Submit answer" }).last()).toBeDisabled();
 +});
-diff --git a/apps/web/src/components/workflows/WorkflowDecision.tsx b/apps/web/src/components/workflows/WorkflowDecision.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..61cd55acbe4979f2b91423f4b359862d5f6b4587
---- /dev/null
-+++ b/apps/web/src/components/workflows/WorkflowDecision.tsx
-@@ -0,0 +1,339 @@
-+import { parseUrl } from "@t3tools/shared/url";
-+import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
-+import { T, useGT, Var } from "gt-react";
-+import { useId, useRef, useState } from "react";
-+import { useClientSettings } from "../../hooks/useSettings";
-+import { formatFullTimestamp } from "../../timestampFormat";
-+import { QuestionOption } from "../chat/QuestionOption";
-+import { Button } from "../ui/button";
-+import { Spinner } from "../ui/spinner";
-+import { Textarea } from "../ui/textarea";
-+import { type AttentionItem, workflowIpd } from "./workflowAttention";
-+import { useWorkflowDecision } from "./workflowDecisionState";
-+
-+function record(value: unknown): Record<string, unknown> {
-+  return typeof value === "object" && value !== null && !Array.isArray(value)
-+    ? (value as Record<string, unknown>)
-+    : {};
-+}
-+
-+function detailText(value: unknown): string {
-+  if (typeof value === "string") return value.trim();
-+  if (Array.isArray(value))
-+    return value.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n");
-+  return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : "";
-+}
-+
-+// Keep the body plain text except for web references. Never render HTML or media.
-+function renderQuestionBody(body: string) {
-+  const destinations = new Set<string>();
-+  const parts = [];
-+  let start = 0;
-+  for (const match of body.matchAll(/!?\[([^\]\n]*)\]\(([^\s)]+)\)|https?:\/\/[^\s<>()]+/gi)) {
-+    const url = match[2] ?? match[0];
-+    const parsed = parseUrl(url);
-+    if (match[0].startsWith("!") || !/^https?:\/\//i.test(url) || !parsed) continue;
-+    if (destinations.has(parsed.href)) continue;
-+    destinations.add(parsed.href);
-+    parts.push(
-+      body.slice(start, match.index),
-+      <a
-+        key={match.index}
-+        href={url}
-+        target="_blank"
-+        rel="noopener noreferrer"
-+        className="text-primary underline"
-+      >
-+        {match[1] || url}
-+      </a>,
-+    );
-+    start = match.index + match[0].length;
-+  }
-+  return {
-+    destinations,
-+    content: (
-+      <>
-+        {parts}
-+        {body.slice(start)}
-+      </>
-+    ),
-+  };
-+}
-+
-+export function WorkflowDecision({ item }: { item: AttentionItem }) {
-+  const gt = useGT();
-+  const format = useClientSettings((s) => s.timestampFormat);
-+  const { question } = item;
-+  const { draft, canAnswer, locked, edit, submit, recheck } = useWorkflowDecision(item);
-+  const [confirmation, setConfirmation] = useState<typeof draft | null>(null);
-+  const [invalid, setInvalid] = useState<typeof draft | null>(null);
-+  const reasonRef = useRef<HTMLTextAreaElement>(null);
-+  const errorId = useId();
-+  const view = readWorkflowQuestion(question);
-+  const body = view.body && view.body !== view.title ? renderQuestionBody(view.body) : null;
-+  const links = new Map<string, string>();
-+  for (const { url, label } of view.links) {
-+    const href = new URL(url).href;
-+    if (!body?.destinations.has(href)) links.set(href, label);
-+  }
-+  const source = workflowIpd(question)?.issueUrl;
-+  if (source) {
-+    const href = new URL(source).href;
-+    if (!links.has(href) && !body?.destinations.has(href)) links.set(href, item.source || source);
-+  }
-+  const request = record(question.request);
-+  const values = view.choices.map(({ value }) => value);
-+  const valid =
-+    Array.isArray(request.choices) &&
-+    values.length > 0 &&
-+    values.length === request.choices.length &&
-+    values.every((value) => value.trim() !== "") &&
-+    new Set(values).size === values.length;
-+  const data = record(request.data);
-+  const policy = question.kind === "approval" && question.name === "human-approval";
-+  const recovery = question.kind === "approval-recovery" && question.name === "recover-approval";
-+  const kind =
-+    item.kindLabel ??
-+    (question.kind === "approval"
-+      ? gt`Approval needed`
-+      : question.kind === "approval-recovery"
-+        ? gt`Recovery needed`
-+        : gt`Question`);
-+  const effects = new Map<string, string>(
-+    policy
-+      ? [
-+          ["approve", gt`Release this scope after workflow checks.`],
-+          ["reject", gt`Record a rejection.`],
-+          ["defer", gt`End this request without releasing work.`],
-+        ]
-+      : recovery
-+        ? [
-+            ["retry", gt`Return to intake for fresh checks without approving.`],
-+            ["hold", gt`Stop automatic attempts until a new request without approving.`],
-+          ]
-+        : [],
-+  );
-+  const scope = policy ? detailText(data.approvalRequired) : "";
-+  const context =
-+    policy || recovery
-+      ? [
-+          [gt`Diagnostic`, data.diagnostic],
-+          [gt`Instructions`, data.instructions],
-+          [gt`Summary`, data.summary],
-+          [gt`Recommendation`, data.recommendation],
-+          [gt`Options`, data.options],
-+          [gt`Risks`, data.risks],
-+          [gt`Council input`, data.councilInput],
-+        ]
-+          .map(([label, value]) => ({ label: String(label), text: detailText(value) }))
-+          .filter(({ text }) => text && text !== scope && !view.body?.includes(text))
-+      : [];
-+  const selection = view.choices.find((choice) => choice.value === draft.choice);
-+  const confirming = confirmation === draft;
-+  const required = selection?.requireReason === true;
-+  const pending = draft.phase === "sending" || draft.phase === "checking";
-+  const closed = draft.phase === "closed" || draft.phase === "sent";
-+  const choose = (choice: string) => {
-+    if (!locked && valid) edit({ choice });
-+  };
-+  const send = () => {
-+    if (!selection || locked || !valid) return;
-+    if (required && !draft.reason.trim()) {
-+      setInvalid(draft);
-+      reasonRef.current?.focus();
-+      return;
-+    }
-+    if (
-+      !confirming &&
-+      question.kind === "approval" &&
-+      ["approve", "reject"].includes(selection.value)
-+    ) {
-+      setConfirmation(draft);
-+      return;
-+    }
-+    setConfirmation(null);
-+    void submit();
-+  };
-+
-+  return (
-+    <section
-+      className="flex min-w-0 flex-col gap-2 wrap-anywhere text-sm"
-+      aria-label={view.title}
-+      onKeyDown={(event) => {
-+        event.stopPropagation();
-+        if (
-+          event.target === reasonRef.current ||
-+          event.altKey ||
-+          event.ctrlKey ||
-+          event.metaKey ||
-+          event.repeat ||
-+          !/^[1-9]$/.test(event.key)
-+        )
-+          return;
-+        const choice = view.choices[Number(event.key) - 1];
-+        if (choice) {
-+          event.preventDefault();
-+          choose(choice.value);
-+        }
-+      }}
-+    >
-+      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-+        <span>{kind}</span>
-+        <span>{item.workflow}</span>
-+        <span>{item.environmentLabel}</span>
-+        <time dateTime={question.askedAt}>{formatFullTimestamp(question.askedAt, format)}</time>
-+      </div>
-+      <h3 className="whitespace-pre-wrap font-semibold" dir="auto">
-+        {view.title}
-+      </h3>
-+      {scope && !view.body?.includes(scope) ? (
-+        <p className="whitespace-pre-wrap">
-+          <strong>
-+            <T>Approval required</T>
-+          </strong>{" "}
-+          {scope}
-+        </p>
-+      ) : null}
-+      {body ? (
-+        <p className="whitespace-pre-wrap" dir="auto">
-+          {body.content}
-+        </p>
-+      ) : null}
-+      {context.length ? (
-+        <details open={context.every(({ text }) => text.length < 240)}>
-+          <summary className="cursor-pointer text-xs font-medium text-secondary-label">
-+            <T>Decision details</T>
-+          </summary>
-+          <dl>
-+            {context.map(({ label, text }) => (
-+              <div key={label} className="mt-1">
-+                <dt className="text-xs font-medium text-secondary-label">{label}</dt>
-+                <dd className="whitespace-pre-wrap">{text}</dd>
-+              </div>
-+            ))}
-+          </dl>
-+        </details>
-+      ) : null}
-+      {links.size ? (
-+        <div className="flex flex-wrap gap-x-3">
-+          {[...links].map(([url, label]) => (
-+            <a
-+              key={url}
-+              target="_blank"
-+              rel="noopener noreferrer"
-+              href={url}
-+              className="text-primary underline"
-+            >
-+              {label}
-+            </a>
-+          ))}
-+        </div>
-+      ) : null}
-+      {!valid ? (
-+        <p role="status">
-+          <T>Cannot answer this question</T>
-+        </p>
-+      ) : closed ? (
-+        <p role="status">{draft.phase === "sent" ? gt`Answer sent` : gt`No longer pending`}</p>
-+      ) : (
-+        <>
-+          <div>
-+            {view.choices.map(({ value, description }, index) => (
-+              <QuestionOption
-+                key={value}
-+                label={value}
-+                description={description ?? effects.get(value)}
-+                selected={draft.choice === value}
-+                onSelect={() => choose(value)}
-+                disabled={locked}
-+                shortcut={index < 9 && !locked ? String(index + 1) : null}
-+              />
-+            ))}
-+          </div>
-+          {item.stale ? (
-+            <p role="status">
-+              <T>Waiting for synchronization</T>
-+            </p>
-+          ) : !canAnswer ? (
-+            <p role="status">
-+              <T>You don’t have permission to answer</T>
-+            </p>
-+          ) : (
-+            <>
-+              <Textarea
-+                size="sm"
-+                rows={1}
-+                placeholder={required ? gt`Reason required` : gt`Reason (optional)`}
-+                aria-label={gt`Reason`}
-+                value={draft.reason}
-+                ref={reasonRef}
-+                aria-required={required}
-+                aria-invalid={invalid === draft}
-+                aria-describedby={invalid === draft ? errorId : undefined}
-+                disabled={locked}
-+                onChange={(event) => edit({ reason: event.target.value })}
-+              />
-+              {invalid === draft ? (
-+                <p id={errorId} role="alert" className="text-xs text-destructive">
-+                  <T>This choice requires a reason.</T>
-+                </p>
-+              ) : null}
-+              {draft.error ? (
-+                <p role="alert" className="text-xs text-destructive">
-+                  {draft.error}
-+                </p>
-+              ) : null}
-+              {confirming && selection ? (
-+                <p role="status" className="font-medium">
-+                  <T>
-+                    Confirm <Var>{selection.value}</Var> for <Var>{scope || view.title}</Var>?
-+                  </T>
-+                </p>
-+              ) : null}
-+              <div className="flex flex-wrap items-center gap-2">
-+                {pending ? (
-+                  <span role="status" className="flex items-center gap-2">
-+                    <Spinner />
-+                    {draft.phase === "sending"
-+                      ? gt`Sending ${{ choice: draft.choice ?? "" }}`
-+                      : gt`Checking answer`}
-+                  </span>
-+                ) : draft.phase === "unknown" ? (
-+                  <>
-+                    <span role="status">
-+                      <T>Waiting for confirmation</T>
-+                    </span>
-+                    <Button
-+                      size="sm"
-+                      variant="outline"
-+                      type="button"
-+                      onClick={() => void recheck()}
-+                    >
-+                      <T>Check again</T>
-+                    </Button>
-+                  </>
-+                ) : (
-+                  <>
-+                    {confirming ? (
-+                      <Button
-+                        type="button"
-+                        size="sm"
-+                        variant="outline"
-+                        onClick={() => setConfirmation(null)}
-+                      >
-+                        <T>Cancel</T>
-+                      </Button>
-+                    ) : null}
-+                    <Button type="button" size="sm" disabled={locked || !selection} onClick={send}>
-+                      {confirming ? gt`Confirm decision` : gt`Submit answer`}
-+                    </Button>
-+                  </>
-+                )}
-+              </div>
-+            </>
-+          )}
-+        </>
-+      )}
-+    </section>
-+  );
-+}
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 index eac5193f0f7fe1a370b43f56eda043decf930605..01530c210d78b0c03034d31f76e9641aa8e74f79 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
@@ -4660,7 +4318,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..01530c210d78b0c03034d31f76e9641a
 +  expect(open).toHaveBeenCalledWith(remote);
  });
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
-index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffcd3d917a1 100644
+index 61284b48cfb9432fd38ae1f6c138c8ac333c1ee8..0fcab378bec25713e969ee82fb603ffcd3d917a1 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
 @@ -1,11 +1,6 @@
@@ -4684,7 +4342,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    type WorkflowRunNode,
    withWorkflowRun,
  } from "@t3tools/client-runtime/workflows";
-@@ -41,21 +35,16 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
+@@ -41,22 +35,16 @@ import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "rea
  import { isCommandPaletteOpen } from "../../commandPaletteBus";
  import { useMediaQuery } from "../../hooks/useMediaQuery";
  import { useNowMinute } from "../../hooks/useNowMinute";
@@ -4695,6 +4353,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
  import { useEnvironmentQuery } from "../../state/query";
  import { serverEnvironment } from "../../state/server";
 -import { useAtomCommand } from "../../state/use-atom-command";
+-import { textDirection } from "../../textDirection";
 -import ChatMarkdown from "../ChatMarkdown";
  import { Button } from "../ui/button";
  import { Input } from "../ui/input";
@@ -4707,7 +4366,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
  import type { WorkflowPaneTab } from "./workflowPane.logic";
  import {
    useOpenReferencePage,
-@@ -72,8 +61,9 @@ import {
+@@ -73,8 +61,9 @@ import {
  import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
  import { WorkflowsEmpty } from "./WorkflowsEmpty";
  import {
@@ -4718,7 +4377,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    workflowInboxPrimaryLink,
    workflowInboxQueue,
    workflowInboxRows,
-@@ -88,11 +78,6 @@ import {
+@@ -89,11 +78,6 @@ import {
  
  const isWorkflowRequestError = Schema.is(WorkflowRequestError);
  
@@ -4730,7 +4389,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
  const EVERY_KIND = "*";
  const EVERY_WORKFLOW = "";
  const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-@@ -135,18 +120,6 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
+@@ -136,18 +120,6 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
    return true;
  }
  
@@ -4749,7 +4408,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
  type FocusArea =
    /** The list, or nothing focused: every list key. */
    | "list"
-@@ -170,18 +143,8 @@ type FocusArea =
+@@ -171,18 +143,8 @@ type FocusArea =
  const LETTER_WIDGETS =
    "[role=combobox],[role=listbox],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=grid],[role=tree],[role=treegrid],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox],[role=application]";
  
@@ -4768,7 +4427,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
  export type WorkflowsScope = "needs-you" | "all";
  
  /** Whether `tab` in the pane beside the queue shows `reference`. */
-@@ -197,11 +160,12 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
+@@ -198,11 +160,12 @@ const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubje
  /**
   * Workflows as one workspace: a dense list to scan and filter, and the picked row beside it. A
   * row with a question open is decided right there, in either scope; one without shows its run.
@@ -4783,7 +4442,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    scope,
    selectedRunId,
    runOpen,
-@@ -215,38 +179,40 @@ export function WorkflowInbox({
+@@ -216,38 +179,40 @@ export function WorkflowInbox({
    onOpenDefinitions,
  }: {
    readonly environmentId: EnvironmentId;
@@ -4835,7 +4494,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    const [filter, setFilter] = useState<WorkflowInboxFilter>({
      text: "",
      kind: null,
-@@ -258,17 +224,8 @@ export function WorkflowInbox({
+@@ -259,17 +224,8 @@ export function WorkflowInbox({
    const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
    // On narrow screens the list and the detail take turns; a link to a run opens on the run.
    const [reading, setReading] = useState(selectedRunId !== null || shownTab !== null);
@@ -4853,7 +4512,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    // The linked item's whole box, and its scrolling body that takes focus to be read.
    const viewerBox = useRef<HTMLDivElement | null>(null);
    const viewerScroll = useRef<HTMLDivElement | null>(null);
-@@ -285,8 +242,6 @@ export function WorkflowInbox({
+@@ -286,8 +242,6 @@ export function WorkflowInbox({
    const [focusArea, setFocusArea] = useState<FocusArea>("list");
    const listbox = useRef<HTMLDivElement | null>(null);
    const list = useRef<LegendListRef | null>(null);
@@ -4862,7 +4521,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    const detailSection = useRef<HTMLElement | null>(null);
  
    // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-@@ -300,30 +255,32 @@ export function WorkflowInbox({
+@@ -301,30 +255,32 @@ export function WorkflowInbox({
    }
    // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
    // after a link named it keeps it, though the pick lets go of the link.
@@ -4904,7 +4563,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
          );
    const nodes = groups === null ? [] : allWorkflowRunNodes(groups);
    const nodeById = new Map(nodes.map((node) => [node.run.runId, node]));
-@@ -335,47 +292,46 @@ export function WorkflowInbox({
+@@ -336,47 +292,46 @@ export function WorkflowInbox({
      }
      return node?.run.runId ?? runId;
    };
@@ -4969,7 +4628,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
    /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
    const listedRow = (row: WorkflowInboxRow) =>
-@@ -389,12 +345,14 @@ export function WorkflowInbox({
+@@ -390,12 +345,14 @@ export function WorkflowInbox({
    const pickedRow =
      picked === null
        ? null
@@ -4990,7 +4649,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    // Opening the picked question's run names that run; the question stays the one picked, even
    // while a filter hides it from the list.
    const selected: WorkflowInboxRow | null =
-@@ -414,12 +372,15 @@ export function WorkflowInbox({
+@@ -415,12 +372,15 @@ export function WorkflowInbox({
    if (shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))) {
      setPicked(shownRow);
    }
@@ -5008,7 +4667,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
    const detail = useEnvironmentQuery(
      detailRunId === null
-@@ -453,26 +414,23 @@ export function WorkflowInbox({
+@@ -454,26 +414,23 @@ export function WorkflowInbox({
    const referencesError = detail.error ?? rowDetail.error ?? null;
    const referencesLoaded =
      detail.data != null && (selected?.runId === detailRunId || rowDetail.data != null);
@@ -5047,7 +4706,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    /** Whether letters typed at `target` are its own: text entry, type-ahead, a widget's keys. */
    const takesLetters = (target: Element) => {
      if (isEditable(target)) return true;
-@@ -541,7 +499,7 @@ export function WorkflowInbox({
+@@ -542,7 +499,7 @@ export function WorkflowInbox({
      setReading(true);
      if (ask !== null) {
        runOpenedFrom.current = opener;
@@ -5056,7 +4715,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
      }
      focusRun();
    };
-@@ -598,7 +556,7 @@ export function WorkflowInbox({
+@@ -599,7 +556,7 @@ export function WorkflowInbox({
      if (primary === null) return closeLinked();
      // The opener belonged to the row being left.
      openedFrom.current = null;
@@ -5065,7 +4724,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    };
  
    // The detail is rebuilt for each row. Focus left in it would be recovered to the page header,
-@@ -629,24 +587,9 @@ export function WorkflowInbox({
+@@ -630,24 +587,9 @@ export function WorkflowInbox({
      follow(row);
      setPicked(row);
      setNamed(null);
@@ -5090,7 +4749,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    /** L: the subject, or else the first linked item, in place of the detail; again, closed. */
    const toggleLinked = () => {
      if (selected === null || links === null) return;
-@@ -661,76 +604,21 @@ export function WorkflowInbox({
+@@ -662,76 +604,21 @@ export function WorkflowInbox({
        (focused === runScroll.current || runBox.current?.contains(focused) === true)
          ? focused
          : null;
@@ -5170,7 +4829,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
      // A dialog keeps its keys. Not "any dialog on the page": the pull request view keeps a
      // non-modal composer popup mounted, and modals hold focus, so the target says enough.
      if (
-@@ -740,34 +628,6 @@ export function WorkflowInbox({
+@@ -741,34 +628,6 @@ export function WorkflowInbox({
        return;
      }
      const escape = event.key === "Escape";
@@ -5205,7 +4864,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
      const navigate = () => {
        if (event.key === "j" || event.key === "k") {
          event.preventDefault();
-@@ -786,7 +646,7 @@ export function WorkflowInbox({
+@@ -787,7 +646,7 @@ export function WorkflowInbox({
        case "viewer-widget":
          return;
        case "page":
@@ -5214,7 +4873,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
          return;
        // The run's and linked item's own controls keep their keys; letters they have no use for
        // move on.
-@@ -808,7 +668,7 @@ export function WorkflowInbox({
+@@ -809,7 +668,7 @@ export function WorkflowInbox({
          if (escape) {
            event.preventDefault();
            backToList();
@@ -5223,7 +4882,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
          return;
        // Reading the run or linked item: arrows and Page keys scroll it; J and K still move on.
        case "viewer": {
-@@ -818,8 +678,7 @@ export function WorkflowInbox({
+@@ -819,8 +678,7 @@ export function WorkflowInbox({
          } else if (escape) {
            event.preventDefault();
            closeLayerOf(event.target);
@@ -5233,7 +4892,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
          return;
        }
        case "list":
-@@ -848,10 +707,7 @@ export function WorkflowInbox({
+@@ -849,10 +707,7 @@ export function WorkflowInbox({
          filterInput.current?.focus();
          return;
        case "Escape":
@@ -5245,7 +4904,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
            event.preventDefault();
            closeLinked();
          } else if (runLayer) {
-@@ -864,21 +720,13 @@ export function WorkflowInbox({
+@@ -865,21 +720,13 @@ export function WorkflowInbox({
          event.preventDefault();
          toggleLinked();
          return;
@@ -5267,7 +4926,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    });
    const onFocusMoved = useEffectEvent(() => {
      const focused = document.activeElement;
-@@ -971,7 +819,7 @@ export function WorkflowInbox({
+@@ -972,7 +819,7 @@ export function WorkflowInbox({
              The last version that did keeps running.
            </T>
          </span>
@@ -5276,7 +4935,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
            <T>Open the file</T>
          </Button>
        </div>
-@@ -1044,7 +892,12 @@ export function WorkflowInbox({
+@@ -1045,7 +892,12 @@ export function WorkflowInbox({
        }
      />
    );
@@ -5290,7 +4949,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
      // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
      if (viewer !== null) {
        return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
-@@ -1062,7 +915,7 @@ export function WorkflowInbox({
+@@ -1063,7 +915,7 @@ export function WorkflowInbox({
                <button
                  type="button"
                  className="underline underline-offset-2 hover:text-foreground"
@@ -5299,7 +4958,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
                >
                  Definitions
                </button>
-@@ -1086,21 +939,19 @@ export function WorkflowInbox({
+@@ -1087,21 +939,19 @@ export function WorkflowInbox({
    const linkActions = (
      <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
    );
@@ -5325,7 +4984,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
        context={context}
        referencesAfter={linkActions}
      />
-@@ -1273,23 +1124,17 @@ export function WorkflowInbox({
+@@ -1274,23 +1124,17 @@ export function WorkflowInbox({
                  pinnedIndex={currentIndex}
                  onLoad={handleListLoad}
                  renderRow={(row, index, nowMs) => {
@@ -5353,7 +5012,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
                        onPick={() => pick(row.key)}
                      />
                    );
-@@ -1302,7 +1147,6 @@ export function WorkflowInbox({
+@@ -1303,7 +1147,6 @@ export function WorkflowInbox({
                {allRuns
                  ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
                  : gt`${{ count: shownWaiting }} waiting`}
@@ -5361,7 +5020,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
              </span>
              {allRuns && skipped > 0 ? (
                <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
-@@ -1328,7 +1172,7 @@ export function WorkflowInbox({
+@@ -1329,7 +1172,7 @@ export function WorkflowInbox({
                <div className="flex-1" />
              ) : (
                <QueueClear
@@ -5370,7 +5029,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
                  hiddenWaiting={hiddenWaiting}
                  onShowAll={() => setFilter({ text: "", kind: null, sort: filter.sort })}
                />
-@@ -1358,31 +1202,18 @@ export function WorkflowInbox({
+@@ -1359,31 +1202,18 @@ export function WorkflowInbox({
              </div>
            ) : (
              <InboxPreview
@@ -5404,7 +5063,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
                onOpenRun={(opener) => (runLayer ? closeRun() : openRunDetail(opener))}
                runOpen={runLayer}
                runDetail={
-@@ -1398,7 +1229,6 @@ export function WorkflowInbox({
+@@ -1399,7 +1229,6 @@ export function WorkflowInbox({
                              runTitle={runNode.run.title}
                              onBack={closeRun}
                            />,
@@ -5412,7 +5071,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
                          )}
                    </RunLayer>
                  )
-@@ -1484,8 +1314,6 @@ function InboxRowItem({
+@@ -1485,8 +1314,6 @@ function InboxRowItem({
    asks,
    current,
    answered,
@@ -5421,7 +5080,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    onPick,
  }: {
    readonly row: WorkflowInboxRow;
-@@ -1498,8 +1326,6 @@ function InboxRowItem({
+@@ -1499,8 +1326,6 @@ function InboxRowItem({
    readonly asks: boolean;
    readonly current: boolean;
    readonly answered: string | null;
@@ -5430,7 +5089,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    readonly onPick: () => void;
  }) {
    const title = row.run?.title ?? row.ask?.view.title ?? row.runId;
-@@ -1523,28 +1349,25 @@ function InboxRowItem({
+@@ -1524,28 +1349,25 @@ function InboxRowItem({
      >
        {answered !== null ? (
          <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
@@ -5465,7 +5124,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
            </span>
            <RowAge value={row.ask?.question.askedAt ?? row.run?.updatedAt ?? null} nowMs={nowMs} />
          </>
-@@ -1582,25 +1405,14 @@ function InboxPreview({
+@@ -1583,25 +1405,14 @@ function InboxPreview({
    row,
    ask,
    kindLabel,
@@ -5492,7 +5151,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    onOpenRun,
    runOpen,
    runDetail,
-@@ -1608,40 +1420,23 @@ function InboxPreview({
+@@ -1609,40 +1420,23 @@ function InboxPreview({
    readonly row: WorkflowInboxRow;
    readonly ask: WorkflowInboxAsk;
    readonly kindLabel: string;
@@ -5534,7 +5193,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
    return (
      <div className="flex min-h-0 flex-1 flex-col">
        {/* The run's own header stands in for this one while the run shows; kept mounted so the
-@@ -1728,133 +1523,13 @@ function InboxPreview({
+@@ -1729,134 +1523,13 @@ function InboxPreview({
            inert={viewer !== null || runDetail !== null}
          >
            <div className="max-w-[72ch] px-4 py-3">
@@ -5604,6 +5263,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
 -              rows={2}
 -              className="mt-2"
 -              value={reason}
+-              dir={textDirection(reason) ?? "auto"}
 -              disabled={locked}
 -              aria-label={gt`Reason for ${{ title: view.title }}`}
 -              placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
@@ -5669,7 +5329,7 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..0fcab378bec25713e969ee82fb603ffc
      </div>
    );
  }
-@@ -2228,29 +1903,11 @@ function ShortcutLegend({
+@@ -2230,29 +1903,11 @@ function ShortcutLegend({
            <Hint keys={["J", "K"]}>
              <T>move</T>
            </Hint>
@@ -6615,7 +6275,7 @@ index 0000000000000000000000000000000000000000..fb0eac5e294250402420f824a7eae2ea
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
-index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d2674039545667 100644
+index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d2674039545667 100644
 --- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 +++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 @@ -1,3 +1,4 @@
@@ -6647,7 +6307,12 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
  
  import { requestConfirmDialog } from "../../confirmDialog";
  import { useNowMinute } from "../../hooks/useNowMinute";
-@@ -52,13 +45,11 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
+@@ -48,18 +41,15 @@ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useEnvironmentSessionId } from "../../state/session";
+ import { useAtomCommand } from "../../state/use-atom-command";
+-import { textDirection } from "../../textDirection";
+ import { formatRelativeTimeLabel } from "../../timestampFormat";
  import ChatMarkdown from "../ChatMarkdown";
  import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
  import { Button } from "../ui/button";
@@ -6661,7 +6326,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    workflowAgentSummary,
    isOwnWorkflowAnswer,
    workflowAnswer,
-@@ -75,7 +66,6 @@ import {
+@@ -76,7 +66,6 @@ import {
    workflowOneLine,
    type WorkflowBeat,
    type WorkflowFeedRow,
@@ -6669,7 +6334,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    type WorkflowQuickSteps,
    type WorkflowRunNode,
    type WorkflowRunTone,
-@@ -216,13 +206,6 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
+@@ -217,13 +206,6 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
          )}`,
        );
  
@@ -6683,7 +6348,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
  export function WorkflowRunFeed({
    environmentId,
    node,
-@@ -231,7 +214,6 @@ export function WorkflowRunFeed({
+@@ -232,7 +214,6 @@ export function WorkflowRunFeed({
    onSelect,
    onOpenThread,
    onOpenReference,
@@ -6691,7 +6356,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    embedded = false,
    context,
    referencesAfter,
-@@ -244,12 +226,6 @@ export function WorkflowRunFeed({
+@@ -245,12 +226,6 @@ export function WorkflowRunFeed({
    readonly onSelect: (runId: string | null) => void;
    readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
    readonly onOpenReference: (reference: WorkflowRunReference, opener: HTMLButtonElement) => void;
@@ -6704,7 +6369,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    readonly embedded?: boolean;
    /** The host's own line above the title: its way back and actions, and what it adds. */
    readonly context?: ReactNode;
-@@ -282,17 +258,6 @@ export function WorkflowRunFeed({
+@@ -283,17 +258,6 @@ export function WorkflowRunFeed({
    const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
    const [busy, setBusy] = useState(false);
    const target = { environmentId, input: { runId: run.runId } };
@@ -6722,7 +6387,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    const resumeRun = async () => {
      if (busy) return;
      setBusy(true);
-@@ -502,7 +467,7 @@ export function WorkflowRunFeed({
+@@ -503,7 +467,7 @@ export function WorkflowRunFeed({
      (feed.length === 0 && run.status === "paused" && loose.length === 0);
  
    return (
@@ -6731,7 +6396,18 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
        <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
          <header className="space-y-1">
            {context}
-@@ -613,17 +578,9 @@ export function WorkflowRunFeed({
+@@ -529,9 +493,7 @@ export function WorkflowRunFeed({
+             </button>
+           )}
+           <div className="flex items-center gap-2">
+-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
+-              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
+-            </h2>
++            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
+             <WorkflowStateWord node={node} />
+             {ended ? null : (
+               <Button
+@@ -616,17 +578,9 @@ export function WorkflowRunFeed({
          {/* Above the steps, so a waiting question is read at full width without scrolling to it.
              One element whether or not the steps are there: a card made again when they arrive
              loses focus and forgets an answer it is still sending. */}
@@ -6751,7 +6427,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
            </div>
          ))}
          {withoutSteps ? null : (
-@@ -693,7 +650,7 @@ export function WorkflowRunFeed({
+@@ -696,7 +650,7 @@ export function WorkflowRunFeed({
            </div>
          )}
        </article>
@@ -6760,7 +6436,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
    );
  }
  
-@@ -1914,180 +1871,3 @@ function WorkflowPauseCard({
+@@ -1917,181 +1871,3 @@ function WorkflowPauseCard({
      </FeedCard>
    );
  }
@@ -6924,6 +6600,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..46713ccd56b633c3dd01d57cf1d26740
 -            size="sm"
 -            autoFocus
 -            value={reason}
+-            dir={textDirection(reason) ?? "auto"}
 -            disabled={busy || !canAnswer}
 -            aria-label={gt`Reason for ${{ title: view.title }}`}
 -            placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
@@ -7901,176 +7578,11 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +  };
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..e99e0ae278fe8cef8a26f9bd8fc8be766d8e3a0c 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..ee545b3e802b653b19e914aa454c61c7d6671722 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -10940,8 +10940,6 @@
-   "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
-   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
-   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
--  "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
--  "205aebd39280171b": "Abstammung",
-   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
-   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
-   "f3867dc4375508d8": "Nebenchats",
-@@ -11450,10 +11448,9 @@
-   "4a5b2fa42b4f00e5": "Branch und Pull Request",
-   "aa3c0b142e86e0b7": "Änderungen",
-   "89b47ad6c14843e3": "Server",
--  "bc3eb65b3b8e1dd9": "Abstammung",
-   "ae019410a77801db": "Aufgaben des Agenten",
-   "8adb8d5bf0dd8021": "Rechnerauslastung",
--  "65ffeb57c792abf4": "Herkunft und Nebenchats",
-+  "0dbc230e5b611b70": "Agenten und Nebenchats",
-   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
-   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
-   "d5e49858274cf431": ["Sucht nach ", ["label"]],
-@@ -16011,7 +16008,16 @@
-   "e05df18a60c4310e": "Gemeinsame Richtlinie",
-   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
-   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
-+  "f611fca39aa67e8f": [
-+    [
-+      "count",
-+      "plural",
-+      {
-+        "one": "Sekunde",
-+        "other": "Sekunden"
-+      }
-+    ]
-+  ],
-   "ec045fc4902f8611": "Intervall für Anbieterzustand",
-   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
-   "4105164e21ea3baf": "Energiemonitor des Hosts",
-@@ -21436,7 +21442,6 @@
-   "5d79960ab601b701": "Tastenkürzel wählen",
-   "2fbd421139ce3c29": "Zurück",
-   "c4828c33d09ed09c": "Vorwärts",
--  "18600b36873c0a35": "T3-Code-Startseite",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22463,14 +22468,11 @@
-   ],
-   "6e273cbecdaed47a": [["count"], " warten auf dich"],
-   "eea200a1bede92b3": [["count"], " wartend"],
--  "417e75621733422e": [["count"], " beantwortet"],
-   "63b544ca065ab8d5": "Übersprungene ausblenden",
-   "8ee0c7ef7b01eb58": [["count"], " übersprungene anzeigen"],
-   "db71c0643c33a4eb": "Der gewählte Lauf",
-   "1a0156884c000be7": "Die gewählte Frage",
-   "e9a2106deb26d981": "Zurück zur Liste",
--  "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
--  "f12c220132c148da": "Begründung (r). Gilt für die Antwort, die du wählst.",
-   "df319c2f329d9589": "Der Lauf",
-   "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
-   "43940245d18474c4": "Im Web öffnen",
-@@ -22539,49 +22541,6 @@
-     }
-   ],
-   "c98009be9a273b31": "Ausführung öffnen",
--  "92b3fd4692be3196": "Diese Frage wurde anderswo geschlossen, daher kann sie hier nicht beantwortet werden. Drück J für die nächste.",
--  "4533c2667c3e567d": [
--    "Beantwortet: ",
--    {
--      "i": 1,
--      "v": "v"
--    },
--    ". Der Lauf geht ohne dich weiter."
--  ],
--  "77073122a060f708": [
--    "Sende ",
--    {
--      "i": 1,
--      "v": "v"
--    },
--    "…"
--  ],
--  "04d149d37bd64a45": [
--    "Nicht beantwortet: ",
--    {
--      "i": 1,
--      "v": "v"
--    },
--    ". Nichts wurde geändert; versuch es erneut."
--  ],
--  "0dba2de5d251a13e": [
--    {
--      "i": 1,
--      "v": "v"
--    },
--    " braucht eine Begründung. Schreib sie und drück dann"
--  ],
--  "6e6338dff630da85": [
--    "Mit ",
--    {
--      "i": 1,
--      "v": "v"
--    },
--    " antworten? Drück"
--  ],
--  "5dcc608130058a91": "Du kannst diese Frage lesen, aber hier nicht beantworten.",
--  "5a67b54b4d3b5e88": "Wähl mit einer Zahl und bestätige mit Enter, oder klick eine Option an.",
--  "2c88228dcf68136f": "Klick eine Option an, oder drück Esc und wähl mit einer Zahl.",
-   "a0853e7a9b995cd3": "Zurück zur Entscheidung",
-   "1513a15edb785f58": "Zurück zum Lauf",
-   "a9daa49a2cea608e": "Zurück zur Frage",
-@@ -22595,11 +22554,7 @@
-   "80c048a9aa342fd6": "bewegen",
-   "ad54b42fb39e5444": "zwischen Elementen wechseln",
-   "88e1a60a5763ae49": "drücken",
--  "6ae2c21c8ce9a9be": "Option wählen",
--  "ed21071d64e5b294": "bestätigen",
--  "de36e8073b449873": "abbrechen",
-   "de83551dc1d3e27f": "verknüpftes Element öffnen",
--  "0f2d3267c005ee86": "begründen",
-   "e5f0a740f34abf81": "Lauf öffnen",
-   "b64bad46b0393fcc": "Lauf lesen",
-   "8779da9f65deb1b4": "filtern",
-@@ -22676,8 +22631,6 @@
-   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
-   "00bca85ab38e38e2": "Grund der Pause",
-   "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
--  "cd3a5d96dda4cc72": "Die Frage konnte nicht beantwortet werden",
--  "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
-   "004c41aff9c97873": "Ausführungen",
-   "2996e0b92cb5a68f": [
-     "Teil von ",
-@@ -22782,27 +22735,6 @@
-   ],
-   "3d9761e81798fcd8": "Fortsetzen",
-   "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
--  "bc1e0a2a0f1e9552": "Braucht dich",
--  "baafd874834e2074": "Zur Entscheidung",
--  "5ff658b6115e1070": [
--    "gefragt",
--    " ",
--    {
--      "i": 1,
--      "v": "v"
--    },
--    " ",
--    "· die Ausführung wartet auf dich"
--  ],
--  "02dfe6c63fd0b8a1": "Begründung hinzufügen",
--  "19abd94828a3bdbc": "Erst den Agenten fragen",
--  "15cf3d003cde7ed7": [
--    {
--      "i": 1,
--      "v": "v"
--    },
--    " braucht eine Begründung."
--  ],
-   "5b89593fcd070edf": "hängt möglicherweise",
-   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
-   "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23423,78 @@
-   "020d18c320e5dd3f": "Nach unten",
-   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
-   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Braucht dich",
 +  "c866242b57a43df7": "Workflow-Fragen",
 +  "33d0ab9016c32d8b": "Offene Anfrage auswählen",
@@ -8143,89 +7655,87 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..e99e0ae278fe8cef8a26f9bd8fc8be76
 +  "ad0c9138be059006": "Keine Fragen zur Anzeige verfügbar",
 +  "3a71e58c8ba27ddf": "Keine offenen Fragen",
 +  "3c204fb2b2823522": "Frage nicht verfügbar",
-+  "c01f83570cb733d7": "Die Antwort konnte nicht bestätigt werden."
- }
-diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579eb1dabfdc 100644
---- a/apps/web/src/i18n/translations/en.json
-+++ b/apps/web/src/i18n/translations/en.json
-@@ -10644,8 +10644,6 @@
-   "3e43ba38dc317506": ["Merge this conversation back into ", ["parentTitle"]],
-   "74a75caba8d196d3": "Merge this conversation back into its source",
-   "70072b424c800470": ["Stop subagent ", ["threadTitle"]],
--  "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
--  "205aebd39280171b": "Lineage",
-   "e9cc11706d0f04d4": "More thread actions",
-   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
-   "f3867dc4375508d8": "Side chats",
-@@ -11154,10 +11152,9 @@
-   "4a5b2fa42b4f00e5": "Branch and pull request",
-   "aa3c0b142e86e0b7": "Changes",
-   "89b47ad6c14843e3": "Servers",
--  "bc3eb65b3b8e1dd9": "Lineage",
-   "ae019410a77801db": "Agent tasks",
-   "8adb8d5bf0dd8021": "Machine load",
--  "65ffeb57c792abf4": "Lineage and side chats",
-+  "0dbc230e5b611b70": "Agents and side chats",
-   "be81ceabbb653b72": ["Editing ", ["label"]],
-   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
-   "d5e49858274cf431": ["Searching for ", ["label"]],
-@@ -15751,7 +15748,16 @@
-   "e05df18a60c4310e": "Shared policy",
-   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
-   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
++  "c01f83570cb733d7": "Die Antwort konnte nicht bestätigt werden.",
+   "58340a699c9ec941": "Nebenchat",
+   "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
+   "ee478f4526b4ca8f": "Thread",
+@@ -10940,8 +11013,6 @@
+   "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
+   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
+   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
+-  "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
+-  "205aebd39280171b": "Abstammung",
+   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
+   "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
+   "f3867dc4375508d8": "Nebenchats",
+@@ -11450,10 +11521,9 @@
+   "4a5b2fa42b4f00e5": "Branch und Pull Request",
+   "aa3c0b142e86e0b7": "Änderungen",
+   "89b47ad6c14843e3": "Server",
+-  "bc3eb65b3b8e1dd9": "Abstammung",
+   "ae019410a77801db": "Aufgaben des Agenten",
+   "8adb8d5bf0dd8021": "Rechnerauslastung",
+-  "65ffeb57c792abf4": "Herkunft und Nebenchats",
++  "0dbc230e5b611b70": "Agenten und Nebenchats",
+   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
+   "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
+   "d5e49858274cf431": ["Sucht nach ", ["label"]],
+@@ -16011,7 +16081,16 @@
+   "e05df18a60c4310e": "Gemeinsame Richtlinie",
+   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
+   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "one": "second",
-+        "other": "seconds"
++        "one": "Sekunde",
++        "other": "Sekunden"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "Provider health interval",
-   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
-   "4105164e21ea3baf": "Host power monitor",
-@@ -21089,7 +21095,6 @@
-   "5d79960ab601b701": "Choose shortcut",
-   "2fbd421139ce3c29": "Go back",
-   "c4828c33d09ed09c": "Go forward",
--  "18600b36873c0a35": "T3 Code home",
+   "ec045fc4902f8611": "Intervall für Anbieterzustand",
+   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
+   "4105164e21ea3baf": "Energiemonitor des Hosts",
+@@ -21436,7 +21515,6 @@
+   "5d79960ab601b701": "Tastenkürzel wählen",
+   "2fbd421139ce3c29": "Zurück",
+   "c4828c33d09ed09c": "Vorwärts",
+-  "18600b36873c0a35": "T3-Code-Startseite",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -22100,14 +22105,11 @@
+@@ -22463,14 +22541,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " waiting on you"],
-   "eea200a1bede92b3": [["count"], " waiting"],
--  "417e75621733422e": [["count"], " answered"],
-   "63b544ca065ab8d5": "Hide skipped",
-   "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
-   "db71c0643c33a4eb": "The picked run",
-   "1a0156884c000be7": "The picked question",
-   "e9a2106deb26d981": "Back to the list",
--  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
--  "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
-   "df319c2f329d9589": "The run",
-   "e9fa2a9e07bc739a": "Open on its own page",
-   "43940245d18474c4": "Open on the web",
-@@ -22176,49 +22178,6 @@
+   "6e273cbecdaed47a": [["count"], " warten auf dich"],
+   "eea200a1bede92b3": [["count"], " wartend"],
+-  "417e75621733422e": [["count"], " beantwortet"],
+   "63b544ca065ab8d5": "Übersprungene ausblenden",
+   "8ee0c7ef7b01eb58": [["count"], " übersprungene anzeigen"],
+   "db71c0643c33a4eb": "Der gewählte Lauf",
+   "1a0156884c000be7": "Die gewählte Frage",
+   "e9a2106deb26d981": "Zurück zur Liste",
+-  "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
+-  "f12c220132c148da": "Begründung (r). Gilt für die Antwort, die du wählst.",
+   "df319c2f329d9589": "Der Lauf",
+   "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
+   "43940245d18474c4": "Im Web öffnen",
+@@ -22539,49 +22614,6 @@
      }
    ],
-   "c98009be9a273b31": "Open run",
--  "92b3fd4692be3196": "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
+   "c98009be9a273b31": "Ausführung öffnen",
+-  "92b3fd4692be3196": "Diese Frage wurde anderswo geschlossen, daher kann sie hier nicht beantwortet werden. Drück J für die nächste.",
 -  "4533c2667c3e567d": [
--    "Answered ",
+-    "Beantwortet: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". The run goes on without you."
+-    ". Der Lauf geht ohne dich weiter."
 -  ],
 -  "77073122a060f708": [
--    "Sending ",
+-    "Sende ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -8233,89 +7743,89 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579e
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Not answered: ",
+-    "Nicht beantwortet: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Nothing changed; try again."
+-    ". Nichts wurde geändert; versuch es erneut."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " needs a reason. Write it, then press"
+-    " braucht eine Begründung. Schreib sie und drück dann"
 -  ],
 -  "6e6338dff630da85": [
--    "Answer ",
+-    "Mit ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Press"
+-    " antworten? Drück"
 -  ],
--  "5dcc608130058a91": "You can read this question but not answer it here.",
--  "5a67b54b4d3b5e88": "Pick with a number, then confirm with Enter, or click a choice.",
--  "2c88228dcf68136f": "Click a choice, or press Esc and pick with a number.",
-   "a0853e7a9b995cd3": "Back to decision",
-   "1513a15edb785f58": "Back to run",
-   "a9daa49a2cea608e": "Back to question",
-@@ -22232,11 +22191,7 @@
-   "80c048a9aa342fd6": "move",
-   "ad54b42fb39e5444": "move between controls",
-   "88e1a60a5763ae49": "press",
--  "6ae2c21c8ce9a9be": "pick a choice",
--  "ed21071d64e5b294": "confirm",
--  "de36e8073b449873": "cancel",
-   "de83551dc1d3e27f": "open linked item",
--  "0f2d3267c005ee86": "reason",
-   "e5f0a740f34abf81": "open run",
-   "b64bad46b0393fcc": "read the run",
-   "8779da9f65deb1b4": "filter",
-@@ -22310,8 +22265,6 @@
-   "394a8e237a31f40e": "about to try again by itself",
-   "00bca85ab38e38e2": "Why it paused",
-   "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
--  "cd3a5d96dda4cc72": "Could not answer the question",
--  "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
-   "004c41aff9c97873": "Runs",
+-  "5dcc608130058a91": "Du kannst diese Frage lesen, aber hier nicht beantworten.",
+-  "5a67b54b4d3b5e88": "Wähl mit einer Zahl und bestätige mit Enter, oder klick eine Option an.",
+-  "2c88228dcf68136f": "Klick eine Option an, oder drück Esc und wähl mit einer Zahl.",
+   "a0853e7a9b995cd3": "Zurück zur Entscheidung",
+   "1513a15edb785f58": "Zurück zum Lauf",
+   "a9daa49a2cea608e": "Zurück zur Frage",
+@@ -22595,11 +22627,7 @@
+   "80c048a9aa342fd6": "bewegen",
+   "ad54b42fb39e5444": "zwischen Elementen wechseln",
+   "88e1a60a5763ae49": "drücken",
+-  "6ae2c21c8ce9a9be": "Option wählen",
+-  "ed21071d64e5b294": "bestätigen",
+-  "de36e8073b449873": "abbrechen",
+   "de83551dc1d3e27f": "verknüpftes Element öffnen",
+-  "0f2d3267c005ee86": "begründen",
+   "e5f0a740f34abf81": "Lauf öffnen",
+   "b64bad46b0393fcc": "Lauf lesen",
+   "8779da9f65deb1b4": "filtern",
+@@ -22676,8 +22704,6 @@
+   "394a8e237a31f40e": "versucht es gleich von selbst erneut",
+   "00bca85ab38e38e2": "Grund der Pause",
+   "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
+-  "cd3a5d96dda4cc72": "Die Frage konnte nicht beantwortet werden",
+-  "b309ef79a47395cb": "Warum, in einem Satz. Gilt für die Antwort, die du wählst.",
+   "004c41aff9c97873": "Ausführungen",
    "2996e0b92cb5a68f": [
-     "Part of ",
-@@ -22416,27 +22369,6 @@
+     "Teil von ",
+@@ -22782,27 +22808,6 @@
    ],
-   "3d9761e81798fcd8": "Resume",
-   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
--  "bc1e0a2a0f1e9552": "Needs you",
--  "baafd874834e2074": "Go to decision",
+   "3d9761e81798fcd8": "Fortsetzen",
+   "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
+-  "bc1e0a2a0f1e9552": "Braucht dich",
+-  "baafd874834e2074": "Zur Entscheidung",
 -  "5ff658b6115e1070": [
--    "asked",
+-    "gefragt",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· the run waits for you"
+-    "· die Ausführung wartet auf dich"
 -  ],
--  "02dfe6c63fd0b8a1": "Add a reason",
--  "19abd94828a3bdbc": "Ask the agent first",
+-  "02dfe6c63fd0b8a1": "Begründung hinzufügen",
+-  "19abd94828a3bdbc": "Erst den Agenten fragen",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " needs a reason."
+-    " braucht eine Begründung."
 -  ],
-   "5b89593fcd070edf": "may be stalled",
-   "16f1a3f1b6ae2035": "This thread is no longer there.",
-   "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23053,78 @@
-   "020d18c320e5dd3f": "Move down",
-   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
-   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Output: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
+   "5b89593fcd070edf": "hängt möglicherweise",
+   "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
+   "4963c6955bddfb92": "Thread wird geladen…",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..6fe8ed3c95696c5cef4638a9b64d14ee26c8e021 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Needs you",
 +  "c866242b57a43df7": "Workflow questions",
 +  "33d0ab9016c32d8b": "Choose a pending request",
@@ -8388,89 +7898,87 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579e
 +  "ad0c9138be059006": "No questions available to show",
 +  "3a71e58c8ba27ddf": "No open questions",
 +  "3c204fb2b2823522": "Question unavailable",
-+  "c01f83570cb733d7": "Could not confirm the answer."
- }
-diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27eea13d204 100644
---- a/apps/web/src/i18n/translations/es.json
-+++ b/apps/web/src/i18n/translations/es.json
-@@ -10801,8 +10801,6 @@
-   "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
-   "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
-   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
--  "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
--  "205aebd39280171b": "Linaje",
-   "e9cc11706d0f04d4": "Más acciones del hilo",
-   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
-   "f3867dc4375508d8": "Chats laterales",
-@@ -11315,10 +11313,9 @@
-   "4a5b2fa42b4f00e5": "Rama y pull request",
-   "aa3c0b142e86e0b7": "Cambios",
-   "89b47ad6c14843e3": "Servidores",
--  "bc3eb65b3b8e1dd9": "Linaje",
-   "ae019410a77801db": "Tareas del agente",
-   "8adb8d5bf0dd8021": "Carga del equipo",
--  "65ffeb57c792abf4": "Linaje y chats laterales",
-+  "0dbc230e5b611b70": "Agentes y chats laterales",
-   "be81ceabbb653b72": ["Editando ", ["label"]],
-   "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
-   "d5e49858274cf431": ["Buscando ", ["label"]],
-@@ -15942,7 +15939,16 @@
-   "e05df18a60c4310e": "Política compartida",
-   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
-   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
++  "c01f83570cb733d7": "Could not confirm the answer.",
+   "58340a699c9ec941": "Side chat",
+   "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
+   "ee478f4526b4ca8f": "Thread",
+@@ -10644,8 +10717,6 @@
+   "3e43ba38dc317506": ["Merge this conversation back into ", ["parentTitle"]],
+   "74a75caba8d196d3": "Merge this conversation back into its source",
+   "70072b424c800470": ["Stop subagent ", ["threadTitle"]],
+-  "010274c4de338057": ["Lineage · ", ["runningCount"], " running"],
+-  "205aebd39280171b": "Lineage",
+   "e9cc11706d0f04d4": "More thread actions",
+   "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
+   "f3867dc4375508d8": "Side chats",
+@@ -11154,10 +11225,9 @@
+   "4a5b2fa42b4f00e5": "Branch and pull request",
+   "aa3c0b142e86e0b7": "Changes",
+   "89b47ad6c14843e3": "Servers",
+-  "bc3eb65b3b8e1dd9": "Lineage",
+   "ae019410a77801db": "Agent tasks",
+   "8adb8d5bf0dd8021": "Machine load",
+-  "65ffeb57c792abf4": "Lineage and side chats",
++  "0dbc230e5b611b70": "Agents and side chats",
+   "be81ceabbb653b72": ["Editing ", ["label"]],
+   "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
+   "d5e49858274cf431": ["Searching for ", ["label"]],
+@@ -15751,7 +15821,16 @@
+   "e05df18a60c4310e": "Shared policy",
+   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
+   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "one": "segundo",
-+        "other": "segundos"
++        "one": "second",
++        "other": "seconds"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
-   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
-   "4105164e21ea3baf": "Monitor de energía del host",
-@@ -21348,7 +21354,6 @@
-   "5d79960ab601b701": "Elegir atajo",
-   "2fbd421139ce3c29": "Atrás",
-   "c4828c33d09ed09c": "Adelante",
--  "18600b36873c0a35": "Inicio de T3 Code",
+   "ec045fc4902f8611": "Provider health interval",
+   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
+   "4105164e21ea3baf": "Host power monitor",
+@@ -21089,7 +21168,6 @@
+   "5d79960ab601b701": "Choose shortcut",
+   "2fbd421139ce3c29": "Go back",
+   "c4828c33d09ed09c": "Go forward",
+-  "18600b36873c0a35": "T3 Code home",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -22380,14 +22385,11 @@
+@@ -22100,14 +22178,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
-   "eea200a1bede92b3": [["count"], " en espera"],
--  "417e75621733422e": [["count"], " respondidas"],
-   "63b544ca065ab8d5": "Ocultar omitidos",
-   "8ee0c7ef7b01eb58": ["Mostrar ", ["count"], " omitidos"],
-   "db71c0643c33a4eb": "La ejecución elegida",
-   "1a0156884c000be7": "La pregunta elegida",
-   "e9a2106deb26d981": "Volver a la lista",
--  "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
--  "f12c220132c148da": "Motivo (r). Acompaña a la respuesta que elijas.",
-   "df319c2f329d9589": "La ejecución",
-   "e9fa2a9e07bc739a": "Abrir en su propia página",
-   "43940245d18474c4": "Abrir en la web",
-@@ -22456,49 +22458,6 @@
+   "6e273cbecdaed47a": [["count"], " waiting on you"],
+   "eea200a1bede92b3": [["count"], " waiting"],
+-  "417e75621733422e": [["count"], " answered"],
+   "63b544ca065ab8d5": "Hide skipped",
+   "8ee0c7ef7b01eb58": ["Show ", ["count"], " skipped"],
+   "db71c0643c33a4eb": "The picked run",
+   "1a0156884c000be7": "The picked question",
+   "e9a2106deb26d981": "Back to the list",
+-  "60fbd9ca94b40a70": ["Reason for ", ["title"]],
+-  "f12c220132c148da": "Reason (r). Goes with whichever answer you pick.",
+   "df319c2f329d9589": "The run",
+   "e9fa2a9e07bc739a": "Open on its own page",
+   "43940245d18474c4": "Open on the web",
+@@ -22176,49 +22251,6 @@
      }
    ],
-   "c98009be9a273b31": "Abrir ejecución",
--  "92b3fd4692be3196": "Esta pregunta se cerró en otro lugar, así que aquí no se puede responder. Pulsa J para ir a la siguiente.",
+   "c98009be9a273b31": "Open run",
+-  "92b3fd4692be3196": "This question was closed somewhere else, so nothing here can answer it. Press J for the next one.",
 -  "4533c2667c3e567d": [
--    "Respondida: ",
+-    "Answered ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". La ejecución sigue sin ti."
+-    ". The run goes on without you."
 -  ],
 -  "77073122a060f708": [
--    "Enviando ",
+-    "Sending ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -8478,89 +7986,89 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27e
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Sin responder: ",
+-    "Not answered: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". No cambió nada; inténtalo de nuevo."
+-    ". Nothing changed; try again."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " necesita un motivo. Escríbelo y pulsa"
+-    " needs a reason. Write it, then press"
 -  ],
 -  "6e6338dff630da85": [
--    "¿Responder ",
+-    "Answer ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Pulsa"
+-    "? Press"
 -  ],
--  "5dcc608130058a91": "Puedes leer esta pregunta, pero no responderla aquí.",
--  "5a67b54b4d3b5e88": "Elige con un número y confirma con Enter, o haz clic en una opción.",
--  "2c88228dcf68136f": "Haz clic en una opción, o pulsa Esc y elige con un número.",
-   "a0853e7a9b995cd3": "Volver a la decisión",
-   "1513a15edb785f58": "Volver a la ejecución",
-   "a9daa49a2cea608e": "Volver a la pregunta",
-@@ -22512,11 +22471,7 @@
-   "80c048a9aa342fd6": "mover",
-   "ad54b42fb39e5444": "moverse entre controles",
-   "88e1a60a5763ae49": "pulsar",
--  "6ae2c21c8ce9a9be": "elegir una opción",
--  "ed21071d64e5b294": "confirmar",
--  "de36e8073b449873": "cancelar",
-   "de83551dc1d3e27f": "abrir elemento vinculado",
--  "0f2d3267c005ee86": "motivo",
-   "e5f0a740f34abf81": "abrir ejecución",
-   "b64bad46b0393fcc": "leer la ejecución",
-   "8779da9f65deb1b4": "filtrar",
-@@ -22594,8 +22549,6 @@
-   "394a8e237a31f40e": "a punto de reintentarlo sola",
-   "00bca85ab38e38e2": "Por qué se pausó",
-   "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
--  "cd3a5d96dda4cc72": "No se pudo responder a la pregunta",
--  "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
-   "004c41aff9c97873": "Ejecuciones",
+-  "5dcc608130058a91": "You can read this question but not answer it here.",
+-  "5a67b54b4d3b5e88": "Pick with a number, then confirm with Enter, or click a choice.",
+-  "2c88228dcf68136f": "Click a choice, or press Esc and pick with a number.",
+   "a0853e7a9b995cd3": "Back to decision",
+   "1513a15edb785f58": "Back to run",
+   "a9daa49a2cea608e": "Back to question",
+@@ -22232,11 +22264,7 @@
+   "80c048a9aa342fd6": "move",
+   "ad54b42fb39e5444": "move between controls",
+   "88e1a60a5763ae49": "press",
+-  "6ae2c21c8ce9a9be": "pick a choice",
+-  "ed21071d64e5b294": "confirm",
+-  "de36e8073b449873": "cancel",
+   "de83551dc1d3e27f": "open linked item",
+-  "0f2d3267c005ee86": "reason",
+   "e5f0a740f34abf81": "open run",
+   "b64bad46b0393fcc": "read the run",
+   "8779da9f65deb1b4": "filter",
+@@ -22310,8 +22338,6 @@
+   "394a8e237a31f40e": "about to try again by itself",
+   "00bca85ab38e38e2": "Why it paused",
+   "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
+-  "cd3a5d96dda4cc72": "Could not answer the question",
+-  "b309ef79a47395cb": "Why, in a sentence. It goes with whichever answer you pick.",
+   "004c41aff9c97873": "Runs",
    "2996e0b92cb5a68f": [
-     "Parte de ",
-@@ -22700,27 +22653,6 @@
+     "Part of ",
+@@ -22416,27 +22442,6 @@
    ],
-   "3d9761e81798fcd8": "Reanudar",
-   "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
--  "bc1e0a2a0f1e9552": "Te necesitan",
--  "baafd874834e2074": "Ir a la decisión",
+   "3d9761e81798fcd8": "Resume",
+   "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
+-  "bc1e0a2a0f1e9552": "Needs you",
+-  "baafd874834e2074": "Go to decision",
 -  "5ff658b6115e1070": [
--    "preguntó",
+-    "asked",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· la ejecución te espera"
+-    "· the run waits for you"
 -  ],
--  "02dfe6c63fd0b8a1": "Añadir un motivo",
--  "19abd94828a3bdbc": "Preguntar antes al agente",
+-  "02dfe6c63fd0b8a1": "Add a reason",
+-  "19abd94828a3bdbc": "Ask the agent first",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " necesita un motivo."
+-    " needs a reason."
 -  ],
-   "5b89593fcd070edf": "puede estar atascado",
-   "16f1a3f1b6ae2035": "Este hilo ya no existe.",
-   "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23353,78 @@
-   "020d18c320e5dd3f": "Bajar",
-   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
-   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+   "5b89593fcd070edf": "may be stalled",
+   "16f1a3f1b6ae2035": "This thread is no longer there.",
+   "4963c6955bddfb92": "Loading the thread…",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 91a6da805d0342efbc1c80c778d737252cd15943..d0ec568213cb4f0b34e9b8d224ba76e602880f6a 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Te necesitan",
 +  "c866242b57a43df7": "Preguntas de flujos de trabajo",
 +  "33d0ab9016c32d8b": "Elegir una solicitud pendiente",
@@ -8633,89 +8141,87 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27e
 +  "ad0c9138be059006": "No hay preguntas disponibles para mostrar",
 +  "3a71e58c8ba27ddf": "No hay preguntas pendientes",
 +  "3c204fb2b2823522": "Pregunta no disponible",
-+  "c01f83570cb733d7": "No se pudo confirmar la respuesta."
- }
-diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee45cad2356 100644
---- a/apps/web/src/i18n/translations/fr.json
-+++ b/apps/web/src/i18n/translations/fr.json
-@@ -10882,8 +10882,6 @@
-   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
-   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
-   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
--  "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
--  "205aebd39280171b": "Lignée",
-   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
-   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
-   "f3867dc4375508d8": "Discussions annexes",
-@@ -11392,10 +11390,9 @@
-   "4a5b2fa42b4f00e5": "Branche et pull request",
-   "aa3c0b142e86e0b7": "Modifications",
-   "89b47ad6c14843e3": "Serveurs",
--  "bc3eb65b3b8e1dd9": "Lignée",
-   "ae019410a77801db": "Tâches de l’agent",
-   "8adb8d5bf0dd8021": "Charge de la machine",
--  "65ffeb57c792abf4": "Lignée et discussions annexes",
-+  "0dbc230e5b611b70": "Agents et discussions annexes",
-   "be81ceabbb653b72": ["Modification de ", ["label"]],
-   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
-   "d5e49858274cf431": ["Recherche de ", ["label"]],
-@@ -16022,7 +16019,16 @@
-   "e05df18a60c4310e": "Politique partagée",
-   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
-   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
++  "c01f83570cb733d7": "No se pudo confirmar la respuesta.",
+   "58340a699c9ec941": "Chat lateral",
+   "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
+   "ee478f4526b4ca8f": "Hilo",
+@@ -10801,8 +10874,6 @@
+   "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
+   "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
+   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
+-  "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
+-  "205aebd39280171b": "Linaje",
+   "e9cc11706d0f04d4": "Más acciones del hilo",
+   "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
+   "f3867dc4375508d8": "Chats laterales",
+@@ -11315,10 +11386,9 @@
+   "4a5b2fa42b4f00e5": "Rama y pull request",
+   "aa3c0b142e86e0b7": "Cambios",
+   "89b47ad6c14843e3": "Servidores",
+-  "bc3eb65b3b8e1dd9": "Linaje",
+   "ae019410a77801db": "Tareas del agente",
+   "8adb8d5bf0dd8021": "Carga del equipo",
+-  "65ffeb57c792abf4": "Linaje y chats laterales",
++  "0dbc230e5b611b70": "Agentes y chats laterales",
+   "be81ceabbb653b72": ["Editando ", ["label"]],
+   "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
+   "d5e49858274cf431": ["Buscando ", ["label"]],
+@@ -15942,7 +16012,16 @@
+   "e05df18a60c4310e": "Política compartida",
+   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
+   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "one": "seconde",
-+        "other": "secondes"
++        "one": "segundo",
++        "other": "segundos"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
-   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
-   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
-@@ -21468,7 +21474,6 @@
-   "5d79960ab601b701": "Choisir un raccourci",
-   "2fbd421139ce3c29": "Revenir en arrière",
-   "c4828c33d09ed09c": "Avancer",
--  "18600b36873c0a35": "Accueil T3 Code",
+   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
+   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
+   "4105164e21ea3baf": "Monitor de energía del host",
+@@ -21348,7 +21427,6 @@
+   "5d79960ab601b701": "Elegir atajo",
+   "2fbd421139ce3c29": "Atrás",
+   "c4828c33d09ed09c": "Adelante",
+-  "18600b36873c0a35": "Inicio de T3 Code",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -22496,14 +22501,11 @@
+@@ -22380,14 +22458,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
-   "eea200a1bede92b3": [["count"], " en attente"],
--  "417e75621733422e": [["count"], " répondues"],
-   "63b544ca065ab8d5": "Masquer les éléments ignorés",
-   "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
-   "db71c0643c33a4eb": "L'exécution sélectionnée",
-   "1a0156884c000be7": "La question sélectionnée",
-   "e9a2106deb26d981": "Retour à la liste",
--  "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
--  "f12c220132c148da": "Motif (r). Joint à la réponse que vous choisissez.",
-   "df319c2f329d9589": "L'exécution",
-   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
-   "43940245d18474c4": "Ouvrir sur le web",
-@@ -22573,49 +22575,6 @@
+   "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
+   "eea200a1bede92b3": [["count"], " en espera"],
+-  "417e75621733422e": [["count"], " respondidas"],
+   "63b544ca065ab8d5": "Ocultar omitidos",
+   "8ee0c7ef7b01eb58": ["Mostrar ", ["count"], " omitidos"],
+   "db71c0643c33a4eb": "La ejecución elegida",
+   "1a0156884c000be7": "La pregunta elegida",
+   "e9a2106deb26d981": "Volver a la lista",
+-  "60fbd9ca94b40a70": ["Motivo de ", ["title"]],
+-  "f12c220132c148da": "Motivo (r). Acompaña a la respuesta que elijas.",
+   "df319c2f329d9589": "La ejecución",
+   "e9fa2a9e07bc739a": "Abrir en su propia página",
+   "43940245d18474c4": "Abrir en la web",
+@@ -22456,49 +22531,6 @@
      }
    ],
-   "c98009be9a273b31": "Ouvrir l’exécution",
--  "92b3fd4692be3196": "Cette question a été fermée ailleurs ; impossible d'y répondre ici. Appuyez sur J pour passer à la suivante.",
+   "c98009be9a273b31": "Abrir ejecución",
+-  "92b3fd4692be3196": "Esta pregunta se cerró en otro lugar, así que aquí no se puede responder. Pulsa J para ir a la siguiente.",
 -  "4533c2667c3e567d": [
--    "Répondu : ",
+-    "Respondida: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". L'exécution continue sans vous."
+-    ". La ejecución sigue sin ti."
 -  ],
 -  "77073122a060f708": [
--    "Envoi de ",
+-    "Enviando ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -8723,89 +8229,89 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee4
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Non répondu : ",
+-    "Sin responder: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Rien n'a changé ; réessayez."
+-    ". No cambió nada; inténtalo de nuevo."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " nécessite un motif. Saisissez-le, puis appuyez sur"
+-    " necesita un motivo. Escríbelo y pulsa"
 -  ],
 -  "6e6338dff630da85": [
--    "Répondre ",
+-    "¿Responder ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " ? Appuyez sur"
+-    "? Pulsa"
 -  ],
--  "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
--  "5a67b54b4d3b5e88": "Choisissez avec un chiffre puis confirmez avec Entrée, ou cliquez sur un choix.",
--  "2c88228dcf68136f": "Cliquez sur un choix, ou appuyez sur Esc et choisissez avec un chiffre.",
-   "a0853e7a9b995cd3": "Retour à la décision",
-   "1513a15edb785f58": "Retour à l'exécution",
-   "a9daa49a2cea608e": "Retour à la question",
-@@ -22629,11 +22588,7 @@
-   "80c048a9aa342fd6": "déplacer",
-   "ad54b42fb39e5444": "passer d'une commande à l'autre",
-   "88e1a60a5763ae49": "appuyer",
--  "6ae2c21c8ce9a9be": "choisir une option",
--  "ed21071d64e5b294": "confirmer",
--  "de36e8073b449873": "annuler",
-   "de83551dc1d3e27f": "ouvrir l'élément lié",
--  "0f2d3267c005ee86": "motif",
-   "e5f0a740f34abf81": "ouvrir l'exécution",
-   "b64bad46b0393fcc": "lire l'exécution",
-   "8779da9f65deb1b4": "filtrer",
-@@ -22711,8 +22666,6 @@
-   "394a8e237a31f40e": "va réessayer d’elle-même",
-   "00bca85ab38e38e2": "Raison de la pause",
-   "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
--  "cd3a5d96dda4cc72": "Impossible de répondre à la question",
--  "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
-   "004c41aff9c97873": "Exécutions",
+-  "5dcc608130058a91": "Puedes leer esta pregunta, pero no responderla aquí.",
+-  "5a67b54b4d3b5e88": "Elige con un número y confirma con Enter, o haz clic en una opción.",
+-  "2c88228dcf68136f": "Haz clic en una opción, o pulsa Esc y elige con un número.",
+   "a0853e7a9b995cd3": "Volver a la decisión",
+   "1513a15edb785f58": "Volver a la ejecución",
+   "a9daa49a2cea608e": "Volver a la pregunta",
+@@ -22512,11 +22544,7 @@
+   "80c048a9aa342fd6": "mover",
+   "ad54b42fb39e5444": "moverse entre controles",
+   "88e1a60a5763ae49": "pulsar",
+-  "6ae2c21c8ce9a9be": "elegir una opción",
+-  "ed21071d64e5b294": "confirmar",
+-  "de36e8073b449873": "cancelar",
+   "de83551dc1d3e27f": "abrir elemento vinculado",
+-  "0f2d3267c005ee86": "motivo",
+   "e5f0a740f34abf81": "abrir ejecución",
+   "b64bad46b0393fcc": "leer la ejecución",
+   "8779da9f65deb1b4": "filtrar",
+@@ -22594,8 +22622,6 @@
+   "394a8e237a31f40e": "a punto de reintentarlo sola",
+   "00bca85ab38e38e2": "Por qué se pausó",
+   "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
+-  "cd3a5d96dda4cc72": "No se pudo responder a la pregunta",
+-  "b309ef79a47395cb": "El porqué, en una frase. Acompaña a la respuesta que elijas.",
+   "004c41aff9c97873": "Ejecuciones",
    "2996e0b92cb5a68f": [
-     "Fait partie de ",
-@@ -22817,27 +22770,6 @@
+     "Parte de ",
+@@ -22700,27 +22726,6 @@
    ],
-   "3d9761e81798fcd8": "Reprendre",
-   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
--  "bc1e0a2a0f1e9552": "Vous attendent",
--  "baafd874834e2074": "Aller à la décision",
+   "3d9761e81798fcd8": "Reanudar",
+   "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
+-  "bc1e0a2a0f1e9552": "Te necesitan",
+-  "baafd874834e2074": "Ir a la decisión",
 -  "5ff658b6115e1070": [
--    "question posée",
+-    "preguntó",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· l’exécution vous attend"
+-    "· la ejecución te espera"
 -  ],
--  "02dfe6c63fd0b8a1": "Ajouter une raison",
--  "19abd94828a3bdbc": "Demander d’abord à l’agent",
+-  "02dfe6c63fd0b8a1": "Añadir un motivo",
+-  "19abd94828a3bdbc": "Preguntar antes al agente",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " nécessite une raison."
+-    " necesita un motivo."
 -  ],
-   "5b89593fcd070edf": "peut-être bloquée",
-   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
-   "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23460,78 @@
-   "020d18c320e5dd3f": "Descendre",
-   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
-   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
+   "5b89593fcd070edf": "puede estar atascado",
+   "16f1a3f1b6ae2035": "Este hilo ya no existe.",
+   "4963c6955bddfb92": "Cargando el hilo…",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 491244b3a535ab6394aff1b8599f02274e511bd5..2a01c2565f510fcc4f1cbd6f18bc7d55fd79f26b 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Vous attendent",
 +  "c866242b57a43df7": "Questions des workflows",
 +  "33d0ab9016c32d8b": "Choisir une demande en attente",
@@ -8878,189 +8384,177 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee4
 +  "ad0c9138be059006": "Aucune question à afficher",
 +  "3a71e58c8ba27ddf": "Aucune question en attente",
 +  "3c204fb2b2823522": "Question indisponible",
-+  "c01f83570cb733d7": "Impossible de confirmer la réponse."
- }
-diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d81e5d627b09d18795273cc7cdfaf778a2fc676d 100644
---- a/apps/web/src/i18n/translations/ja.json
-+++ b/apps/web/src/i18n/translations/ja.json
-@@ -10312,8 +10312,6 @@
-   "3e43ba38dc317506": ["この会話を ", ["parentTitle"], " に統合"],
-   "74a75caba8d196d3": "この会話を元の会話に統合",
-   "70072b424c800470": ["サブエージェント ", ["threadTitle"], " を停止"],
--  "010274c4de338057": ["系譜 · ", ["runningCount"], " 件実行中"],
--  "205aebd39280171b": "系譜",
-   "e9cc11706d0f04d4": "その他のスレッド操作",
-   "e570baebc968676c": ["サイドチャット · ", ["runningSideChats"], " 件実行中"],
-   "f3867dc4375508d8": "サイドチャット",
-@@ -10815,10 +10813,9 @@
-   "4a5b2fa42b4f00e5": "ブランチとプルリクエスト",
-   "aa3c0b142e86e0b7": "変更",
-   "89b47ad6c14843e3": "サーバー",
--  "bc3eb65b3b8e1dd9": "系譜",
-   "ae019410a77801db": "エージェントのタスク",
-   "8adb8d5bf0dd8021": "マシンの負荷",
--  "65ffeb57c792abf4": "系譜とサイドチャット",
-+  "0dbc230e5b611b70": "エージェントとサイドチャット",
-   "be81ceabbb653b72": [["label"], " を編集中"],
-   "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
-   "d5e49858274cf431": [["label"], " を検索中"],
-@@ -15141,7 +15138,15 @@
-   "e05df18a60c4310e": "共有ポリシー",
-   "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
-   "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
--  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
++  "c01f83570cb733d7": "Impossible de confirmer la réponse.",
+   "58340a699c9ec941": "Discussion annexe",
+   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
+   "ee478f4526b4ca8f": "Fil",
+@@ -10882,8 +10955,6 @@
+   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
+   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
+   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
+-  "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
+-  "205aebd39280171b": "Lignée",
+   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
+   "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
+   "f3867dc4375508d8": "Discussions annexes",
+@@ -11392,10 +11463,9 @@
+   "4a5b2fa42b4f00e5": "Branche et pull request",
+   "aa3c0b142e86e0b7": "Modifications",
+   "89b47ad6c14843e3": "Serveurs",
+-  "bc3eb65b3b8e1dd9": "Lignée",
+   "ae019410a77801db": "Tâches de l’agent",
+   "8adb8d5bf0dd8021": "Charge de la machine",
+-  "65ffeb57c792abf4": "Lignée et discussions annexes",
++  "0dbc230e5b611b70": "Agents et discussions annexes",
+   "be81ceabbb653b72": ["Modification de ", ["label"]],
+   "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
+   "d5e49858274cf431": ["Recherche de ", ["label"]],
+@@ -16022,7 +16092,16 @@
+   "e05df18a60c4310e": "Politique partagée",
+   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
+   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "other": "秒"
++        "one": "seconde",
++        "other": "secondes"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
-   "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
-   "4105164e21ea3baf": "ホストの電源モニター",
-@@ -20458,7 +20463,6 @@
-   "5d79960ab601b701": "ショートカットを選択",
-   "2fbd421139ce3c29": "戻る",
-   "c4828c33d09ed09c": "進む",
--  "18600b36873c0a35": "T3 Code ホーム",
+   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
+   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
+   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
+@@ -21468,7 +21547,6 @@
+   "5d79960ab601b701": "Choisir un raccourci",
+   "2fbd421139ce3c29": "Revenir en arrière",
+   "c4828c33d09ed09c": "Avancer",
+-  "18600b36873c0a35": "Accueil T3 Code",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -21406,14 +21410,11 @@
+@@ -22496,14 +22574,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " 件があなたの対応待ち"],
-   "eea200a1bede92b3": [["count"], " 件が待機中"],
--  "417e75621733422e": [["count"], " 件回答済み"],
-   "63b544ca065ab8d5": "スキップ済みを非表示",
-   "8ee0c7ef7b01eb58": ["スキップ済み ", ["count"], " 件を表示"],
-   "db71c0643c33a4eb": "選択中の実行",
-   "1a0156884c000be7": "選択中の質問",
-   "e9a2106deb26d981": "一覧に戻る",
--  "60fbd9ca94b40a70": [["title"], " の理由"],
--  "f12c220132c148da": "理由 (r)。どの回答を選んでも一緒に送信されます。",
-   "df319c2f329d9589": "実行",
-   "e9fa2a9e07bc739a": "専用のページで開く",
-   "43940245d18474c4": "Web で開く",
-@@ -21481,46 +21482,6 @@
-     "に質問"
+   "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
+   "eea200a1bede92b3": [["count"], " en attente"],
+-  "417e75621733422e": [["count"], " répondues"],
+   "63b544ca065ab8d5": "Masquer les éléments ignorés",
+   "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
+   "db71c0643c33a4eb": "L'exécution sélectionnée",
+   "1a0156884c000be7": "La question sélectionnée",
+   "e9a2106deb26d981": "Retour à la liste",
+-  "60fbd9ca94b40a70": ["Raison pour ", ["title"]],
+-  "f12c220132c148da": "Motif (r). Joint à la réponse que vous choisissez.",
+   "df319c2f329d9589": "L'exécution",
+   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
+   "43940245d18474c4": "Ouvrir sur le web",
+@@ -22573,49 +22648,6 @@
+     }
    ],
-   "c98009be9a273b31": "実行を開く",
--  "92b3fd4692be3196": "この質問は別の場所で終了したため、ここでは回答できません。J キーで次へ進みます。",
+   "c98009be9a273b31": "Ouvrir l’exécution",
+-  "92b3fd4692be3196": "Cette question a été fermée ailleurs ; impossible d'y répondre ici. Appuyez sur J pour passer à la suivante.",
 -  "4533c2667c3e567d": [
+-    "Répondu : ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " と回答しました。実行はこのまま続行されます。"
+-    ". L'exécution continue sans vous."
 -  ],
 -  "77073122a060f708": [
+-    "Envoi de ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " を送信中…"
+-    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "回答できませんでした: ",
+-    "Non répondu : ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "。何も変更されていません。もう一度お試しください。"
+-    ". Rien n'a changé ; réessayez."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " には理由が必要です。入力してから次を押してください:"
+-    " nécessite un motif. Saisissez-le, puis appuyez sur"
 -  ],
 -  "6e6338dff630da85": [
+-    "Répondre ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " と回答しますか？次を押してください:"
+-    " ? Appuyez sur"
 -  ],
--  "5dcc608130058a91": "この質問は閲覧できますが、ここでは回答できません。",
--  "5a67b54b4d3b5e88": "番号で選んで Enter で確定するか、選択肢をクリックしてください。",
--  "2c88228dcf68136f": "選択肢をクリックするか、Esc を押して番号で選んでください。",
-   "a0853e7a9b995cd3": "判断に戻る",
-   "1513a15edb785f58": "実行に戻る",
-   "a9daa49a2cea608e": "質問に戻る",
-@@ -21534,11 +21495,7 @@
-   "80c048a9aa342fd6": "移動",
-   "ad54b42fb39e5444": "操作項目間を移動",
-   "88e1a60a5763ae49": "押す",
--  "6ae2c21c8ce9a9be": "選択肢を選ぶ",
--  "ed21071d64e5b294": "確定",
--  "de36e8073b449873": "キャンセル",
-   "de83551dc1d3e27f": "リンク先を開く",
--  "0f2d3267c005ee86": "理由",
-   "e5f0a740f34abf81": "実行を開く",
-   "b64bad46b0393fcc": "実行を読む",
-   "8779da9f65deb1b4": "絞り込み",
-@@ -21614,8 +21571,6 @@
-   "394a8e237a31f40e": "まもなく自動で再試行",
-   "00bca85ab38e38e2": "一時停止の理由",
-   "8c4411e98c9b2ba2": [["step"], " で一時停止中"],
--  "cd3a5d96dda4cc72": "質問に回答できませんでした",
--  "b309ef79a47395cb": "理由を一文で。どの回答を選んでも一緒に送信されます。",
-   "004c41aff9c97873": "実行",
+-  "5dcc608130058a91": "Vous pouvez lire cette question, mais pas y répondre ici.",
+-  "5a67b54b4d3b5e88": "Choisissez avec un chiffre puis confirmez avec Entrée, ou cliquez sur un choix.",
+-  "2c88228dcf68136f": "Cliquez sur un choix, ou appuyez sur Esc et choisissez avec un chiffre.",
+   "a0853e7a9b995cd3": "Retour à la décision",
+   "1513a15edb785f58": "Retour à l'exécution",
+   "a9daa49a2cea608e": "Retour à la question",
+@@ -22629,11 +22661,7 @@
+   "80c048a9aa342fd6": "déplacer",
+   "ad54b42fb39e5444": "passer d'une commande à l'autre",
+   "88e1a60a5763ae49": "appuyer",
+-  "6ae2c21c8ce9a9be": "choisir une option",
+-  "ed21071d64e5b294": "confirmer",
+-  "de36e8073b449873": "annuler",
+   "de83551dc1d3e27f": "ouvrir l'élément lié",
+-  "0f2d3267c005ee86": "motif",
+   "e5f0a740f34abf81": "ouvrir l'exécution",
+   "b64bad46b0393fcc": "lire l'exécution",
+   "8779da9f65deb1b4": "filtrer",
+@@ -22711,8 +22739,6 @@
+   "394a8e237a31f40e": "va réessayer d’elle-même",
+   "00bca85ab38e38e2": "Raison de la pause",
+   "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
+-  "cd3a5d96dda4cc72": "Impossible de répondre à la question",
+-  "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
+   "004c41aff9c97873": "Exécutions",
    "2996e0b92cb5a68f": [
-     {
-@@ -21712,26 +21667,6 @@
+     "Fait partie de ",
+@@ -22817,27 +22843,6 @@
    ],
-   "3d9761e81798fcd8": "再開",
-   "8cebd63fc4c967d5": "失敗したステップだけが再実行されます。それより前に完了したものは保持されます。",
--  "bc1e0a2a0f1e9552": "要対応",
--  "baafd874834e2074": "判断へ移動",
+   "3d9761e81798fcd8": "Reprendre",
+   "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
+-  "bc1e0a2a0f1e9552": "Vous attendent",
+-  "baafd874834e2074": "Aller à la décision",
 -  "5ff658b6115e1070": [
+-    "question posée",
+-    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "に質問",
 -    " ",
--    "· 実行はあなたの回答を待っています"
+-    "· l’exécution vous attend"
 -  ],
--  "02dfe6c63fd0b8a1": "理由を追加",
--  "19abd94828a3bdbc": "先にエージェントに質問",
+-  "02dfe6c63fd0b8a1": "Ajouter une raison",
+-  "19abd94828a3bdbc": "Demander d’abord à l’agent",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "には理由が必要です。"
+-    " nécessite une raison."
 -  ],
-   "5b89593fcd070edf": "停止している可能性あり",
-   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
-   "4963c6955bddfb92": "スレッドを読み込んでいます…",
-@@ -22356,7 +22291,13 @@
-   "aefb74928bd5de6a": "対応済みにする",
-   "4412f47232ce48f8": "引き継ぐ",
-   "079c938b15263152": [
--    ["count", "plural", { "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"] }]
-+    [
-+      "count",
-+      "plural",
-+      {
-+        "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"]
-+      }
-+    ]
-   ],
-   "41c31c6ea26aba37": "整理",
-   "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22323,78 @@
-   "020d18c320e5dd3f": "下へ移動",
-   "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
-   "4dfea773d58f15a8": ["入力: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["出力: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
+   "5b89593fcd070edf": "peut-être bloquée",
+   "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
+   "4963c6955bddfb92": "Chargement du fil…",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..e27679bc8fbbdf1763a9677f3fbea6d1de9ea5bf 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "要対応",
 +  "c866242b57a43df7": "ワークフローの質問",
 +  "33d0ab9016c32d8b": "対応待ちのリクエストを選択",
@@ -9133,190 +8627,187 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d81e5d627b09d18795273cc7cdfaf778
 +  "ad0c9138be059006": "表示できる質問がありません",
 +  "3a71e58c8ba27ddf": "未回答の質問はありません",
 +  "3c204fb2b2823522": "質問を表示できません",
-+  "c01f83570cb733d7": "回答を確認できませんでした。"
- }
-diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d342966a45f2716193f33508871d83ba56744118 100644
---- a/apps/web/src/i18n/translations/ko.json
-+++ b/apps/web/src/i18n/translations/ko.json
-@@ -10170,8 +10170,6 @@
-   "3e43ba38dc317506": ["이 대화를 ", ["parentTitle"], "(으)로 다시 병합"],
-   "74a75caba8d196d3": "이 대화를 원본으로 다시 병합",
-   "70072b424c800470": ["서브에이전트 ", ["threadTitle"], " 중지"],
--  "010274c4de338057": ["계보 · ", ["runningCount"], "개 실행 중"],
--  "205aebd39280171b": "계보",
-   "e9cc11706d0f04d4": "스레드 작업 더 보기",
-   "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
-   "f3867dc4375508d8": "사이드 채팅",
-@@ -10668,10 +10666,9 @@
-   "4a5b2fa42b4f00e5": "브랜치 및 풀 리퀘스트",
-   "aa3c0b142e86e0b7": "변경 사항",
-   "89b47ad6c14843e3": "서버",
--  "bc3eb65b3b8e1dd9": "계보",
-   "ae019410a77801db": "에이전트 작업",
-   "8adb8d5bf0dd8021": "머신 부하",
--  "65ffeb57c792abf4": "계보 및 사이드 채팅",
-+  "0dbc230e5b611b70": "에이전트 및 사이드 채팅",
-   "be81ceabbb653b72": [["label"], " 편집 중"],
-   "42f51f3ddf0d05fa": ["웹에서 ", ["label"], " 검색 중"],
-   "d5e49858274cf431": [["label"], " 검색 중"],
-@@ -15059,7 +15056,15 @@
-   "e05df18a60c4310e": "공유 정책",
-   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
-   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
--  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
++  "c01f83570cb733d7": "回答を確認できませんでした。",
+   "58340a699c9ec941": "サイドチャット",
+   "80b5e637e4e2b99b": "コメントは差分内の行に紐付ける必要があります。",
+   "ee478f4526b4ca8f": "スレッド",
+@@ -10312,8 +10385,6 @@
+   "3e43ba38dc317506": ["この会話を ", ["parentTitle"], " に統合"],
+   "74a75caba8d196d3": "この会話を元の会話に統合",
+   "70072b424c800470": ["サブエージェント ", ["threadTitle"], " を停止"],
+-  "010274c4de338057": ["系譜 · ", ["runningCount"], " 件実行中"],
+-  "205aebd39280171b": "系譜",
+   "e9cc11706d0f04d4": "その他のスレッド操作",
+   "e570baebc968676c": ["サイドチャット · ", ["runningSideChats"], " 件実行中"],
+   "f3867dc4375508d8": "サイドチャット",
+@@ -10815,10 +10886,9 @@
+   "4a5b2fa42b4f00e5": "ブランチとプルリクエスト",
+   "aa3c0b142e86e0b7": "変更",
+   "89b47ad6c14843e3": "サーバー",
+-  "bc3eb65b3b8e1dd9": "系譜",
+   "ae019410a77801db": "エージェントのタスク",
+   "8adb8d5bf0dd8021": "マシンの負荷",
+-  "65ffeb57c792abf4": "系譜とサイドチャット",
++  "0dbc230e5b611b70": "エージェントとサイドチャット",
+   "be81ceabbb653b72": [["label"], " を編集中"],
+   "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
+   "d5e49858274cf431": [["label"], " を検索中"],
+@@ -15141,7 +15211,15 @@
+   "e05df18a60c4310e": "共有ポリシー",
+   "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
+   "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
+-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "other": "초"
++        "other": "秒"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "제공자 상태 확인 간격",
-   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
-   "4105164e21ea3baf": "호스트 전원 모니터",
-@@ -20302,7 +20307,6 @@
-   "5d79960ab601b701": "단축키 선택",
-   "2fbd421139ce3c29": "뒤로",
-   "c4828c33d09ed09c": "앞으로",
--  "18600b36873c0a35": "T3 Code 홈",
+   "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
+   "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
+   "4105164e21ea3baf": "ホストの電源モニター",
+@@ -20458,7 +20536,6 @@
+   "5d79960ab601b701": "ショートカットを選択",
+   "2fbd421139ce3c29": "戻る",
+   "c4828c33d09ed09c": "進む",
+-  "18600b36873c0a35": "T3 Code ホーム",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -21248,14 +21252,11 @@
+@@ -21406,14 +21483,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], "개가 응답 대기 중"],
-   "eea200a1bede92b3": [["count"], "개 대기 중"],
--  "417e75621733422e": [["count"], "개 응답함"],
-   "63b544ca065ab8d5": "건너뛴 항목 숨기기",
-   "8ee0c7ef7b01eb58": ["건너뛴 항목 ", ["count"], "개 표시"],
-   "db71c0643c33a4eb": "선택한 실행",
-   "1a0156884c000be7": "선택한 질문",
-   "e9a2106deb26d981": "목록으로 돌아가기",
--  "60fbd9ca94b40a70": [["title"], "의 이유"],
--  "f12c220132c148da": "이유 (r). 어떤 답을 고르든 함께 전송됩니다.",
-   "df319c2f329d9589": "실행",
-   "e9fa2a9e07bc739a": "전용 페이지에서 열기",
-   "43940245d18474c4": "웹에서 열기",
-@@ -21323,46 +21324,6 @@
-     "질문함"
+   "6e273cbecdaed47a": [["count"], " 件があなたの対応待ち"],
+   "eea200a1bede92b3": [["count"], " 件が待機中"],
+-  "417e75621733422e": [["count"], " 件回答済み"],
+   "63b544ca065ab8d5": "スキップ済みを非表示",
+   "8ee0c7ef7b01eb58": ["スキップ済み ", ["count"], " 件を表示"],
+   "db71c0643c33a4eb": "選択中の実行",
+   "1a0156884c000be7": "選択中の質問",
+   "e9a2106deb26d981": "一覧に戻る",
+-  "60fbd9ca94b40a70": [["title"], " の理由"],
+-  "f12c220132c148da": "理由 (r)。どの回答を選んでも一緒に送信されます。",
+   "df319c2f329d9589": "実行",
+   "e9fa2a9e07bc739a": "専用のページで開く",
+   "43940245d18474c4": "Web で開く",
+@@ -21481,46 +21555,6 @@
+     "に質問"
    ],
-   "c98009be9a273b31": "실행 열기",
--  "92b3fd4692be3196": "이 질문은 다른 곳에서 닫혀 여기서 응답할 수 없습니다. J를 눌러 다음 질문으로 이동하세요.",
+   "c98009be9a273b31": "実行を開く",
+-  "92b3fd4692be3196": "この質問は別の場所で終了したため、ここでは回答できません。J キーで次へ進みます。",
 -  "4533c2667c3e567d": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "(으)로 응답했습니다. 실행은 계속 진행됩니다."
+-    " と回答しました。実行はこのまま続行されます。"
 -  ],
 -  "77073122a060f708": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " 보내는 중…"
+-    " を送信中…"
 -  ],
 -  "04d149d37bd64a45": [
--    "응답하지 못함: ",
+-    "回答できませんでした: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". 변경된 내용이 없습니다. 다시 시도하세요."
+-    "。何も変更されていません。もう一度お試しください。"
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "에는 이유가 필요합니다. 작성한 뒤 누르세요:"
+-    " には理由が必要です。入力してから次を押してください:"
 -  ],
 -  "6e6338dff630da85": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "(으)로 응답할까요? 누르세요:"
+-    " と回答しますか？次を押してください:"
 -  ],
--  "5dcc608130058a91": "이 질문은 읽을 수 있지만 여기서 응답할 수는 없습니다.",
--  "5a67b54b4d3b5e88": "숫자로 선택한 뒤 Enter로 확정하거나 선택지를 클릭하세요.",
--  "2c88228dcf68136f": "선택지를 클릭하거나 Esc를 누른 뒤 숫자로 선택하세요.",
-   "a0853e7a9b995cd3": "결정으로 돌아가기",
-   "1513a15edb785f58": "실행으로 돌아가기",
-   "a9daa49a2cea608e": "질문으로 돌아가기",
-@@ -21376,11 +21337,7 @@
-   "80c048a9aa342fd6": "이동",
-   "ad54b42fb39e5444": "컨트롤 간 이동",
-   "88e1a60a5763ae49": "누르기",
--  "6ae2c21c8ce9a9be": "선택지 고르기",
--  "ed21071d64e5b294": "확정",
--  "de36e8073b449873": "취소",
-   "de83551dc1d3e27f": "연결된 항목 열기",
--  "0f2d3267c005ee86": "이유",
-   "e5f0a740f34abf81": "실행 열기",
-   "b64bad46b0393fcc": "실행 읽기",
-   "8779da9f65deb1b4": "필터",
-@@ -21456,8 +21413,6 @@
-   "394a8e237a31f40e": "곧 자동으로 다시 시도",
-   "00bca85ab38e38e2": "일시 중지된 이유",
-   "8c4411e98c9b2ba2": [["step"], "에서 일시 중지됨"],
--  "cd3a5d96dda4cc72": "질문에 답변할 수 없습니다",
--  "b309ef79a47395cb": "이유를 한 문장으로 적어 주세요. 어떤 답변을 고르든 함께 전달됩니다.",
-   "004c41aff9c97873": "실행",
+-  "5dcc608130058a91": "この質問は閲覧できますが、ここでは回答できません。",
+-  "5a67b54b4d3b5e88": "番号で選んで Enter で確定するか、選択肢をクリックしてください。",
+-  "2c88228dcf68136f": "選択肢をクリックするか、Esc を押して番号で選んでください。",
+   "a0853e7a9b995cd3": "判断に戻る",
+   "1513a15edb785f58": "実行に戻る",
+   "a9daa49a2cea608e": "質問に戻る",
+@@ -21534,11 +21568,7 @@
+   "80c048a9aa342fd6": "移動",
+   "ad54b42fb39e5444": "操作項目間を移動",
+   "88e1a60a5763ae49": "押す",
+-  "6ae2c21c8ce9a9be": "選択肢を選ぶ",
+-  "ed21071d64e5b294": "確定",
+-  "de36e8073b449873": "キャンセル",
+   "de83551dc1d3e27f": "リンク先を開く",
+-  "0f2d3267c005ee86": "理由",
+   "e5f0a740f34abf81": "実行を開く",
+   "b64bad46b0393fcc": "実行を読む",
+   "8779da9f65deb1b4": "絞り込み",
+@@ -21614,8 +21644,6 @@
+   "394a8e237a31f40e": "まもなく自動で再試行",
+   "00bca85ab38e38e2": "一時停止の理由",
+   "8c4411e98c9b2ba2": [["step"], " で一時停止中"],
+-  "cd3a5d96dda4cc72": "質問に回答できませんでした",
+-  "b309ef79a47395cb": "理由を一文で。どの回答を選んでも一緒に送信されます。",
+   "004c41aff9c97873": "実行",
    "2996e0b92cb5a68f": [
      {
-@@ -21556,27 +21511,6 @@
+@@ -21712,26 +21740,6 @@
    ],
-   "3d9761e81798fcd8": "재개",
-   "8cebd63fc4c967d5": "실패한 단계만 다시 실행되며, 그 전에 완료된 내용은 유지됩니다.",
--  "bc1e0a2a0f1e9552": "확인 필요",
--  "baafd874834e2074": "결정으로 이동",
+   "3d9761e81798fcd8": "再開",
+   "8cebd63fc4c967d5": "失敗したステップだけが再実行されます。それより前に完了したものは保持されます。",
+-  "bc1e0a2a0f1e9552": "要対応",
+-  "baafd874834e2074": "判断へ移動",
 -  "5ff658b6115e1070": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
+-    "に質問",
 -    " ",
--    "질문",
--    " ",
--    "· 실행이 답변을 기다리는 중"
+-    "· 実行はあなたの回答を待っています"
 -  ],
--  "02dfe6c63fd0b8a1": "이유 추가",
--  "19abd94828a3bdbc": "먼저 에이전트에게 묻기",
+-  "02dfe6c63fd0b8a1": "理由を追加",
+-  "19abd94828a3bdbc": "先にエージェントに質問",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "에는 이유가 필요합니다."
+-    "には理由が必要です。"
 -  ],
-   "5b89593fcd070edf": "멈췄을 수 있음",
-   "16f1a3f1b6ae2035": "이 스레드는 더 이상 존재하지 않습니다.",
-   "4963c6955bddfb92": "스레드를 불러오는 중…",
-@@ -22189,7 +22123,13 @@
-   "aefb74928bd5de6a": "정리",
-   "4412f47232ce48f8": "넘기기",
+   "5b89593fcd070edf": "停止している可能性あり",
+   "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
+   "4963c6955bddfb92": "スレッドを読み込んでいます…",
+@@ -22356,7 +22364,13 @@
+   "aefb74928bd5de6a": "対応済みにする",
+   "4412f47232ce48f8": "引き継ぐ",
    "079c938b15263152": [
--    ["count", "plural", { "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"] }]
+-    ["count", "plural", { "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"] }]
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"]
++        "other": ["プルリクエストのあるスレッド ", ["shown"], " 件"]
 +      }
 +    ]
    ],
-   "41c31c6ea26aba37": "분류",
-   "cdba86ce40c29852": "전달",
-@@ -22215,5 +22155,78 @@
-   "020d18c320e5dd3f": "아래로 이동",
-   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
-   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["출력: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
+   "41c31c6ea26aba37": "整理",
+   "cdba86ce40c29852": "引き継ぐ",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..debd7d3b382358efb86039fc7f92fb8caedd616b 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "확인 필요",
 +  "c866242b57a43df7": "워크플로 질문",
 +  "33d0ab9016c32d8b": "대기 중인 요청 선택",
@@ -9389,175 +8880,188 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d342966a45f2716193f33508871d83ba
 +  "ad0c9138be059006": "표시할 수 있는 질문이 없습니다",
 +  "3a71e58c8ba27ddf": "대기 중인 질문이 없습니다",
 +  "3c204fb2b2823522": "질문을 사용할 수 없습니다",
-+  "c01f83570cb733d7": "답변을 확인하지 못했습니다."
- }
-diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..bd2d0103df0969a56046283f0944987aa50fcaba 100644
---- a/apps/web/src/i18n/translations/pl.json
-+++ b/apps/web/src/i18n/translations/pl.json
-@@ -11806,8 +11806,6 @@
-   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
-   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
-   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
--  "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
--  "205aebd39280171b": "Pochodzenie",
-   "e9cc11706d0f04d4": "Więcej akcji wątku",
-   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
-   "f3867dc4375508d8": "Czaty boczne",
-@@ -12338,10 +12336,9 @@
-   "4a5b2fa42b4f00e5": "Gałąź i pull request",
-   "aa3c0b142e86e0b7": "Zmiany",
-   "89b47ad6c14843e3": "Serwery",
--  "bc3eb65b3b8e1dd9": "Pochodzenie",
-   "ae019410a77801db": "Zadania agenta",
-   "8adb8d5bf0dd8021": "Obciążenie maszyny",
--  "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
-+  "0dbc230e5b611b70": "Agenci i czaty poboczne",
-   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
-   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
-   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
-@@ -17295,7 +17292,12 @@
-     [
-       "count",
-       "plural",
--      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
++  "c01f83570cb733d7": "답변을 확인하지 못했습니다.",
+   "58340a699c9ec941": "사이드 채팅",
+   "80b5e637e4e2b99b": "댓글은 diff 내의 줄에 연결해야 합니다.",
+   "ee478f4526b4ca8f": "스레드",
+@@ -10170,8 +10243,6 @@
+   "3e43ba38dc317506": ["이 대화를 ", ["parentTitle"], "(으)로 다시 병합"],
+   "74a75caba8d196d3": "이 대화를 원본으로 다시 병합",
+   "70072b424c800470": ["서브에이전트 ", ["threadTitle"], " 중지"],
+-  "010274c4de338057": ["계보 · ", ["runningCount"], "개 실행 중"],
+-  "205aebd39280171b": "계보",
+   "e9cc11706d0f04d4": "스레드 작업 더 보기",
+   "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
+   "f3867dc4375508d8": "사이드 채팅",
+@@ -10668,10 +10739,9 @@
+   "4a5b2fa42b4f00e5": "브랜치 및 풀 리퀘스트",
+   "aa3c0b142e86e0b7": "변경 사항",
+   "89b47ad6c14843e3": "서버",
+-  "bc3eb65b3b8e1dd9": "계보",
+   "ae019410a77801db": "에이전트 작업",
+   "8adb8d5bf0dd8021": "머신 부하",
+-  "65ffeb57c792abf4": "계보 및 사이드 채팅",
++  "0dbc230e5b611b70": "에이전트 및 사이드 채팅",
+   "be81ceabbb653b72": [["label"], " 편집 중"],
+   "42f51f3ddf0d05fa": ["웹에서 ", ["label"], " 검색 중"],
+   "d5e49858274cf431": [["label"], " 검색 중"],
+@@ -15059,7 +15129,15 @@
+   "e05df18a60c4310e": "공유 정책",
+   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
+   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
+-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
++  "f611fca39aa67e8f": [
++    [
++      "count",
++      "plural",
 +      {
-+        "few": "sekundy",
-+        "many": "sekund",
-+        "one": "sekunda",
-+        "other": "sekundy"
++        "other": "초"
 +      }
-     ]
-   ],
-   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
-@@ -22882,7 +22884,6 @@
-   "5d79960ab601b701": "Wybierz skrót",
-   "2fbd421139ce3c29": "Wstecz",
-   "c4828c33d09ed09c": "Do przodu",
--  "18600b36873c0a35": "Strona główna T3 Code",
++    ]
++  ],
+   "ec045fc4902f8611": "제공자 상태 확인 간격",
+   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
+   "4105164e21ea3baf": "호스트 전원 모니터",
+@@ -20302,7 +20380,6 @@
+   "5d79960ab601b701": "단축키 선택",
+   "2fbd421139ce3c29": "뒤로",
+   "c4828c33d09ed09c": "앞으로",
+-  "18600b36873c0a35": "T3 Code 홈",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -24026,14 +24027,11 @@
+@@ -21248,14 +21325,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
-   "eea200a1bede92b3": [["count"], " oczekuje"],
--  "417e75621733422e": [["count"], " z odpowiedzią"],
-   "63b544ca065ab8d5": "Ukryj pominięte",
-   "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
-   "db71c0643c33a4eb": "Wybrane uruchomienie",
-   "1a0156884c000be7": "Wybrane pytanie",
-   "e9a2106deb26d981": "Wróć do listy",
--  "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
--  "f12c220132c148da": "Powód (r). Dołączany do wybranej odpowiedzi.",
-   "df319c2f329d9589": "Uruchomienie",
-   "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
-   "43940245d18474c4": "Otwórz w przeglądarce",
-@@ -24104,49 +24102,6 @@
-     }
+   "6e273cbecdaed47a": [["count"], "개가 응답 대기 중"],
+   "eea200a1bede92b3": [["count"], "개 대기 중"],
+-  "417e75621733422e": [["count"], "개 응답함"],
+   "63b544ca065ab8d5": "건너뛴 항목 숨기기",
+   "8ee0c7ef7b01eb58": ["건너뛴 항목 ", ["count"], "개 표시"],
+   "db71c0643c33a4eb": "선택한 실행",
+   "1a0156884c000be7": "선택한 질문",
+   "e9a2106deb26d981": "목록으로 돌아가기",
+-  "60fbd9ca94b40a70": [["title"], "의 이유"],
+-  "f12c220132c148da": "이유 (r). 어떤 답을 고르든 함께 전송됩니다.",
+   "df319c2f329d9589": "실행",
+   "e9fa2a9e07bc739a": "전용 페이지에서 열기",
+   "43940245d18474c4": "웹에서 열기",
+@@ -21323,46 +21397,6 @@
+     "질문함"
    ],
-   "c98009be9a273b31": "Otwórz uruchomienie",
--  "92b3fd4692be3196": "To pytanie zostało zamknięte gdzie indziej, więc nie można na nie tu odpowiedzieć. Naciśnij J, aby przejść do następnego.",
+   "c98009be9a273b31": "실행 열기",
+-  "92b3fd4692be3196": "이 질문은 다른 곳에서 닫혀 여기서 응답할 수 없습니다. J를 눌러 다음 질문으로 이동하세요.",
 -  "4533c2667c3e567d": [
--    "Odpowiedziano: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Uruchomienie trwa dalej bez ciebie."
+-    "(으)로 응답했습니다. 실행은 계속 진행됩니다."
 -  ],
 -  "77073122a060f708": [
--    "Wysyłanie: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "…"
+-    " 보내는 중…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Bez odpowiedzi: ",
+-    "응답하지 못함: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Nic się nie zmieniło; spróbuj ponownie."
+-    ". 변경된 내용이 없습니다. 다시 시도하세요."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " wymaga powodu. Wpisz go, a potem naciśnij"
+-    "에는 이유가 필요합니다. 작성한 뒤 누르세요:"
 -  ],
 -  "6e6338dff630da85": [
--    "Wysłać odpowiedź ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Naciśnij"
+-    "(으)로 응답할까요? 누르세요:"
 -  ],
--  "5dcc608130058a91": "Możesz przeczytać to pytanie, ale nie możesz tu na nie odpowiedzieć.",
--  "5a67b54b4d3b5e88": "Wybierz numerem i zatwierdź Enterem albo kliknij opcję.",
--  "2c88228dcf68136f": "Kliknij opcję albo naciśnij Esc i wybierz numerem.",
-   "a0853e7a9b995cd3": "Wróć do decyzji",
-   "1513a15edb785f58": "Wróć do uruchomienia",
-   "a9daa49a2cea608e": "Wróć do pytania",
-@@ -24160,11 +24115,7 @@
-   "80c048a9aa342fd6": "przesuń",
-   "ad54b42fb39e5444": "przechodź między kontrolkami",
-   "88e1a60a5763ae49": "naciśnij",
--  "6ae2c21c8ce9a9be": "wybierz opcję",
--  "ed21071d64e5b294": "zatwierdź",
--  "de36e8073b449873": "anuluj",
-   "de83551dc1d3e27f": "otwórz powiązany element",
--  "0f2d3267c005ee86": "powód",
-   "e5f0a740f34abf81": "otwórz uruchomienie",
-   "b64bad46b0393fcc": "czytaj uruchomienie",
-   "8779da9f65deb1b4": "filtruj",
-@@ -24242,8 +24193,6 @@
-   "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
-   "00bca85ab38e38e2": "Dlaczego się wstrzymało",
-   "8c4411e98c9b2ba2": ["Wstrzymano na ", ["step"]],
--  "cd3a5d96dda4cc72": "Nie udało się odpowiedzieć na pytanie",
--  "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Pójdzie z każdą odpowiedzią, którą wybierzesz.",
-   "004c41aff9c97873": "Uruchomienia",
+-  "5dcc608130058a91": "이 질문은 읽을 수 있지만 여기서 응답할 수는 없습니다.",
+-  "5a67b54b4d3b5e88": "숫자로 선택한 뒤 Enter로 확정하거나 선택지를 클릭하세요.",
+-  "2c88228dcf68136f": "선택지를 클릭하거나 Esc를 누른 뒤 숫자로 선택하세요.",
+   "a0853e7a9b995cd3": "결정으로 돌아가기",
+   "1513a15edb785f58": "실행으로 돌아가기",
+   "a9daa49a2cea608e": "질문으로 돌아가기",
+@@ -21376,11 +21410,7 @@
+   "80c048a9aa342fd6": "이동",
+   "ad54b42fb39e5444": "컨트롤 간 이동",
+   "88e1a60a5763ae49": "누르기",
+-  "6ae2c21c8ce9a9be": "선택지 고르기",
+-  "ed21071d64e5b294": "확정",
+-  "de36e8073b449873": "취소",
+   "de83551dc1d3e27f": "연결된 항목 열기",
+-  "0f2d3267c005ee86": "이유",
+   "e5f0a740f34abf81": "실행 열기",
+   "b64bad46b0393fcc": "실행 읽기",
+   "8779da9f65deb1b4": "필터",
+@@ -21456,8 +21486,6 @@
+   "394a8e237a31f40e": "곧 자동으로 다시 시도",
+   "00bca85ab38e38e2": "일시 중지된 이유",
+   "8c4411e98c9b2ba2": [["step"], "에서 일시 중지됨"],
+-  "cd3a5d96dda4cc72": "질문에 답변할 수 없습니다",
+-  "b309ef79a47395cb": "이유를 한 문장으로 적어 주세요. 어떤 답변을 고르든 함께 전달됩니다.",
+   "004c41aff9c97873": "실행",
    "2996e0b92cb5a68f": [
-     "Część ",
-@@ -24348,27 +24297,6 @@
+     {
+@@ -21556,27 +21584,6 @@
    ],
-   "3d9761e81798fcd8": "Wznów",
-   "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
--  "bc1e0a2a0f1e9552": "Potrzebuje Ciebie",
--  "baafd874834e2074": "Przejdź do decyzji",
+   "3d9761e81798fcd8": "재개",
+   "8cebd63fc4c967d5": "실패한 단계만 다시 실행되며, 그 전에 완료된 내용은 유지됩니다.",
+-  "bc1e0a2a0f1e9552": "확인 필요",
+-  "baafd874834e2074": "결정으로 이동",
 -  "5ff658b6115e1070": [
--    "zapytał",
--    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· uruchomienie czeka na Ciebie"
+-    "질문",
+-    " ",
+-    "· 실행이 답변을 기다리는 중"
 -  ],
--  "02dfe6c63fd0b8a1": "Dodaj powód",
--  "19abd94828a3bdbc": "Najpierw zapytaj agenta",
+-  "02dfe6c63fd0b8a1": "이유 추가",
+-  "19abd94828a3bdbc": "먼저 에이전트에게 묻기",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " wymaga podania powodu."
+-    "에는 이유가 필요합니다."
 -  ],
-   "5b89593fcd070edf": "możliwe zawieszenie",
-   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
-   "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24995,78 @@
-   "020d18c320e5dd3f": "Przenieś niżej",
-   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
-   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+   "5b89593fcd070edf": "멈췄을 수 있음",
+   "16f1a3f1b6ae2035": "이 스레드는 더 이상 존재하지 않습니다.",
+   "4963c6955bddfb92": "스레드를 불러오는 중…",
+@@ -22189,7 +22196,13 @@
+   "aefb74928bd5de6a": "정리",
+   "4412f47232ce48f8": "넘기기",
+   "079c938b15263152": [
+-    ["count", "plural", { "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"] }]
++    [
++      "count",
++      "plural",
++      {
++        "other": ["풀 리퀘스트가 있는 스레드 ", ["shown"], "개"]
++      }
++    ]
+   ],
+   "41c31c6ea26aba37": "분류",
+   "cdba86ce40c29852": "전달",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index d925c500b54db170ae2bc4db10663bc756c8084e..013442ba9868862feb4c61fc7a0b64894fc0f555 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Potrzebuje Ciebie",
 +  "c866242b57a43df7": "Pytania z przepływów pracy",
 +  "33d0ab9016c32d8b": "Wybierz oczekujące żądanie",
@@ -9630,89 +9134,83 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..bd2d0103df0969a56046283f0944987a
 +  "ad0c9138be059006": "Brak pytań do wyświetlenia",
 +  "3a71e58c8ba27ddf": "Brak pytań oczekujących na odpowiedź",
 +  "3c204fb2b2823522": "Pytanie niedostępne",
-+  "c01f83570cb733d7": "Nie udało się potwierdzić odpowiedzi."
- }
-diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591ee61c96db 100644
---- a/apps/web/src/i18n/translations/pt-BR.json
-+++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -10845,8 +10845,6 @@
-   "3e43ba38dc317506": ["Mesclar esta conversa de volta em ", ["parentTitle"]],
-   "74a75caba8d196d3": "Mesclar esta conversa de volta na origem",
-   "70072b424c800470": ["Parar o subagente ", ["threadTitle"]],
--  "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
--  "205aebd39280171b": "Linhagem",
-   "e9cc11706d0f04d4": "Mais ações da thread",
-   "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
-   "f3867dc4375508d8": "Chats paralelos",
-@@ -11355,10 +11353,9 @@
-   "4a5b2fa42b4f00e5": "Branch e pull request",
-   "aa3c0b142e86e0b7": "Alterações",
-   "89b47ad6c14843e3": "Servidores",
--  "bc3eb65b3b8e1dd9": "Linhagem",
-   "ae019410a77801db": "Tarefas do agente",
-   "8adb8d5bf0dd8021": "Carga da máquina",
--  "65ffeb57c792abf4": "Linhagem e conversas paralelas",
-+  "0dbc230e5b611b70": "Agentes e conversas paralelas",
-   "be81ceabbb653b72": ["Editando ", ["label"]],
-   "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
-   "d5e49858274cf431": ["Pesquisando ", ["label"]],
-@@ -15981,7 +15978,16 @@
-   "e05df18a60c4310e": "Política compartilhada",
-   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
-   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
-+  "f611fca39aa67e8f": [
-+    [
-+      "count",
-+      "plural",
++  "c01f83570cb733d7": "Nie udało się potwierdzić odpowiedzi.",
+   "58340a699c9ec941": "Czat boczny",
+   "80b5e637e4e2b99b": "Komentarze muszą być przypisane do wiersza w diffie.",
+   "ee478f4526b4ca8f": "Wątek",
+@@ -11806,8 +11879,6 @@
+   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
+   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
+   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
+-  "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
+-  "205aebd39280171b": "Pochodzenie",
+   "e9cc11706d0f04d4": "Więcej akcji wątku",
+   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
+   "f3867dc4375508d8": "Czaty boczne",
+@@ -12338,10 +12409,9 @@
+   "4a5b2fa42b4f00e5": "Gałąź i pull request",
+   "aa3c0b142e86e0b7": "Zmiany",
+   "89b47ad6c14843e3": "Serwery",
+-  "bc3eb65b3b8e1dd9": "Pochodzenie",
+   "ae019410a77801db": "Zadania agenta",
+   "8adb8d5bf0dd8021": "Obciążenie maszyny",
+-  "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
++  "0dbc230e5b611b70": "Agenci i czaty poboczne",
+   "be81ceabbb653b72": ["Edytowanie ", ["label"]],
+   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
+   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
+@@ -17295,7 +17365,12 @@
+     [
+       "count",
+       "plural",
+-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
 +      {
-+        "one": "segundo",
-+        "other": "segundos"
++        "few": "sekundy",
++        "many": "sekund",
++        "one": "sekunda",
++        "other": "sekundy"
 +      }
-+    ]
-+  ],
-   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
-   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
-   "4105164e21ea3baf": "Monitor de energia do host",
-@@ -21376,7 +21382,6 @@
-   "5d79960ab601b701": "Escolher atalho",
-   "2fbd421139ce3c29": "Voltar",
-   "c4828c33d09ed09c": "Avançar",
--  "18600b36873c0a35": "Início do T3 Code",
+     ]
+   ],
+   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
+@@ -22882,7 +22957,6 @@
+   "5d79960ab601b701": "Wybierz skrót",
+   "2fbd421139ce3c29": "Wstecz",
+   "c4828c33d09ed09c": "Do przodu",
+-  "18600b36873c0a35": "Strona główna T3 Code",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -22401,14 +22406,11 @@
+@@ -24026,14 +24100,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " esperando por você"],
-   "eea200a1bede92b3": [["count"], " aguardando"],
--  "417e75621733422e": [["count"], " respondidas"],
-   "63b544ca065ab8d5": "Ocultar puladas",
-   "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
-   "db71c0643c33a4eb": "A execução selecionada",
-   "1a0156884c000be7": "A pergunta selecionada",
-   "e9a2106deb26d981": "Voltar para a lista",
--  "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
--  "f12c220132c148da": "Motivo (r). Vai junto com a resposta que você escolher.",
-   "df319c2f329d9589": "A execução",
-   "e9fa2a9e07bc739a": "Abrir na própria página",
-   "43940245d18474c4": "Abrir na web",
-@@ -22478,49 +22480,6 @@
+   "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
+   "eea200a1bede92b3": [["count"], " oczekuje"],
+-  "417e75621733422e": [["count"], " z odpowiedzią"],
+   "63b544ca065ab8d5": "Ukryj pominięte",
+   "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
+   "db71c0643c33a4eb": "Wybrane uruchomienie",
+   "1a0156884c000be7": "Wybrane pytanie",
+   "e9a2106deb26d981": "Wróć do listy",
+-  "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
+-  "f12c220132c148da": "Powód (r). Dołączany do wybranej odpowiedzi.",
+   "df319c2f329d9589": "Uruchomienie",
+   "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
+   "43940245d18474c4": "Otwórz w przeglądarce",
+@@ -24104,49 +24175,6 @@
      }
    ],
-   "c98009be9a273b31": "Abrir execução",
--  "92b3fd4692be3196": "Esta pergunta foi fechada em outro lugar, então nada aqui pode respondê-la. Pressione J para ir à próxima.",
+   "c98009be9a273b31": "Otwórz uruchomienie",
+-  "92b3fd4692be3196": "To pytanie zostało zamknięte gdzie indziej, więc nie można na nie tu odpowiedzieć. Naciśnij J, aby przejść do następnego.",
 -  "4533c2667c3e567d": [
--    "Resposta: ",
+-    "Odpowiedziano: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". A execução continua sem você."
+-    ". Uruchomienie trwa dalej bez ciebie."
 -  ],
 -  "77073122a060f708": [
--    "Enviando ",
+-    "Wysyłanie: ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -9720,89 +9218,89 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591e
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Não respondida: ",
+-    "Bez odpowiedzi: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Nada mudou; tente novamente."
+-    ". Nic się nie zmieniło; spróbuj ponownie."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " precisa de um motivo. Escreva-o e pressione"
+-    " wymaga powodu. Wpisz go, a potem naciśnij"
 -  ],
 -  "6e6338dff630da85": [
--    "Responder ",
+-    "Wysłać odpowiedź ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Pressione"
+-    "? Naciśnij"
 -  ],
--  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
--  "5a67b54b4d3b5e88": "Escolha com um número e confirme com Enter, ou clique em uma opção.",
--  "2c88228dcf68136f": "Clique em uma opção ou pressione Esc e escolha com um número.",
-   "a0853e7a9b995cd3": "Voltar para a decisão",
-   "1513a15edb785f58": "Voltar para a execução",
-   "a9daa49a2cea608e": "Voltar para a pergunta",
-@@ -22534,11 +22493,7 @@
-   "80c048a9aa342fd6": "mover",
-   "ad54b42fb39e5444": "mover entre controles",
-   "88e1a60a5763ae49": "pressionar",
--  "6ae2c21c8ce9a9be": "escolher uma opção",
--  "ed21071d64e5b294": "confirmar",
--  "de36e8073b449873": "cancelar",
-   "de83551dc1d3e27f": "abrir item vinculado",
--  "0f2d3267c005ee86": "motivo",
-   "e5f0a740f34abf81": "abrir execução",
-   "b64bad46b0393fcc": "ler a execução",
-   "8779da9f65deb1b4": "filtrar",
-@@ -22616,8 +22571,6 @@
-   "394a8e237a31f40e": "prestes a tentar de novo sozinha",
-   "00bca85ab38e38e2": "Por que pausou",
-   "8c4411e98c9b2ba2": ["Pausada em ", ["step"]],
--  "cd3a5d96dda4cc72": "Não foi possível responder à pergunta",
--  "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
-   "004c41aff9c97873": "Execuções",
+-  "5dcc608130058a91": "Możesz przeczytać to pytanie, ale nie możesz tu na nie odpowiedzieć.",
+-  "5a67b54b4d3b5e88": "Wybierz numerem i zatwierdź Enterem albo kliknij opcję.",
+-  "2c88228dcf68136f": "Kliknij opcję albo naciśnij Esc i wybierz numerem.",
+   "a0853e7a9b995cd3": "Wróć do decyzji",
+   "1513a15edb785f58": "Wróć do uruchomienia",
+   "a9daa49a2cea608e": "Wróć do pytania",
+@@ -24160,11 +24188,7 @@
+   "80c048a9aa342fd6": "przesuń",
+   "ad54b42fb39e5444": "przechodź między kontrolkami",
+   "88e1a60a5763ae49": "naciśnij",
+-  "6ae2c21c8ce9a9be": "wybierz opcję",
+-  "ed21071d64e5b294": "zatwierdź",
+-  "de36e8073b449873": "anuluj",
+   "de83551dc1d3e27f": "otwórz powiązany element",
+-  "0f2d3267c005ee86": "powód",
+   "e5f0a740f34abf81": "otwórz uruchomienie",
+   "b64bad46b0393fcc": "czytaj uruchomienie",
+   "8779da9f65deb1b4": "filtruj",
+@@ -24242,8 +24266,6 @@
+   "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
+   "00bca85ab38e38e2": "Dlaczego się wstrzymało",
+   "8c4411e98c9b2ba2": ["Wstrzymano na ", ["step"]],
+-  "cd3a5d96dda4cc72": "Nie udało się odpowiedzieć na pytanie",
+-  "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Pójdzie z każdą odpowiedzią, którą wybierzesz.",
+   "004c41aff9c97873": "Uruchomienia",
    "2996e0b92cb5a68f": [
-     "Parte de ",
-@@ -22722,27 +22675,6 @@
+     "Część ",
+@@ -24348,27 +24370,6 @@
    ],
-   "3d9761e81798fcd8": "Retomar",
-   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
--  "bc1e0a2a0f1e9552": "Precisam de você",
--  "baafd874834e2074": "Ir para a decisão",
+   "3d9761e81798fcd8": "Wznów",
+   "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
+-  "bc1e0a2a0f1e9552": "Potrzebuje Ciebie",
+-  "baafd874834e2074": "Przejdź do decyzji",
 -  "5ff658b6115e1070": [
--    "perguntou",
+-    "zapytał",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· a execução aguarda você"
+-    "· uruchomienie czeka na Ciebie"
 -  ],
--  "02dfe6c63fd0b8a1": "Adicionar um motivo",
--  "19abd94828a3bdbc": "Perguntar ao agente primeiro",
+-  "02dfe6c63fd0b8a1": "Dodaj powód",
+-  "19abd94828a3bdbc": "Najpierw zapytaj agenta",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " precisa de um motivo."
+-    " wymaga podania powodu."
 -  ],
-   "5b89593fcd070edf": "pode estar travada",
-   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
-   "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23361,78 @@
-   "020d18c320e5dd3f": "Mover para baixo",
-   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
-   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
+   "5b89593fcd070edf": "możliwe zawieszenie",
+   "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
+   "4963c6955bddfb92": "Wczytywanie wątku…",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..39bc502148d2ad559ac6cf789507cc95396791a6 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Precisam de você",
 +  "c866242b57a43df7": "Perguntas dos workflows",
 +  "33d0ab9016c32d8b": "Escolher uma solicitação pendente",
@@ -9875,85 +9373,87 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591e
 +  "ad0c9138be059006": "Nenhuma pergunta disponível para exibição",
 +  "3a71e58c8ba27ddf": "Nenhuma pergunta pendente",
 +  "3c204fb2b2823522": "Pergunta indisponível",
-+  "c01f83570cb733d7": "Não foi possível confirmar a resposta."
- }
-diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab22ad0879 100644
---- a/apps/web/src/i18n/translations/ru.json
-+++ b/apps/web/src/i18n/translations/ru.json
-@@ -11728,8 +11728,6 @@
-   "3e43ba38dc317506": ["Влить эту беседу обратно в ", ["parentTitle"]],
-   "74a75caba8d196d3": "Влить эту беседу обратно в исходную",
-   "70072b424c800470": ["Остановить субагента ", ["threadTitle"]],
--  "010274c4de338057": ["Родословная · выполняется: ", ["runningCount"]],
--  "205aebd39280171b": "Родословная",
-   "e9cc11706d0f04d4": "Другие действия с тредом",
-   "e570baebc968676c": ["Боковые чаты · выполняется: ", ["runningSideChats"]],
-   "f3867dc4375508d8": "Боковые чаты",
-@@ -12264,10 +12262,9 @@
-   "4a5b2fa42b4f00e5": "Ветка и пул-реквест",
-   "aa3c0b142e86e0b7": "Изменения",
-   "89b47ad6c14843e3": "Серверы",
--  "bc3eb65b3b8e1dd9": "Родословная",
-   "ae019410a77801db": "Задачи агента",
-   "8adb8d5bf0dd8021": "Нагрузка на машину",
--  "65ffeb57c792abf4": "Происхождение и побочные чаты",
-+  "0dbc230e5b611b70": "Агенты и побочные чаты",
-   "be81ceabbb653b72": ["Редактирование ", ["label"]],
-   "42f51f3ddf0d05fa": ["Поиск в интернете: ", ["label"]],
-   "d5e49858274cf431": ["Поиск: ", ["label"]],
-@@ -17094,7 +17091,12 @@
-     [
-       "count",
-       "plural",
--      { "few": "секунды", "many": "секунд", "one": "секунда", "other": "секунды" }
++  "c01f83570cb733d7": "Não foi possível confirmar a resposta.",
+   "58340a699c9ec941": "Chat paralelo",
+   "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
+   "ee478f4526b4ca8f": "Thread",
+@@ -10845,8 +10918,6 @@
+   "3e43ba38dc317506": ["Mesclar esta conversa de volta em ", ["parentTitle"]],
+   "74a75caba8d196d3": "Mesclar esta conversa de volta na origem",
+   "70072b424c800470": ["Parar o subagente ", ["threadTitle"]],
+-  "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
+-  "205aebd39280171b": "Linhagem",
+   "e9cc11706d0f04d4": "Mais ações da thread",
+   "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
+   "f3867dc4375508d8": "Chats paralelos",
+@@ -11355,10 +11426,9 @@
+   "4a5b2fa42b4f00e5": "Branch e pull request",
+   "aa3c0b142e86e0b7": "Alterações",
+   "89b47ad6c14843e3": "Servidores",
+-  "bc3eb65b3b8e1dd9": "Linhagem",
+   "ae019410a77801db": "Tarefas do agente",
+   "8adb8d5bf0dd8021": "Carga da máquina",
+-  "65ffeb57c792abf4": "Linhagem e conversas paralelas",
++  "0dbc230e5b611b70": "Agentes e conversas paralelas",
+   "be81ceabbb653b72": ["Editando ", ["label"]],
+   "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
+   "d5e49858274cf431": ["Pesquisando ", ["label"]],
+@@ -15981,7 +16051,16 @@
+   "e05df18a60c4310e": "Política compartilhada",
+   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
+   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
++  "f611fca39aa67e8f": [
++    [
++      "count",
++      "plural",
 +      {
-+        "few": "секунды",
-+        "many": "секунд",
-+        "one": "секунда",
-+        "other": "секунды"
++        "one": "segundo",
++        "other": "segundos"
 +      }
-     ]
-   ],
-   "ec045fc4902f8611": "Интервал проверки провайдеров",
-@@ -22701,7 +22703,6 @@
-   "5d79960ab601b701": "Выбрать сочетание",
-   "2fbd421139ce3c29": "Назад",
-   "c4828c33d09ed09c": "Вперёд",
--  "18600b36873c0a35": "Главная T3 Code",
++    ]
++  ],
+   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
+   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
+   "4105164e21ea3baf": "Monitor de energia do host",
+@@ -21376,7 +21455,6 @@
+   "5d79960ab601b701": "Escolher atalho",
+   "2fbd421139ce3c29": "Voltar",
+   "c4828c33d09ed09c": "Avançar",
+-  "18600b36873c0a35": "Início do T3 Code",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -23856,14 +23857,11 @@
+@@ -22401,14 +22479,11 @@
    ],
-   "6e273cbecdaed47a": ["Ждут вас: ", ["count"]],
-   "eea200a1bede92b3": ["Ожидают: ", ["count"]],
--  "417e75621733422e": ["Отвечено: ", ["count"]],
-   "63b544ca065ab8d5": "Скрыть пропущенные",
-   "8ee0c7ef7b01eb58": ["Показать пропущенные (", ["count"], ")"],
-   "db71c0643c33a4eb": "Выбранный запуск",
-   "1a0156884c000be7": "Выбранный вопрос",
-   "e9a2106deb26d981": "Назад к списку",
--  "60fbd9ca94b40a70": ["Причина: ", ["title"]],
--  "f12c220132c148da": "Причина (r). Отправляется с любым выбранным ответом.",
-   "df319c2f329d9589": "Запуск",
-   "e9fa2a9e07bc739a": "Открыть на отдельной странице",
-   "43940245d18474c4": "Открыть в браузере",
-@@ -23934,50 +23932,6 @@
+   "6e273cbecdaed47a": [["count"], " esperando por você"],
+   "eea200a1bede92b3": [["count"], " aguardando"],
+-  "417e75621733422e": [["count"], " respondidas"],
+   "63b544ca065ab8d5": "Ocultar puladas",
+   "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
+   "db71c0643c33a4eb": "A execução selecionada",
+   "1a0156884c000be7": "A pergunta selecionada",
+   "e9a2106deb26d981": "Voltar para a lista",
+-  "60fbd9ca94b40a70": ["Motivo para ", ["title"]],
+-  "f12c220132c148da": "Motivo (r). Vai junto com a resposta que você escolher.",
+   "df319c2f329d9589": "A execução",
+   "e9fa2a9e07bc739a": "Abrir na própria página",
+   "43940245d18474c4": "Abrir na web",
+@@ -22478,49 +22553,6 @@
      }
    ],
-   "c98009be9a273b31": "Открыть запуск",
--  "92b3fd4692be3196": "Этот вопрос закрыт в другом месте, поэтому ответить на него здесь нельзя. Нажмите J, чтобы перейти к следующему.",
+   "c98009be9a273b31": "Abrir execução",
+-  "92b3fd4692be3196": "Esta pergunta foi fechada em outro lugar, então nada aqui pode respondê-la. Pressione J para ir à próxima.",
 -  "4533c2667c3e567d": [
--    "Ответ: ",
+-    "Resposta: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Запуск продолжится без вас."
+-    ". A execução continua sem você."
 -  ],
 -  "77073122a060f708": [
--    "Отправка ",
+-    "Enviando ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -9961,91 +9461,89 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Ответ не отправлен: ",
+-    "Não respondida: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Ничего не изменилось; попробуйте ещё раз."
+-    ". Nada mudou; tente novamente."
 -  ],
 -  "0dba2de5d251a13e": [
--    "Для ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " нужна причина. Напишите её, затем нажмите"
+-    " precisa de um motivo. Escreva-o e pressione"
 -  ],
 -  "6e6338dff630da85": [
--    "Ответить ",
+-    "Responder ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Нажмите"
+-    "? Pressione"
 -  ],
--  "5dcc608130058a91": "Этот вопрос можно прочитать, но ответить на него здесь нельзя.",
--  "5a67b54b4d3b5e88": "Выберите цифрой и подтвердите клавишей Enter или нажмите на вариант.",
--  "2c88228dcf68136f": "Нажмите на вариант или нажмите Esc и выберите цифрой.",
-   "a0853e7a9b995cd3": "Назад к решению",
-   "1513a15edb785f58": "Назад к запуску",
-   "a9daa49a2cea608e": "Назад к вопросу",
-@@ -23991,11 +23945,7 @@
-   "80c048a9aa342fd6": "перемещение",
-   "ad54b42fb39e5444": "между элементами",
-   "88e1a60a5763ae49": "нажать",
--  "6ae2c21c8ce9a9be": "выбрать вариант",
--  "ed21071d64e5b294": "подтвердить",
--  "de36e8073b449873": "отмена",
-   "de83551dc1d3e27f": "открыть связанный элемент",
--  "0f2d3267c005ee86": "причина",
-   "e5f0a740f34abf81": "открыть запуск",
-   "b64bad46b0393fcc": "читать запуск",
-   "8779da9f65deb1b4": "фильтр",
-@@ -24078,8 +24028,6 @@
-   "394a8e237a31f40e": "вот-вот повторит попытку сам",
-   "00bca85ab38e38e2": "Почему приостановлен",
-   "8c4411e98c9b2ba2": ["Приостановлен на шаге ", ["step"]],
--  "cd3a5d96dda4cc72": "Не удалось ответить на вопрос",
--  "b309ef79a47395cb": "Причина в одном предложении. Она прикладывается к любому выбранному ответу.",
-   "004c41aff9c97873": "Запуски",
+-  "5dcc608130058a91": "Você pode ler esta pergunta, mas não pode respondê-la aqui.",
+-  "5a67b54b4d3b5e88": "Escolha com um número e confirme com Enter, ou clique em uma opção.",
+-  "2c88228dcf68136f": "Clique em uma opção ou pressione Esc e escolha com um número.",
+   "a0853e7a9b995cd3": "Voltar para a decisão",
+   "1513a15edb785f58": "Voltar para a execução",
+   "a9daa49a2cea608e": "Voltar para a pergunta",
+@@ -22534,11 +22566,7 @@
+   "80c048a9aa342fd6": "mover",
+   "ad54b42fb39e5444": "mover entre controles",
+   "88e1a60a5763ae49": "pressionar",
+-  "6ae2c21c8ce9a9be": "escolher uma opção",
+-  "ed21071d64e5b294": "confirmar",
+-  "de36e8073b449873": "cancelar",
+   "de83551dc1d3e27f": "abrir item vinculado",
+-  "0f2d3267c005ee86": "motivo",
+   "e5f0a740f34abf81": "abrir execução",
+   "b64bad46b0393fcc": "ler a execução",
+   "8779da9f65deb1b4": "filtrar",
+@@ -22616,8 +22644,6 @@
+   "394a8e237a31f40e": "prestes a tentar de novo sozinha",
+   "00bca85ab38e38e2": "Por que pausou",
+   "8c4411e98c9b2ba2": ["Pausada em ", ["step"]],
+-  "cd3a5d96dda4cc72": "Não foi possível responder à pergunta",
+-  "b309ef79a47395cb": "O motivo, em uma frase. Ele acompanha a resposta que você escolher.",
+   "004c41aff9c97873": "Execuções",
    "2996e0b92cb5a68f": [
-     "В составе: ",
-@@ -24183,28 +24131,6 @@
+     "Parte de ",
+@@ -22722,27 +22748,6 @@
    ],
-   "3d9761e81798fcd8": "Возобновить",
-   "8cebd63fc4c967d5": "Заново выполняется только упавший шаг; всё, что завершилось до него, сохраняется.",
--  "bc1e0a2a0f1e9552": "Ждут вас",
--  "baafd874834e2074": "Перейти к решению",
+   "3d9761e81798fcd8": "Retomar",
+   "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
+-  "bc1e0a2a0f1e9552": "Precisam de você",
+-  "baafd874834e2074": "Ir para a decisão",
 -  "5ff658b6115e1070": [
--    "спросил",
+-    "perguntou",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· запуск ждёт вас"
+-    "· a execução aguarda você"
 -  ],
--  "02dfe6c63fd0b8a1": "Добавить причину",
--  "19abd94828a3bdbc": "Сначала спросить агента",
+-  "02dfe6c63fd0b8a1": "Adicionar um motivo",
+-  "19abd94828a3bdbc": "Perguntar ao agente primeiro",
 -  "15cf3d003cde7ed7": [
--    "Для ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " нужна причина."
+-    " precisa de um motivo."
 -  ],
-   "5b89593fcd070edf": "возможно, завис",
-   "16f1a3f1b6ae2035": "Этого треда больше нет.",
-   "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24839,78 @@
-   "020d18c320e5dd3f": "Переместить вниз",
-   "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
-   "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
+   "5b89593fcd070edf": "pode estar travada",
+   "16f1a3f1b6ae2035": "Esta thread não existe mais.",
+   "4963c6955bddfb92": "Carregando a thread…",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..efd4d692cc76fb621a5d7508d8c0e4de601906f5 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Ждут вас",
 +  "c866242b57a43df7": "Вопросы воркфлоу",
 +  "33d0ab9016c32d8b": "Выберите ожидающий запрос",
@@ -10118,89 +9616,83 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab
 +  "ad0c9138be059006": "Нет доступных для показа вопросов",
 +  "3a71e58c8ba27ddf": "Нет открытых вопросов",
 +  "3c204fb2b2823522": "Вопрос недоступен",
-+  "c01f83570cb733d7": "Не удалось подтвердить ответ."
- }
-diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138ff641e311 100644
---- a/apps/web/src/i18n/translations/sv.json
-+++ b/apps/web/src/i18n/translations/sv.json
-@@ -10770,8 +10770,6 @@
-   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
-   "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
-   "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
--  "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
--  "205aebd39280171b": "Härkomst",
-   "e9cc11706d0f04d4": "Fler trådåtgärder",
-   "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
-   "f3867dc4375508d8": "Sidochattar",
-@@ -11280,10 +11278,9 @@
-   "4a5b2fa42b4f00e5": "Gren och pull request",
-   "aa3c0b142e86e0b7": "Ändringar",
-   "89b47ad6c14843e3": "Servrar",
--  "bc3eb65b3b8e1dd9": "Härkomst",
-   "ae019410a77801db": "Agentuppgifter",
-   "8adb8d5bf0dd8021": "Datorns belastning",
--  "65ffeb57c792abf4": "Härkomst och sidochattar",
-+  "0dbc230e5b611b70": "Agenter och sidochattar",
-   "be81ceabbb653b72": ["Redigerar ", ["label"]],
-   "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
-   "d5e49858274cf431": ["Söker efter ", ["label"]],
-@@ -15867,7 +15864,16 @@
-   "e05df18a60c4310e": "Delad policy",
-   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
-   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
--  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
-+  "f611fca39aa67e8f": [
-+    [
-+      "count",
-+      "plural",
++  "c01f83570cb733d7": "Не удалось подтвердить ответ.",
+   "58340a699c9ec941": "Боковой чат",
+   "80b5e637e4e2b99b": "Комментарии должны быть привязаны к строке внутри diff.",
+   "ee478f4526b4ca8f": "Тред",
+@@ -11728,8 +11801,6 @@
+   "3e43ba38dc317506": ["Влить эту беседу обратно в ", ["parentTitle"]],
+   "74a75caba8d196d3": "Влить эту беседу обратно в исходную",
+   "70072b424c800470": ["Остановить субагента ", ["threadTitle"]],
+-  "010274c4de338057": ["Родословная · выполняется: ", ["runningCount"]],
+-  "205aebd39280171b": "Родословная",
+   "e9cc11706d0f04d4": "Другие действия с тредом",
+   "e570baebc968676c": ["Боковые чаты · выполняется: ", ["runningSideChats"]],
+   "f3867dc4375508d8": "Боковые чаты",
+@@ -12264,10 +12335,9 @@
+   "4a5b2fa42b4f00e5": "Ветка и пул-реквест",
+   "aa3c0b142e86e0b7": "Изменения",
+   "89b47ad6c14843e3": "Серверы",
+-  "bc3eb65b3b8e1dd9": "Родословная",
+   "ae019410a77801db": "Задачи агента",
+   "8adb8d5bf0dd8021": "Нагрузка на машину",
+-  "65ffeb57c792abf4": "Происхождение и побочные чаты",
++  "0dbc230e5b611b70": "Агенты и побочные чаты",
+   "be81ceabbb653b72": ["Редактирование ", ["label"]],
+   "42f51f3ddf0d05fa": ["Поиск в интернете: ", ["label"]],
+   "d5e49858274cf431": ["Поиск: ", ["label"]],
+@@ -17094,7 +17164,12 @@
+     [
+       "count",
+       "plural",
+-      { "few": "секунды", "many": "секунд", "one": "секунда", "other": "секунды" }
 +      {
-+        "one": "sekund",
-+        "other": "sekunder"
++        "few": "секунды",
++        "many": "секунд",
++        "one": "секунда",
++        "other": "секунды"
 +      }
-+    ]
-+  ],
-   "ec045fc4902f8611": "Intervall för leverantörshälsa",
-   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
-   "4105164e21ea3baf": "Strömövervakning av värd",
-@@ -21245,7 +21251,6 @@
-   "5d79960ab601b701": "Välj kortkommando",
-   "2fbd421139ce3c29": "Gå tillbaka",
-   "c4828c33d09ed09c": "Gå framåt",
--  "18600b36873c0a35": "T3 Code start",
+     ]
+   ],
+   "ec045fc4902f8611": "Интервал проверки провайдеров",
+@@ -22701,7 +22776,6 @@
+   "5d79960ab601b701": "Выбрать сочетание",
+   "2fbd421139ce3c29": "Назад",
+   "c4828c33d09ed09c": "Вперёд",
+-  "18600b36873c0a35": "Главная T3 Code",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -22236,14 +22241,11 @@
+@@ -23856,14 +23930,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " väntar på dig"],
-   "eea200a1bede92b3": [["count"], " väntar"],
--  "417e75621733422e": [["count"], " besvarade"],
-   "63b544ca065ab8d5": "Dölj överhoppade",
-   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
-   "db71c0643c33a4eb": "Den valda körningen",
-   "1a0156884c000be7": "Den valda frågan",
-   "e9a2106deb26d981": "Tillbaka till listan",
--  "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
--  "f12c220132c148da": "Motivering (r). Följer med svaret du väljer.",
-   "df319c2f329d9589": "Körningen",
-   "e9fa2a9e07bc739a": "Öppna på en egen sida",
-   "43940245d18474c4": "Öppna på webben",
-@@ -22312,49 +22314,6 @@
+   "6e273cbecdaed47a": ["Ждут вас: ", ["count"]],
+   "eea200a1bede92b3": ["Ожидают: ", ["count"]],
+-  "417e75621733422e": ["Отвечено: ", ["count"]],
+   "63b544ca065ab8d5": "Скрыть пропущенные",
+   "8ee0c7ef7b01eb58": ["Показать пропущенные (", ["count"], ")"],
+   "db71c0643c33a4eb": "Выбранный запуск",
+   "1a0156884c000be7": "Выбранный вопрос",
+   "e9a2106deb26d981": "Назад к списку",
+-  "60fbd9ca94b40a70": ["Причина: ", ["title"]],
+-  "f12c220132c148da": "Причина (r). Отправляется с любым выбранным ответом.",
+   "df319c2f329d9589": "Запуск",
+   "e9fa2a9e07bc739a": "Открыть на отдельной странице",
+   "43940245d18474c4": "Открыть в браузере",
+@@ -23934,50 +24005,6 @@
      }
    ],
-   "c98009be9a273b31": "Öppna körning",
--  "92b3fd4692be3196": "Frågan stängdes någon annanstans, så den kan inte besvaras här. Tryck på J för nästa.",
+   "c98009be9a273b31": "Открыть запуск",
+-  "92b3fd4692be3196": "Этот вопрос закрыт в другом месте, поэтому ответить на него здесь нельзя. Нажмите J, чтобы перейти к следующему.",
 -  "4533c2667c3e567d": [
--    "Besvarad: ",
+-    "Ответ: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Körningen fortsätter utan dig."
+-    ". Запуск продолжится без вас."
 -  ],
 -  "77073122a060f708": [
--    "Skickar ",
+-    "Отправка ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -10208,89 +9700,91 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138f
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "Inte besvarad: ",
+-    "Ответ не отправлен: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    ". Inget ändrades; försök igen."
+-    ". Ничего не изменилось; попробуйте ещё раз."
 -  ],
 -  "0dba2de5d251a13e": [
+-    "Для ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " kräver en motivering. Skriv den och tryck sedan på"
+-    " нужна причина. Напишите её, затем нажмите"
 -  ],
 -  "6e6338dff630da85": [
--    "Svara ",
+-    "Ответить ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "? Tryck på"
+-    "? Нажмите"
 -  ],
--  "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
--  "5a67b54b4d3b5e88": "Välj med en siffra och bekräfta med Enter, eller klicka på ett alternativ.",
--  "2c88228dcf68136f": "Klicka på ett alternativ, eller tryck på Esc och välj med en siffra.",
-   "a0853e7a9b995cd3": "Tillbaka till beslutet",
-   "1513a15edb785f58": "Tillbaka till körningen",
-   "a9daa49a2cea608e": "Tillbaka till frågan",
-@@ -22368,11 +22327,7 @@
-   "80c048a9aa342fd6": "flytta",
-   "ad54b42fb39e5444": "flytta mellan kontroller",
-   "88e1a60a5763ae49": "tryck",
--  "6ae2c21c8ce9a9be": "välj ett alternativ",
--  "ed21071d64e5b294": "bekräfta",
--  "de36e8073b449873": "avbryt",
-   "de83551dc1d3e27f": "öppna länkat objekt",
--  "0f2d3267c005ee86": "motivering",
-   "e5f0a740f34abf81": "öppna körning",
-   "b64bad46b0393fcc": "läs körningen",
-   "8779da9f65deb1b4": "filtrera",
-@@ -22450,8 +22405,6 @@
-   "394a8e237a31f40e": "försöker strax igen själv",
-   "00bca85ab38e38e2": "Varför den pausades",
-   "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
--  "cd3a5d96dda4cc72": "Kunde inte svara på frågan",
--  "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
-   "004c41aff9c97873": "Körningar",
+-  "5dcc608130058a91": "Этот вопрос можно прочитать, но ответить на него здесь нельзя.",
+-  "5a67b54b4d3b5e88": "Выберите цифрой и подтвердите клавишей Enter или нажмите на вариант.",
+-  "2c88228dcf68136f": "Нажмите на вариант или нажмите Esc и выберите цифрой.",
+   "a0853e7a9b995cd3": "Назад к решению",
+   "1513a15edb785f58": "Назад к запуску",
+   "a9daa49a2cea608e": "Назад к вопросу",
+@@ -23991,11 +24018,7 @@
+   "80c048a9aa342fd6": "перемещение",
+   "ad54b42fb39e5444": "между элементами",
+   "88e1a60a5763ae49": "нажать",
+-  "6ae2c21c8ce9a9be": "выбрать вариант",
+-  "ed21071d64e5b294": "подтвердить",
+-  "de36e8073b449873": "отмена",
+   "de83551dc1d3e27f": "открыть связанный элемент",
+-  "0f2d3267c005ee86": "причина",
+   "e5f0a740f34abf81": "открыть запуск",
+   "b64bad46b0393fcc": "читать запуск",
+   "8779da9f65deb1b4": "фильтр",
+@@ -24078,8 +24101,6 @@
+   "394a8e237a31f40e": "вот-вот повторит попытку сам",
+   "00bca85ab38e38e2": "Почему приостановлен",
+   "8c4411e98c9b2ba2": ["Приостановлен на шаге ", ["step"]],
+-  "cd3a5d96dda4cc72": "Не удалось ответить на вопрос",
+-  "b309ef79a47395cb": "Причина в одном предложении. Она прикладывается к любому выбранному ответу.",
+   "004c41aff9c97873": "Запуски",
    "2996e0b92cb5a68f": [
-     "Del av ",
-@@ -22556,27 +22509,6 @@
+     "В составе: ",
+@@ -24183,28 +24204,6 @@
    ],
-   "3d9761e81798fcd8": "Återuppta",
-   "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
--  "bc1e0a2a0f1e9552": "Behöver dig",
--  "baafd874834e2074": "Gå till beslutet",
+   "3d9761e81798fcd8": "Возобновить",
+   "8cebd63fc4c967d5": "Заново выполняется только упавший шаг; всё, что завершилось до него, сохраняется.",
+-  "bc1e0a2a0f1e9552": "Ждут вас",
+-  "baafd874834e2074": "Перейти к решению",
 -  "5ff658b6115e1070": [
--    "frågade",
+-    "спросил",
 -    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
 -    " ",
--    "· körningen väntar på dig"
+-    "· запуск ждёт вас"
 -  ],
--  "02dfe6c63fd0b8a1": "Lägg till ett skäl",
--  "19abd94828a3bdbc": "Fråga agenten först",
+-  "02dfe6c63fd0b8a1": "Добавить причину",
+-  "19abd94828a3bdbc": "Сначала спросить агента",
 -  "15cf3d003cde7ed7": [
+-    "Для ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " kräver en anledning."
+-    " нужна причина."
 -  ],
-   "5b89593fcd070edf": "kan ha fastnat",
-   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
-   "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23194,78 @@
-   "020d18c320e5dd3f": "Flytta ned",
-   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
-   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
--  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
-+  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
+   "5b89593fcd070edf": "возможно, завис",
+   "16f1a3f1b6ae2035": "Этого треда больше нет.",
+   "4963c6955bddfb92": "Загрузка треда…",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..787e1fe8fbaaba2371e0c2288ddd30dd4cf863f0 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -1,4 +1,77 @@
+ {
 +  "4b4347a583a51a97": "Behöver dig",
 +  "c866242b57a43df7": "Frågor från arbetsflöden",
 +  "33d0ab9016c32d8b": "Välj en väntande förfrågan",
@@ -10363,88 +9857,87 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138f
 +  "ad0c9138be059006": "Inga frågor att visa",
 +  "3a71e58c8ba27ddf": "Inga öppna frågor",
 +  "3c204fb2b2823522": "Frågan är inte tillgänglig",
-+  "c01f83570cb733d7": "Det gick inte att bekräfta svaret."
- }
-diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89116e0e7e 100644
---- a/apps/web/src/i18n/translations/zh.json
-+++ b/apps/web/src/i18n/translations/zh.json
-@@ -9958,8 +9958,6 @@
-   "3e43ba38dc317506": ["将此对话合并回 ", ["parentTitle"]],
-   "74a75caba8d196d3": "把这段对话合并回原对话",
-   "70072b424c800470": ["停止子智能体 ", ["threadTitle"]],
--  "010274c4de338057": ["会话关系 · ", ["runningCount"], " 个运行中"],
--  "205aebd39280171b": "会话关系",
-   "e9cc11706d0f04d4": "更多会话操作",
-   "e570baebc968676c": ["侧聊 · ", ["runningSideChats"], " 个运行中"],
-   "f3867dc4375508d8": "侧聊",
-@@ -10449,10 +10447,9 @@
-   "4a5b2fa42b4f00e5": "分支与 PR",
-   "aa3c0b142e86e0b7": "更改",
-   "89b47ad6c14843e3": "服务器",
--  "bc3eb65b3b8e1dd9": "会话关系",
-   "ae019410a77801db": "智能体任务",
-   "8adb8d5bf0dd8021": "机器负载",
--  "65ffeb57c792abf4": "谱系和侧边聊天",
-+  "0dbc230e5b611b70": "智能体和侧边聊天",
-   "be81ceabbb653b72": ["正在编辑 ", ["label"]],
-   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
-   "d5e49858274cf431": ["正在搜索 ", ["label"]],
-@@ -14786,7 +14783,15 @@
-   "e05df18a60c4310e": "共享策略",
-   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
-   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
--  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
++  "c01f83570cb733d7": "Det gick inte att bekräfta svaret.",
+   "58340a699c9ec941": "Sidochatt",
+   "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
+   "ee478f4526b4ca8f": "Tråd",
+@@ -10770,8 +10843,6 @@
+   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
+   "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
+   "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
+-  "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
+-  "205aebd39280171b": "Härkomst",
+   "e9cc11706d0f04d4": "Fler trådåtgärder",
+   "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
+   "f3867dc4375508d8": "Sidochattar",
+@@ -11280,10 +11351,9 @@
+   "4a5b2fa42b4f00e5": "Gren och pull request",
+   "aa3c0b142e86e0b7": "Ändringar",
+   "89b47ad6c14843e3": "Servrar",
+-  "bc3eb65b3b8e1dd9": "Härkomst",
+   "ae019410a77801db": "Agentuppgifter",
+   "8adb8d5bf0dd8021": "Datorns belastning",
+-  "65ffeb57c792abf4": "Härkomst och sidochattar",
++  "0dbc230e5b611b70": "Agenter och sidochattar",
+   "be81ceabbb653b72": ["Redigerar ", ["label"]],
+   "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
+   "d5e49858274cf431": ["Söker efter ", ["label"]],
+@@ -15867,7 +15937,16 @@
+   "e05df18a60c4310e": "Delad policy",
+   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
+   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
+-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
 +  "f611fca39aa67e8f": [
 +    [
 +      "count",
 +      "plural",
 +      {
-+        "other": "秒"
++        "one": "sekund",
++        "other": "sekunder"
 +      }
 +    ]
 +  ],
-   "ec045fc4902f8611": "提供方状态检查间隔",
-   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
-   "4105164e21ea3baf": "主机电源监测",
-@@ -19954,7 +19959,6 @@
-   "5d79960ab601b701": "选择快捷键",
-   "2fbd421139ce3c29": "后退",
-   "c4828c33d09ed09c": "前进",
--  "18600b36873c0a35": "T3 Code 首页",
+   "ec045fc4902f8611": "Intervall för leverantörshälsa",
+   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
+   "4105164e21ea3baf": "Strömövervakning av värd",
+@@ -21245,7 +21324,6 @@
+   "5d79960ab601b701": "Välj kortkommando",
+   "2fbd421139ce3c29": "Gå tillbaka",
+   "c4828c33d09ed09c": "Gå framåt",
+-  "18600b36873c0a35": "T3 Code start",
    "aba2fe3ecdb4e1ed": [
      [
        "count",
-@@ -20872,14 +20876,11 @@
+@@ -22236,14 +22314,11 @@
    ],
-   "6e273cbecdaed47a": [["count"], " 个等待你处理"],
-   "eea200a1bede92b3": [["count"], " 个等待中"],
--  "417e75621733422e": [["count"], " 个已回答"],
-   "63b544ca065ab8d5": "隐藏已跳过",
-   "8ee0c7ef7b01eb58": ["显示 ", ["count"], " 个已跳过"],
-   "db71c0643c33a4eb": "选中的运行",
-   "1a0156884c000be7": "选中的问题",
-   "e9a2106deb26d981": "返回列表",
--  "60fbd9ca94b40a70": [["title"], " 的理由"],
--  "f12c220132c148da": "理由 (r)。无论选择哪个答案都会一并提交。",
-   "df319c2f329d9589": "运行",
-   "e9fa2a9e07bc739a": "在单独的页面打开",
-   "43940245d18474c4": "在网页中打开",
-@@ -20947,49 +20948,6 @@
-     "提问"
+   "6e273cbecdaed47a": [["count"], " väntar på dig"],
+   "eea200a1bede92b3": [["count"], " väntar"],
+-  "417e75621733422e": [["count"], " besvarade"],
+   "63b544ca065ab8d5": "Dölj överhoppade",
+   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
+   "db71c0643c33a4eb": "Den valda körningen",
+   "1a0156884c000be7": "Den valda frågan",
+   "e9a2106deb26d981": "Tillbaka till listan",
+-  "60fbd9ca94b40a70": ["Skäl för ", ["title"]],
+-  "f12c220132c148da": "Motivering (r). Följer med svaret du väljer.",
+   "df319c2f329d9589": "Körningen",
+   "e9fa2a9e07bc739a": "Öppna på en egen sida",
+   "43940245d18474c4": "Öppna på webben",
+@@ -22312,49 +22387,6 @@
+     }
    ],
-   "c98009be9a273b31": "打开运行",
--  "92b3fd4692be3196": "此问题已在别处关闭，无法在这里回答。按 J 查看下一个。",
+   "c98009be9a273b31": "Öppna körning",
+-  "92b3fd4692be3196": "Frågan stängdes någon annanstans, så den kan inte besvaras här. Tryck på J för nästa.",
 -  "4533c2667c3e567d": [
--    "已回答 ",
+-    "Besvarad: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "。运行将继续进行。"
+-    ". Körningen fortsätter utan dig."
 -  ],
 -  "77073122a060f708": [
--    "正在发送 ",
+-    "Skickar ",
 -    {
 -      "i": 1,
 -      "v": "v"
@@ -10452,105 +9945,89 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89
 -    "…"
 -  ],
 -  "04d149d37bd64a45": [
--    "未回答：",
+-    "Inte besvarad: ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "。未做任何更改，请重试。"
+-    ". Inget ändrades; försök igen."
 -  ],
 -  "0dba2de5d251a13e": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    " 需要填写理由。填写后按"
+-    " kräver en motivering. Skriv den och tryck sedan på"
 -  ],
 -  "6e6338dff630da85": [
--    "回答 ",
+-    "Svara ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "？按"
+-    "? Tryck på"
 -  ],
--  "5dcc608130058a91": "你可以查看此问题，但无法在这里回答。",
--  "5a67b54b4d3b5e88": "用数字选择，再按 Enter 确认，或点击选项。",
--  "2c88228dcf68136f": "点击选项，或按 Esc 后用数字选择。",
-   "a0853e7a9b995cd3": "返回决策",
-   "1513a15edb785f58": "返回运行",
-   "a9daa49a2cea608e": "返回问题",
-@@ -21003,11 +20961,7 @@
-   "80c048a9aa342fd6": "移动",
-   "ad54b42fb39e5444": "在控件间移动",
-   "88e1a60a5763ae49": "按下",
--  "6ae2c21c8ce9a9be": "选择选项",
--  "ed21071d64e5b294": "确认",
--  "de36e8073b449873": "取消",
-   "de83551dc1d3e27f": "打开关联项",
--  "0f2d3267c005ee86": "理由",
-   "e5f0a740f34abf81": "打开运行",
-   "b64bad46b0393fcc": "阅读运行",
-   "8779da9f65deb1b4": "筛选",
-@@ -21080,8 +21034,6 @@
-   "394a8e237a31f40e": "即将自动重试",
-   "00bca85ab38e38e2": "暂停原因",
-   "8c4411e98c9b2ba2": ["暂停于 ", ["step"]],
--  "cd3a5d96dda4cc72": "无法回答此问题",
--  "b309ef79a47395cb": "用一句话说明理由。无论你选哪个回答，它都会一并附上。",
-   "004c41aff9c97873": "运行",
+-  "5dcc608130058a91": "Du kan läsa frågan men inte besvara den här.",
+-  "5a67b54b4d3b5e88": "Välj med en siffra och bekräfta med Enter, eller klicka på ett alternativ.",
+-  "2c88228dcf68136f": "Klicka på ett alternativ, eller tryck på Esc och välj med en siffra.",
+   "a0853e7a9b995cd3": "Tillbaka till beslutet",
+   "1513a15edb785f58": "Tillbaka till körningen",
+   "a9daa49a2cea608e": "Tillbaka till frågan",
+@@ -22368,11 +22400,7 @@
+   "80c048a9aa342fd6": "flytta",
+   "ad54b42fb39e5444": "flytta mellan kontroller",
+   "88e1a60a5763ae49": "tryck",
+-  "6ae2c21c8ce9a9be": "välj ett alternativ",
+-  "ed21071d64e5b294": "bekräfta",
+-  "de36e8073b449873": "avbryt",
+   "de83551dc1d3e27f": "öppna länkat objekt",
+-  "0f2d3267c005ee86": "motivering",
+   "e5f0a740f34abf81": "öppna körning",
+   "b64bad46b0393fcc": "läs körningen",
+   "8779da9f65deb1b4": "filtrera",
+@@ -22450,8 +22478,6 @@
+   "394a8e237a31f40e": "försöker strax igen själv",
+   "00bca85ab38e38e2": "Varför den pausades",
+   "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
+-  "cd3a5d96dda4cc72": "Kunde inte svara på frågan",
+-  "b309ef79a47395cb": "Varför, i en mening. Det följer med vilket svar du än väljer.",
+   "004c41aff9c97873": "Körningar",
    "2996e0b92cb5a68f": [
-     "属于 ",
-@@ -21178,26 +21130,6 @@
+     "Del av ",
+@@ -22556,27 +22582,6 @@
    ],
-   "3d9761e81798fcd8": "继续",
-   "8cebd63fc4c967d5": "只会重新运行失败的步骤；此前已完成的内容会保留。",
--  "bc1e0a2a0f1e9552": "等你处理",
--  "baafd874834e2074": "前往决策",
+   "3d9761e81798fcd8": "Återuppta",
+   "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
+-  "bc1e0a2a0f1e9552": "Behöver dig",
+-  "baafd874834e2074": "Gå till beslutet",
 -  "5ff658b6115e1070": [
+-    "frågade",
+-    " ",
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "提问",
 -    " ",
--    "· 运行正在等你回答"
+-    "· körningen väntar på dig"
 -  ],
--  "02dfe6c63fd0b8a1": "添加理由",
--  "19abd94828a3bdbc": "先问问智能体",
+-  "02dfe6c63fd0b8a1": "Lägg till ett skäl",
+-  "19abd94828a3bdbc": "Fråga agenten först",
 -  "15cf3d003cde7ed7": [
 -    {
 -      "i": 1,
 -      "v": "v"
 -    },
--    "需要填写理由。"
+-    " kräver en anledning."
 -  ],
-   "5b89593fcd070edf": "可能已停滞",
-   "16f1a3f1b6ae2035": "此会话已不存在。",
-   "4963c6955bddfb92": "正在加载会话…",
-@@ -21813,7 +21745,15 @@
-   "1d0c0c1419decff5": "置顶",
-   "aefb74928bd5de6a": "搞定",
-   "4412f47232ce48f8": "移交",
--  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
-+  "079c938b15263152": [
-+    [
-+      "count",
-+      "plural",
-+      {
-+        "other": [["shown"], "个包含拉取请求的线程"]
-+      }
-+    ]
-+  ],
-   "41c31c6ea26aba37": "整理",
-   "cdba86ce40c29852": "交接",
-   "1957ad8996a70911": [
-@@ -21838,5 +21778,74 @@
-   "020d18c320e5dd3f": "下移",
-   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
-   "4dfea773d58f15a8": ["输入：", ["tokens"]],
--  "a9de1f058a7e1f55": ["输出：", ["tokens"]]
-+  "a9de1f058a7e1f55": ["输出：", ["tokens"]],
+   "5b89593fcd070edf": "kan ha fastnat",
+   "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
+   "4963c6955bddfb92": "Läser in tråden…",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..5ebd38cca2abeb85697ed5d3107f1caaab57008c 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -1,4 +1,73 @@
+ {
 +  "4b4347a583a51a97": "等你处理",
 +  "c866242b57a43df7": "工作流问题",
 +  "33d0ab9016c32d8b": "选择待处理的请求",
@@ -10619,8 +10096,186 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89
 +  "ad0c9138be059006": "暂无可显示的问题",
 +  "3a71e58c8ba27ddf": "没有待回答的问题",
 +  "3c204fb2b2823522": "问题不可用",
-+  "c01f83570cb733d7": "无法确认回答。"
- }
++  "c01f83570cb733d7": "无法确认回答。",
+   "58340a699c9ec941": "侧聊",
+   "80b5e637e4e2b99b": "评论必须锚定到差异中的某一行。",
+   "ee478f4526b4ca8f": "会话",
+@@ -9958,8 +10027,6 @@
+   "3e43ba38dc317506": ["将此对话合并回 ", ["parentTitle"]],
+   "74a75caba8d196d3": "把这段对话合并回原对话",
+   "70072b424c800470": ["停止子智能体 ", ["threadTitle"]],
+-  "010274c4de338057": ["会话关系 · ", ["runningCount"], " 个运行中"],
+-  "205aebd39280171b": "会话关系",
+   "e9cc11706d0f04d4": "更多会话操作",
+   "e570baebc968676c": ["侧聊 · ", ["runningSideChats"], " 个运行中"],
+   "f3867dc4375508d8": "侧聊",
+@@ -10449,10 +10516,9 @@
+   "4a5b2fa42b4f00e5": "分支与 PR",
+   "aa3c0b142e86e0b7": "更改",
+   "89b47ad6c14843e3": "服务器",
+-  "bc3eb65b3b8e1dd9": "会话关系",
+   "ae019410a77801db": "智能体任务",
+   "8adb8d5bf0dd8021": "机器负载",
+-  "65ffeb57c792abf4": "谱系和侧边聊天",
++  "0dbc230e5b611b70": "智能体和侧边聊天",
+   "be81ceabbb653b72": ["正在编辑 ", ["label"]],
+   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
+   "d5e49858274cf431": ["正在搜索 ", ["label"]],
+@@ -14786,7 +14852,15 @@
+   "e05df18a60c4310e": "共享策略",
+   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
+   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
+-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
++  "f611fca39aa67e8f": [
++    [
++      "count",
++      "plural",
++      {
++        "other": "秒"
++      }
++    ]
++  ],
+   "ec045fc4902f8611": "提供方状态检查间隔",
+   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
+   "4105164e21ea3baf": "主机电源监测",
+@@ -19954,7 +20028,6 @@
+   "5d79960ab601b701": "选择快捷键",
+   "2fbd421139ce3c29": "后退",
+   "c4828c33d09ed09c": "前进",
+-  "18600b36873c0a35": "T3 Code 首页",
+   "aba2fe3ecdb4e1ed": [
+     [
+       "count",
+@@ -20872,14 +20945,11 @@
+   ],
+   "6e273cbecdaed47a": [["count"], " 个等待你处理"],
+   "eea200a1bede92b3": [["count"], " 个等待中"],
+-  "417e75621733422e": [["count"], " 个已回答"],
+   "63b544ca065ab8d5": "隐藏已跳过",
+   "8ee0c7ef7b01eb58": ["显示 ", ["count"], " 个已跳过"],
+   "db71c0643c33a4eb": "选中的运行",
+   "1a0156884c000be7": "选中的问题",
+   "e9a2106deb26d981": "返回列表",
+-  "60fbd9ca94b40a70": [["title"], " 的理由"],
+-  "f12c220132c148da": "理由 (r)。无论选择哪个答案都会一并提交。",
+   "df319c2f329d9589": "运行",
+   "e9fa2a9e07bc739a": "在单独的页面打开",
+   "43940245d18474c4": "在网页中打开",
+@@ -20947,49 +21017,6 @@
+     "提问"
+   ],
+   "c98009be9a273b31": "打开运行",
+-  "92b3fd4692be3196": "此问题已在别处关闭，无法在这里回答。按 J 查看下一个。",
+-  "4533c2667c3e567d": [
+-    "已回答 ",
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "。运行将继续进行。"
+-  ],
+-  "77073122a060f708": [
+-    "正在发送 ",
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "…"
+-  ],
+-  "04d149d37bd64a45": [
+-    "未回答：",
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "。未做任何更改，请重试。"
+-  ],
+-  "0dba2de5d251a13e": [
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    " 需要填写理由。填写后按"
+-  ],
+-  "6e6338dff630da85": [
+-    "回答 ",
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "？按"
+-  ],
+-  "5dcc608130058a91": "你可以查看此问题，但无法在这里回答。",
+-  "5a67b54b4d3b5e88": "用数字选择，再按 Enter 确认，或点击选项。",
+-  "2c88228dcf68136f": "点击选项，或按 Esc 后用数字选择。",
+   "a0853e7a9b995cd3": "返回决策",
+   "1513a15edb785f58": "返回运行",
+   "a9daa49a2cea608e": "返回问题",
+@@ -21003,11 +21030,7 @@
+   "80c048a9aa342fd6": "移动",
+   "ad54b42fb39e5444": "在控件间移动",
+   "88e1a60a5763ae49": "按下",
+-  "6ae2c21c8ce9a9be": "选择选项",
+-  "ed21071d64e5b294": "确认",
+-  "de36e8073b449873": "取消",
+   "de83551dc1d3e27f": "打开关联项",
+-  "0f2d3267c005ee86": "理由",
+   "e5f0a740f34abf81": "打开运行",
+   "b64bad46b0393fcc": "阅读运行",
+   "8779da9f65deb1b4": "筛选",
+@@ -21080,8 +21103,6 @@
+   "394a8e237a31f40e": "即将自动重试",
+   "00bca85ab38e38e2": "暂停原因",
+   "8c4411e98c9b2ba2": ["暂停于 ", ["step"]],
+-  "cd3a5d96dda4cc72": "无法回答此问题",
+-  "b309ef79a47395cb": "用一句话说明理由。无论你选哪个回答，它都会一并附上。",
+   "004c41aff9c97873": "运行",
+   "2996e0b92cb5a68f": [
+     "属于 ",
+@@ -21178,26 +21199,6 @@
+   ],
+   "3d9761e81798fcd8": "继续",
+   "8cebd63fc4c967d5": "只会重新运行失败的步骤；此前已完成的内容会保留。",
+-  "bc1e0a2a0f1e9552": "等你处理",
+-  "baafd874834e2074": "前往决策",
+-  "5ff658b6115e1070": [
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "提问",
+-    " ",
+-    "· 运行正在等你回答"
+-  ],
+-  "02dfe6c63fd0b8a1": "添加理由",
+-  "19abd94828a3bdbc": "先问问智能体",
+-  "15cf3d003cde7ed7": [
+-    {
+-      "i": 1,
+-      "v": "v"
+-    },
+-    "需要填写理由。"
+-  ],
+   "5b89593fcd070edf": "可能已停滞",
+   "16f1a3f1b6ae2035": "此会话已不存在。",
+   "4963c6955bddfb92": "正在加载会话…",
+@@ -21813,7 +21814,15 @@
+   "1d0c0c1419decff5": "置顶",
+   "aefb74928bd5de6a": "搞定",
+   "4412f47232ce48f8": "移交",
+-  "079c938b15263152": [["count", "plural", { "other": [["shown"], "个包含拉取请求的线程"] }]],
++  "079c938b15263152": [
++    [
++      "count",
++      "plural",
++      {
++        "other": [["shown"], "个包含拉取请求的线程"]
++      }
++    ]
++  ],
+   "41c31c6ea26aba37": "整理",
+   "cdba86ce40c29852": "交接",
+   "1957ad8996a70911": [
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab71209bb3377 100644
 --- a/apps/web/src/index.css
