@@ -1,3 +1,4 @@
 extends: totalolage/t3-code-living-frontend
 patches:
+  - workflow-rtl.patch
   - personal.patch

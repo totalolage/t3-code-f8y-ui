@@ -1,0 +1,398 @@
+diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
+index 0f19cd223321b9ca23f99a6cc9148d4675defba0..61284b48cfb9432fd38ae1f6c138c8ac333c1ee8 100644
+--- a/apps/web/src/components/workflows/WorkflowInbox.tsx
++++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
+@@ -47,6 +47,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { textDirection } from "../../textDirection";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -1793,6 +1794,7 @@ function InboxPreview({
+               rows={2}
+               className="mt-2"
+               value={reason}
++              dir={textDirection(reason) ?? "auto"}
+               disabled={locked}
+               aria-label={gt`Reason for ${{ title: view.title }}`}
+               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..16d9c4dbb405c77bd99d2c6b9f94345e672f507c 100644
+--- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
++++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+@@ -48,6 +48,7 @@ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useEnvironmentSessionId } from "../../state/session";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { textDirection } from "../../textDirection";
+ import { formatRelativeTimeLabel } from "../../timestampFormat";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+@@ -528,7 +529,9 @@ export function WorkflowRunFeed({
+             </button>
+           )}
+           <div className="flex items-center gap-2">
+-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
++            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
++              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
++            </h2>
+             <WorkflowStateWord node={node} />
+             {ended ? null : (
+               <Button
+@@ -2074,6 +2077,7 @@ function WorkflowQuestionCard({
+             size="sm"
+             autoFocus
+             value={reason}
++            dir={textDirection(reason) ?? "auto"}
+             disabled={busy || !canAnswer}
+             aria-label={gt`Reason for ${{ title: view.title }}`}
+             placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
+diff --git a/apps/web/src/components/workflows/WorkflowDecision.tsx b/apps/web/src/components/workflows/WorkflowDecision.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd8fb56291c4ea81f49e2de0d75de91bbeea1512
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowDecision.tsx
+@@ -0,0 +1,341 @@
++import { parseUrl } from "@t3tools/shared/url";
++import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
++import { T, useGT, Var } from "gt-react";
++import { useId, useRef, useState } from "react";
++import { useClientSettings } from "../../hooks/useSettings";
++import { textDirection } from "../../textDirection";
++import { formatFullTimestamp } from "../../timestampFormat";
++import { QuestionOption } from "../chat/QuestionOption";
++import { Button } from "../ui/button";
++import { Spinner } from "../ui/spinner";
++import { Textarea } from "../ui/textarea";
++import { type AttentionItem, workflowIpd } from "./workflowAttention";
++import { useWorkflowDecision } from "./workflowDecisionState";
++
++function record(value: unknown): Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : {};
++}
++
++function detailText(value: unknown): string {
++  if (typeof value === "string") return value.trim();
++  if (Array.isArray(value))
++    return value.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n");
++  return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : "";
++}
++
++// Keep the body plain text except for web references. Never render HTML or media.
++function renderQuestionBody(body: string) {
++  const destinations = new Set<string>();
++  const parts = [];
++  let start = 0;
++  for (const match of body.matchAll(/!?\[([^\]\n]*)\]\(([^\s)]+)\)|https?:\/\/[^\s<>()]+/gi)) {
++    const url = match[2] ?? match[0];
++    const parsed = parseUrl(url);
++    if (match[0].startsWith("!") || !/^https?:\/\//i.test(url) || !parsed) continue;
++    if (destinations.has(parsed.href)) continue;
++    destinations.add(parsed.href);
++    parts.push(
++      body.slice(start, match.index),
++      <a
++        key={match.index}
++        href={url}
++        target="_blank"
++        rel="noopener noreferrer"
++        className="text-primary underline"
++      >
++        {match[1] || url}
++      </a>,
++    );
++    start = match.index + match[0].length;
++  }
++  return {
++    destinations,
++    content: (
++      <>
++        {parts}
++        {body.slice(start)}
++      </>
++    ),
++  };
++}
++
++export function WorkflowDecision({ item }: { item: AttentionItem }) {
++  const gt = useGT();
++  const format = useClientSettings((s) => s.timestampFormat);
++  const { question } = item;
++  const { draft, canAnswer, locked, edit, submit, recheck } = useWorkflowDecision(item);
++  const [confirmation, setConfirmation] = useState<typeof draft | null>(null);
++  const [invalid, setInvalid] = useState<typeof draft | null>(null);
++  const reasonRef = useRef<HTMLTextAreaElement>(null);
++  const errorId = useId();
++  const view = readWorkflowQuestion(question);
++  const body = view.body && view.body !== view.title ? renderQuestionBody(view.body) : null;
++  const links = new Map<string, string>();
++  for (const { url, label } of view.links) {
++    const href = new URL(url).href;
++    if (!body?.destinations.has(href)) links.set(href, label);
++  }
++  const source = workflowIpd(question)?.issueUrl;
++  if (source) {
++    const href = new URL(source).href;
++    if (!links.has(href) && !body?.destinations.has(href)) links.set(href, item.source || source);
++  }
++  const request = record(question.request);
++  const values = view.choices.map(({ value }) => value);
++  const valid =
++    Array.isArray(request.choices) &&
++    values.length > 0 &&
++    values.length === request.choices.length &&
++    values.every((value) => value.trim() !== "") &&
++    new Set(values).size === values.length;
++  const data = record(request.data);
++  const policy = question.kind === "approval" && question.name === "human-approval";
++  const recovery = question.kind === "approval-recovery" && question.name === "recover-approval";
++  const kind =
++    item.kindLabel ??
++    (question.kind === "approval"
++      ? gt`Approval needed`
++      : question.kind === "approval-recovery"
++        ? gt`Recovery needed`
++        : gt`Question`);
++  const effects = new Map<string, string>(
++    policy
++      ? [
++          ["approve", gt`Release this scope after workflow checks.`],
++          ["reject", gt`Record a rejection.`],
++          ["defer", gt`End this request without releasing work.`],
++        ]
++      : recovery
++        ? [
++            ["retry", gt`Return to intake for fresh checks without approving.`],
++            ["hold", gt`Stop automatic attempts until a new request without approving.`],
++          ]
++        : [],
++  );
++  const scope = policy ? detailText(data.approvalRequired) : "";
++  const context =
++    policy || recovery
++      ? [
++          [gt`Diagnostic`, data.diagnostic],
++          [gt`Instructions`, data.instructions],
++          [gt`Summary`, data.summary],
++          [gt`Recommendation`, data.recommendation],
++          [gt`Options`, data.options],
++          [gt`Risks`, data.risks],
++          [gt`Council input`, data.councilInput],
++        ]
++          .map(([label, value]) => ({ label: String(label), text: detailText(value) }))
++          .filter(({ text }) => text && text !== scope && !view.body?.includes(text))
++      : [];
++  const selection = view.choices.find((choice) => choice.value === draft.choice);
++  const confirming = confirmation === draft;
++  const required = selection?.requireReason === true;
++  const pending = draft.phase === "sending" || draft.phase === "checking";
++  const closed = draft.phase === "closed" || draft.phase === "sent";
++  const choose = (choice: string) => {
++    if (!locked && valid) edit({ choice });
++  };
++  const send = () => {
++    if (!selection || locked || !valid) return;
++    if (required && !draft.reason.trim()) {
++      setInvalid(draft);
++      reasonRef.current?.focus();
++      return;
++    }
++    if (
++      !confirming &&
++      question.kind === "approval" &&
++      ["approve", "reject"].includes(selection.value)
++    ) {
++      setConfirmation(draft);
++      return;
++    }
++    setConfirmation(null);
++    void submit();
++  };
++
++  return (
++    <section
++      className="flex min-w-0 flex-col gap-2 wrap-anywhere text-sm"
++      aria-label={view.title}
++      onKeyDown={(event) => {
++        event.stopPropagation();
++        if (
++          event.target === reasonRef.current ||
++          event.altKey ||
++          event.ctrlKey ||
++          event.metaKey ||
++          event.repeat ||
++          !/^[1-9]$/.test(event.key)
++        )
++          return;
++        const choice = view.choices[Number(event.key) - 1];
++        if (choice) {
++          event.preventDefault();
++          choose(choice.value);
++        }
++      }}
++    >
++      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
++        <span>{kind}</span>
++        <span>{item.workflow}</span>
++        <span>{item.environmentLabel}</span>
++        <time dateTime={question.askedAt}>{formatFullTimestamp(question.askedAt, format)}</time>
++      </div>
++      <h3 className="whitespace-pre-wrap font-semibold" dir="auto">
++        {view.title}
++      </h3>
++      {scope && !view.body?.includes(scope) ? (
++        <p className="whitespace-pre-wrap">
++          <strong>
++            <T>Approval required</T>
++          </strong>{" "}
++          {scope}
++        </p>
++      ) : null}
++      {body ? (
++        <p className="whitespace-pre-wrap" dir="auto">
++          {body.content}
++        </p>
++      ) : null}
++      {context.length ? (
++        <details open={context.every(({ text }) => text.length < 240)}>
++          <summary className="cursor-pointer text-xs font-medium text-secondary-label">
++            <T>Decision details</T>
++          </summary>
++          <dl>
++            {context.map(({ label, text }) => (
++              <div key={label} className="mt-1">
++                <dt className="text-xs font-medium text-secondary-label">{label}</dt>
++                <dd className="whitespace-pre-wrap">{text}</dd>
++              </div>
++            ))}
++          </dl>
++        </details>
++      ) : null}
++      {links.size ? (
++        <div className="flex flex-wrap gap-x-3">
++          {[...links].map(([url, label]) => (
++            <a
++              key={url}
++              target="_blank"
++              rel="noopener noreferrer"
++              href={url}
++              className="text-primary underline"
++            >
++              {label}
++            </a>
++          ))}
++        </div>
++      ) : null}
++      {!valid ? (
++        <p role="status">
++          <T>Cannot answer this question</T>
++        </p>
++      ) : closed ? (
++        <p role="status">{draft.phase === "sent" ? gt`Answer sent` : gt`No longer pending`}</p>
++      ) : (
++        <>
++          <div>
++            {view.choices.map(({ value, description }, index) => (
++              <QuestionOption
++                key={value}
++                label={value}
++                description={description ?? effects.get(value)}
++                selected={draft.choice === value}
++                onSelect={() => choose(value)}
++                disabled={locked}
++                shortcut={index < 9 && !locked ? String(index + 1) : null}
++              />
++            ))}
++          </div>
++          {item.stale ? (
++            <p role="status">
++              <T>Waiting for synchronization</T>
++            </p>
++          ) : !canAnswer ? (
++            <p role="status">
++              <T>You don’t have permission to answer</T>
++            </p>
++          ) : (
++            <>
++              <Textarea
++                size="sm"
++                rows={1}
++                placeholder={required ? gt`Reason required` : gt`Reason (optional)`}
++                aria-label={gt`Reason`}
++                value={draft.reason}
++                dir={textDirection(draft.reason) ?? "auto"}
++                ref={reasonRef}
++                aria-required={required}
++                aria-invalid={invalid === draft}
++                aria-describedby={invalid === draft ? errorId : undefined}
++                disabled={locked}
++                onChange={(event) => edit({ reason: event.target.value })}
++              />
++              {invalid === draft ? (
++                <p id={errorId} role="alert" className="text-xs text-destructive">
++                  <T>This choice requires a reason.</T>
++                </p>
++              ) : null}
++              {draft.error ? (
++                <p role="alert" className="text-xs text-destructive">
++                  {draft.error}
++                </p>
++              ) : null}
++              {confirming && selection ? (
++                <p role="status" className="font-medium">
++                  <T>
++                    Confirm <Var>{selection.value}</Var> for <Var>{scope || view.title}</Var>?
++                  </T>
++                </p>
++              ) : null}
++              <div className="flex flex-wrap items-center gap-2">
++                {pending ? (
++                  <span role="status" className="flex items-center gap-2">
++                    <Spinner />
++                    {draft.phase === "sending"
++                      ? gt`Sending ${{ choice: draft.choice ?? "" }}`
++                      : gt`Checking answer`}
++                  </span>
++                ) : draft.phase === "unknown" ? (
++                  <>
++                    <span role="status">
++                      <T>Waiting for confirmation</T>
++                    </span>
++                    <Button
++                      size="sm"
++                      variant="outline"
++                      type="button"
++                      onClick={() => void recheck()}
++                    >
++                      <T>Check again</T>
++                    </Button>
++                  </>
++                ) : (
++                  <>
++                    {confirming ? (
++                      <Button
++                        type="button"
++                        size="sm"
++                        variant="outline"
++                        onClick={() => setConfirmation(null)}
++                      >
++                        <T>Cancel</T>
++                      </Button>
++                    ) : null}
++                    <Button type="button" size="sm" disabled={locked || !selection} onClick={send}>
++                      {confirming ? gt`Confirm decision` : gt`Submit answer`}
++                    </Button>
++                  </>
++                )}
++              </div>
++            </>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
