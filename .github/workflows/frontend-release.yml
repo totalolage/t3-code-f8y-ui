@@ -1,6 +1,11 @@
 name: Frontend releases
 
 on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: false
   schedule:
     - cron: '27 * * * *'
   push:

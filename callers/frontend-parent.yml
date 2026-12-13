@@ -1,0 +1,15 @@
+name: Frontend parent updates
+
+on:
+  schedule:
+    - cron: '9 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  cascade:
+    uses: totalolage/t3-code-living-frontend/.github/workflows/frontend-parent.yml@main

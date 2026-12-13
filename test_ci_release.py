@@ -20,6 +20,7 @@ class Releases(unittest.TestCase):
         self.out = self.root / "output"
         self.out.mkdir()
         self.gh = Mock()
+        self.enterContext(patch.object(ci, "parent_targets", return_value=None))
         self.enterContext(
             patch.object(ci, "VALIDATION", self.root / "frontend.validation.json")
         )
@@ -187,6 +188,12 @@ class Releases(unittest.TestCase):
         workflow = (
             Path(ci.__file__).parent / ".github/workflows/frontend-release.yml"
         ).read_text()
+        if "  cascade:" in workflow:
+            self.assertIn(
+                "uses: totalolage/t3-code-living-frontend/.github/workflows/frontend-release.yml@main",
+                workflow,
+            )
+            return
         self.assertIn("  queue: max", workflow.split("jobs:")[0])
         jobs = {
             "cleanup": workflow.split("  reconcile:\n")[1].split("  build:\n")[0],
@@ -206,14 +213,15 @@ class Releases(unittest.TestCase):
         workflow = (
             Path(ci.__file__).parent / ".github/workflows/frontend-release.yml"
         ).read_text()
-        cleanup = workflow.split("  reconcile:\n")[1].split("  build:\n")[0]
-        publish = workflow.split("  publish:\n")[1]
-        for job in (cleanup, publish):
-            self.assertIn(
-                "    concurrency:\n      group: frontend-publish-${{ matrix.target }}\n",
-                job,
-            )
-            self.assertIn("TARGET: ${{ matrix.target }}", job)
+        if "  cascade:" not in workflow:
+            cleanup = workflow.split("  reconcile:\n")[1].split("  build:\n")[0]
+            publish = workflow.split("  publish:\n")[1]
+            for job in (cleanup, publish):
+                self.assertIn(
+                    "    concurrency:\n      group: frontend-publish-${{ matrix.target }}\n",
+                    job,
+                )
+                self.assertIn("TARGET: ${{ matrix.target }}", job)
         with (
             patch.object(ci, "failures", return_value={"1.0.0": 7, "1.1.0": 8}),
             patch.object(ci, "published_tags", return_value={ci.tag("1.0.0")}),

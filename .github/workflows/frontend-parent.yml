@@ -1,6 +1,7 @@
 name: Frontend parent updates
 
 on:
+  workflow_call:
   schedule:
     - cron: '9 * * * *'
   workflow_dispatch:
