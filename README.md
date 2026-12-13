@@ -1,4 +1,4 @@
-# T3 UI
+# T3 Code F8Y UI
 
 My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
 
@@ -47,8 +47,8 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` directory must contain `environment-id`. Choose a new directory for `FORK` outside the clone and the profile.
 
 ```sh
-git clone https://github.com/totalolage/t3-ui.git
-cd t3-ui
+git clone https://github.com/totalolage/t3-code-f8y-ui.git
+cd t3-code-f8y-ui
 
 # Use a persistent tools directory outside the project and the fork.
 export TOOLS="$HOME/.local/share/t3-frontend-tools"
