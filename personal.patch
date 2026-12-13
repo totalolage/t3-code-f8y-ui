@@ -10968,10 +10968,10 @@ index 7c4f40a2fdd481f3577eddaf078d9fce1c855d86..29ae29947925a9745628e4c035b2be23
    if (palette) {
 diff --git a/docs/internals/workflow-questions/fixtures.json b/docs/internals/workflow-questions/fixtures.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc66a513a1a
+index 0000000000000000000000000000000000000000..a5fd0e1173c3d1c42fda1d861e13a2dd88fe8bfa
 --- /dev/null
 +++ b/docs/internals/workflow-questions/fixtures.json
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,165 @@
 +[
 +  {
 +    "ownerEnvironmentId": "local",
@@ -10986,22 +10986,13 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      },
 +      "request": {
 +        "title": "Release the documentation change?",
-+        "choices": [
-+          "approve",
-+          "reject",
-+          "defer"
-+        ],
++        "choices": ["approve", "reject", "defer"],
 +        "data": {
 +          "approvalRequired": "Publish the draft guide only.",
 +          "summary": "Updates the getting started guide.",
 +          "recommendation": "Defer until copy review.",
-+          "options": [
-+            "Publish now",
-+            "Wait for review"
-+          ],
-+          "risks": [
-+            "Examples might change."
-+          ],
++          "options": ["Publish now", "Wait for review"],
++          "risks": ["Examples might change."],
 +          "councilInput": "Check the examples.",
 +          "ipd": {
 +            "version": 3,
@@ -11027,10 +11018,7 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      },
 +      "request": {
 +        "title": "Which route should the import take?",
-+        "choices": [
-+          "change",
-+          "continue"
-+        ],
++        "choices": ["change", "continue"],
 +        "choiceDetails": [
 +          {
 +            "value": "change",
@@ -11068,10 +11056,7 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      "thread": null,
 +      "request": {
 +        "title": "Which route should the import take?",
-+        "choices": [
-+          "change",
-+          "continue"
-+        ],
++        "choices": ["change", "continue"],
 +        "choiceDetails": [
 +          {
 +            "value": "change",
@@ -11109,10 +11094,7 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      "thread": null,
 +      "request": {
 +        "title": "Retry the review?",
-+        "choices": [
-+          "retry",
-+          "hold"
-+        ],
++        "choices": ["retry", "hold"],
 +        "data": {
 +          "diagnostic": "Council did not finish.",
 +          "instructions": "Retry intake or wait for a new request."
@@ -11130,11 +11112,7 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      "thread": null,
 +      "request": {
 +        "title": "Allow the guide update?",
-+        "choices": [
-+          "approve",
-+          "reject",
-+          "defer"
-+        ],
++        "choices": ["approve", "reject", "defer"],
 +        "data": {
 +          "approvalRequired": "Edit the guide only.",
 +          "diagnostic": "Council unavailable."
@@ -11150,24 +11128,18 @@ index 0000000000000000000000000000000000000000..f27f29687b869c67dbc1a025a2f87cc6
 +      "askedAt": "2026-12-12T10:05:00.000Z",
 +      "thread": null,
 +      "request": {
-+        "choices": [
-+          "go",
-+          "go",
-+          null
-+        ],
++        "choices": ["go", "go", null],
 +        "data": {
 +          "body": 42
 +        },
-+        "links": [
-+          null
-+        ]
++        "links": [null]
 +      }
 +    }
 +  }
 +]
 diff --git a/docs/internals/workflow-questions/spec.md b/docs/internals/workflow-questions/spec.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5ec4852554848b1323f2c4a239f53c069ce922c
+index 0000000000000000000000000000000000000000..8f23adc5d95c5417d269cac584b30397302b1ec5
 --- /dev/null
 +++ b/docs/internals/workflow-questions/spec.md
 @@ -0,0 +1,88 @@
@@ -11227,13 +11199,13 @@ index 0000000000000000000000000000000000000000..e5ec4852554848b1323f2c4a239f53c0
 +
 +### Reconciliation is part of submission
 +
-+| Observation | User-visible behavior |
-+| --- | --- |
-+| RPC outstanding or acknowledged while still open | Keep all copies locked and show Sending or Checking answer. Do not optimistically reduce the count. |
-+| Matching step result confirms this session and submitted answer | Show Answer sent. Remove the open item on authoritative closure. The run can keep working. |
-+| Closed without that evidence | Show No longer pending in the active view. Display only verified attribution or outcome. Remove badges and actionable copies. |
-+| Definitive rejection while still open | Preserve draft, explain the error inline and allow correction if permitted. |
-+| Lost response, stale connection or uncertain outcome | Keep locked, refresh owner and run detail. Offer manual retry only after confirming the same request remains open. Never auto-resend. |
++| Observation                                                     | User-visible behavior                                                                                                                 |
++| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
++| RPC outstanding or acknowledged while still open                | Keep all copies locked and show Sending or Checking answer. Do not optimistically reduce the count.                                   |
++| Matching step result confirms this session and submitted answer | Show Answer sent. Remove the open item on authoritative closure. The run can keep working.                                            |
++| Closed without that evidence                                    | Show No longer pending in the active view. Display only verified attribution or outcome. Remove badges and actionable copies.         |
++| Definitive rejection while still open                           | Preserve draft, explain the error inline and allow correction if permitted.                                                           |
++| Lost response, stale connection or uncertain outcome            | Keep locked, refresh owner and run detail. Offer manual retry only after confirming the same request remains open. Never auto-resend. |
 +
 +The server can return success for a missing wait. The RPC has no receipt. Use workflowAnswer and isOwnWorkflowAnswer on the matching step with the owner's session ID where available. Never infer who won from RPC completion, disappearance or a display name. A late response cannot clear a newer question or move the user away from their current view.
 +
