@@ -120,6 +120,25 @@ class Releases(unittest.TestCase):
             "issue", "close", "7", "--comment", f"Published {ci.tag('1.0.0')}"
         )
 
+    def test_stale_cleanup_rerun_cannot_displace_pending_publisher(self):
+        workflow = (
+            Path(ci.__file__).parent / ".github/workflows/frontend-release.yml"
+        ).read_text()
+        self.assertIn("  queue: max", workflow.split("jobs:")[0])
+        jobs = {
+            "cleanup": workflow.split("  reconcile:\n")[1].split("  build:\n")[0],
+            "publish": workflow.split("  publish:\n")[1],
+        }
+        # A previous cleanup holds the lock while a push and an old rerun arrive.
+        pending = []
+        for name in ("publish", "cleanup"):
+            job = jobs[name]
+            if "      queue: max\n" not in job:
+                pending.clear()
+            pending.append(name)
+        self.assertEqual(pending, ["publish", "cleanup"])
+        self.assertIn("      queue: max\n", jobs["publish"])
+
     def test_cleanup_and_publication_share_the_same_target_lock(self):
         workflow = (
             Path(ci.__file__).parent / ".github/workflows/frontend-release.yml"
@@ -128,7 +147,8 @@ class Releases(unittest.TestCase):
         publish = workflow.split("  publish:\n")[1]
         for job in (cleanup, publish):
             self.assertIn(
-                "    concurrency: frontend-publish-${{ matrix.target }}\n", job
+                "    concurrency:\n      group: frontend-publish-${{ matrix.target }}\n",
+                job,
             )
             self.assertIn("TARGET: ${{ matrix.target }}", job)
         with (
