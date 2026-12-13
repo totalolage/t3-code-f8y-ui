@@ -17,6 +17,10 @@ on:
         required: true
         type: string
 
+defaults:
+  run:
+    working-directory: implementation
+
 permissions: {}
 concurrency:
   group: frontend-release-${{ inputs.version || github.event_name }}
@@ -35,12 +39,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: python3 ci_release.py plan >> "$GITHUB_OUTPUT"
+        run: python3 ../orchestration/ci_release.py plan >> "$GITHUB_OUTPUT"
 
   reconcile:
     needs: plan
@@ -62,10 +73,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci_release.py reconcile
+        run: python3 ../orchestration/ci_release.py reconcile
 
   build:
     needs: plan
@@ -83,18 +101,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - id: prepare
-        run: python3 ci_release.py prepare
+        run: python3 ../orchestration/ci_release.py prepare
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.prepare.outputs.node }}
-      - run: python3 ci_release.py build
+      - run: python3 ../orchestration/ci_release.py build
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: frontend-${{ matrix.target }}
-          path: output/
+          path: implementation/output/
           if-no-files-found: error
           overwrite: true
           retention-days: 7
@@ -116,15 +141,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
           name: frontend-${{ matrix.target }}
-          path: output/
+          path: implementation/output/
       - name: Publish or report failure
         env:
           TARGET: ${{ matrix.target }}
           GH_TOKEN: ${{ github.token }}
           IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
-        run: python3 ci_release.py publish
+        run: python3 ../orchestration/ci_release.py publish

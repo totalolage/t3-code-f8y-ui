@@ -6,6 +6,10 @@ on:
     - cron: '9 * * * *'
   workflow_dispatch:
 
+defaults:
+  run:
+    working-directory: implementation
+
 permissions: {}
 concurrency:
   group: frontend-parent
@@ -24,12 +28,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
-        run: python3 parent_ci.py plan
+        run: python3 ../orchestration/parent_ci.py plan
 
   build:
     needs: plan
@@ -46,17 +57,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
           persist-credentials: false
-      - run: python3 parent_ci.py validate
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
+          persist-credentials: false
+      - run: python3 ../orchestration/parent_ci.py validate
       - id: prepare
-        run: python3 ci_release.py prepare
+        run: python3 ../orchestration/ci_release.py prepare
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ steps.prepare.outputs.node }}
-      - run: python3 ci_release.py build
+      - run: python3 ../orchestration/ci_release.py build
       - id: failure_info
         if: failure()
-        run: python3 parent_ci.py diagnostic
+        run: python3 ../orchestration/parent_ci.py diagnostic
 
   finish:
     needs: [plan, build]
@@ -69,6 +87,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          path: implementation
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: orchestration
           persist-credentials: false
       - env:
           TARGET: ${{ needs.plan.outputs.target }}
@@ -77,4 +102,4 @@ jobs:
           DIAGNOSTIC: ${{ needs.build.outputs.diagnostic }}
           GH_TOKEN: ${{ github.token }}
           IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
-        run: python3 parent_ci.py finish
+        run: python3 ../orchestration/parent_ci.py finish

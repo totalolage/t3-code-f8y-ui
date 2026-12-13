@@ -38,7 +38,11 @@ git diff
 
 The child entry points call the reusable release and parent workflows on
 `totalolage/t3-code-living-frontend@main`. Shared job changes take effect on
-the next run, independently of lock updates. Only use this setup if you trust
+the next run, independently of lock updates. Every job checks out its own
+workflow revision using GitHub.com’s `job.workflow_sha` and runs the matching
+orchestration scripts from that checkout. The caller stays in a separate
+directory and supplies the layer, tests, lock and release identity. This lets
+a new job use a new command while upgrading an older child. Only use this setup if you trust
 that repository with the child checkout and the declared write permissions.
 No additional repository secrets are inherited. Allow public reusable workflows
 in your Actions policy. The tiny local trigger files, their permission ceilings,

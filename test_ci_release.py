@@ -276,7 +276,7 @@ class Releases(unittest.TestCase):
         install.resolve.return_value = "old"
         install.record_series.return_value = {"commit": "custom"}
         self.assertEqual(ci.candidate(install, "1.0.0")["commit"], "custom")
-        install.setup.assert_called_once()
+        install.setup.assert_called_once_with(Path.cwd())
         install.replay.assert_not_called()
         install.resolve.return_value = "new"
         install.replay.side_effect = subprocess.CalledProcessError(1, "git")

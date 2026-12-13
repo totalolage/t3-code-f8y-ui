@@ -177,7 +177,7 @@ def stage(name, conflicts=()):
 
 
 def candidate(install, target):
-    install.setup()
+    install.setup(Path.cwd())
     original = install.snapshot()
     base = install.resolve(target, reuse=True)
     job = dict(
