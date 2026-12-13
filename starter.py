@@ -479,71 +479,25 @@ class Installation:
             },
         }
 
-    def install_personal(self):
-        # A retry may find either commit, or the exact patch staged before a crash.
-        patch = str(HERE / "personal.patch")
-        target = (HERE / "personal.tree").read_text().strip()
-        require(re.fullmatch("[0-9a-f]{40}", target), "Invalid personal tree")
-        require(self.git("branch", "--show-current") == "custom", "Select custom first")
-        if self.git("rev-parse", "HEAD^{tree}") != target:
-            if not self.git("status", "--porcelain"):
-                self.git("apply", "--index", patch)
-            require(self.git("write-tree") == target, "Unexpected staged frontend tree")
-            require(not self.git("diff", "--name-only"), "Inspect unstaged frontend edits")
-            self.git(
-                "-c", "user.name=Personal frontend",
-                "-c", "user.email=frontend@example.invalid",
-                "commit", "-m", "Apply personal T3 frontend",
-            )
-        require(self.git("rev-parse", "HEAD^{tree}") == target, "Unexpected personal tree")
-        require(not self.git("status", "--porcelain"), "Inspect local frontend edits")
-
-    def setup(self):
+    def setup(self, project=None):
         if not self.repo.exists():
             self.repo.mkdir()
         if not (self.repo / ".git").exists():
             self.git("init", "-b", "custom")
         if not (self.root / "baseline.json").exists():
             base = self.resolve(FIRST)
+            from layers import assemble
+
+            baseline = assemble(self, project or HERE, base)
             if not self.git("branch", "--list", "custom"):
-                self.git("switch", "-c", "custom", base)
-            if self.git("rev-parse", "HEAD") == base:
-                patch = str(HERE / "integration.patch")
-                if not self.git("status", "--porcelain"):
-                    self.git("apply", patch)
-                else:
-                    self.git("apply", "--reverse", "--check", patch)
-                    require(
-                        not self.git("diff", "--cached", "--name-only"),
-                        "Inspect staged edits before resuming",
-                    )
-                for module in (HERE / "frontend").glob("*.ts"):
-                    destination = self.repo / "apps/web/src" / module.name
-                    require(
-                        not destination.exists()
-                        or destination.read_bytes() == module.read_bytes(),
-                        "Unexpected local module",
-                    )
-                    shutil.copyfile(module, destination)
-                self.git("add", "apps/web/src")
-                self.git(
-                    "-c",
-                    "user.name=T3 Code Living Front-end",
-                    "-c",
-                    "user.email=living-frontend@example.invalid",
-                    "commit",
-                    "-m",
-                    "Integrate the local frontend workflow",
-                )
-            self.install_personal()
-            save(
-                self.root / "baseline.json",
-                {
-                    "branch": "custom",
-                    "base": base,
-                    "tip": self.git("rev-parse", "HEAD"),
-                },
+                self.git("switch", "-c", "custom", baseline["tip"])
+            require(
+                self.git("rev-parse", "HEAD") == baseline["tip"]
+                and self.git("branch", "--show-current") == "custom"
+                and not self.git("status", "--porcelain"),
+                "Inspect existing source before retrying setup",
             )
+            save(self.root / "baseline.json", baseline)
         print("Source:", self.repo, "\nApproved folder:", self.live)
 
     def workflow(self, folder):
@@ -626,9 +580,9 @@ def main(root, action, *args):
         require(str(uuid.UUID(host)) == host, "Invalid local environment")
         tools = {name: shutil.which(name) for name in ("vp", "git")}
         if action == "subscribe":
-            from distribution import repository
+            from distribution import release_config
 
-            tools = {"distribution": repository(args[1])}
+            tools = release_config(*args[1:])
         else:
             require(all(tools.values()), "Install Git and Vite+")
         root.mkdir(parents=True)
@@ -644,15 +598,16 @@ def main(root, action, *args):
         if action == "subscribe":
             print("Release folder:", install.live)
         elif action == "releases":
-            from distribution import repository
+            from distribution import release_config
 
-            if args[0] == "off":
+            install.config.pop("private_gh", None)
+            if args == ("off",):
                 require(
                     "git" in install.config, "This installation has no source checkout"
                 )
                 install.config.pop("distribution", None)
             else:
-                install.config["distribution"] = repository(args[0])
+                install.config.update(release_config(*args))
             save(root / "config.json", install.config)
         elif action in ("init", "setup"):
             install.setup()

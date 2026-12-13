@@ -134,7 +134,16 @@ def prepare(target):
         ROOT / "config.json",
         dict(home=str(ROOT), path=os.environ["PATH"], git=shutil.which("git")),
     )
-    job = candidate(st.Installation(ROOT), target)
+    try:
+        job = candidate(st.Installation(ROOT), target)
+    except ValueError as error:
+        status = OUT / "status.json"
+        st.save(
+            status,
+            st.read(status)
+            | {"diagnostic": excerpt(str(error), diagnostics_only=False)},
+        )
+        raise
     stage("toolchain")
     st.save(ROOT / "job.json", job)
     node, _, _ = pins(Path(job["tree"]))
@@ -276,6 +285,7 @@ def build_candidate(target):
     )
     subprocess.run(
         ["node", "--test", "frontend.test.mjs"],
+        env=dict(os.environ, FRONTEND_TEST_SRC=str(tree / "apps/web/src")),
         check=True,
         stdout=sys.stderr,
         stderr=sys.stderr,

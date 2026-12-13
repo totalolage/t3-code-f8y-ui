@@ -2,41 +2,23 @@
 
 My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
 
-The boilerplate supplies the updater. On first install, `starter.py` checks out the pinned T3 release, commits the updater integration, then applies `personal.patch` as a separate commit. It verifies the complete source tree against `personal.tree` before recording the baseline. Subsequent desktop updates replay the committed changes using the inherited workflow. Existing installations are never automatically overwritten by pulling this repository.
-
-## Maintaining the implementation
-
-The project clone and the generated T3 checkout have different histories. Keep the project clone at the path used to register the workflow. To follow the boilerplate, add its remote once in the project clone and merge updates after inspecting them.
-
-```sh
-git remote add upstream https://github.com/totalolage/t3-code-living-frontend.git
-git fetch upstream main
-git merge upstream/main
-```
-
-To capture new **committed** UI edits from the original v0.1.16 checkout, run these commands in the project clone with `FORK` set as below. The base is the updater integration commit, the first commit after the pinned T3 release. Check the diff for private content before pushing.
-
-```sh
-python3 capture.py "${FORK:?Set FORK first}/source"
-```
-
-The helper replays your changes over the current integration in a temporary Git index. If a patch conflicts, it stops before writing either output. Verify a fresh install in a separate empty directory before committing both files. After an upstream release rebase, port changes back to the pinned source or update the bootstrap release and integration together. A patch generated against a different T3 version cannot be assumed to apply. Publishing a local build and pushing this Git repository are separate operations.
-
-## About the updater
-
-Build a personal web frontend for stock T3 Code on Linux. Register its production folder once. The existing web bootstrap checks the desktop version before loading the app. A local T3 workflow prepares a matching build before restart and activates it only when that desktop is running.
+This implementation pins Living Front-end in `frontend.lock` and applies `personal.patch` on top. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
 
 This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
+## Extend an existing frontend
+
+See [Layers](LAYERS.md) to start a new implementation, edit it and publish just your changes. [Parent updates](PARENTS.md) explains automatic validation and repair. [Private subscriptions](PRIVATE.md) covers work repositories.
+
 ## GitHub Releases mode
 
-For a public implementation, enable Actions and Issues on the implementation repository and set its Actions variable `FRONTEND_RELEASES=true`. Leave it unset on the template. The workflow runs on pushes to main, hourly and manually on main (bare desktop version). It discovers the stable release and newest nightly in the latest 100 T3 releases. Each clean runner reconstructs your **committed** patch series, rebases it onto that tag, checks the source, builds with release-specific tools and verifies the output. Local edits never reach CI until packaged and pushed.
+For an implementation, enable Actions and Issues on the implementation repository and set its Actions variable `FRONTEND_RELEASES=true`. Leave it unset on the template. The workflow runs on pushes to main, hourly and manually on main (bare desktop version). It discovers the stable release and newest nightly in the latest 100 T3 releases. Each clean runner reconstructs your **committed** patch series, rebases it onto that tag, checks the source, builds with release-specific tools and verifies the output. Local edits never reach CI until packaged and pushed.
 
 Only the publisher gets write permissions. A successful build creates `frontend-v<VERSION>-<FULL_PACKAGING_SHA>` with `frontend.tar.gz` and `frontend.json`. Failed builds open or update a bot issue per version. Scheduled builds skip those versions until a push to main or manual retry. A successful retry closes the issue. If available, create the label `frontend-repair` first and set `FRONTEND_IPD_LABEL=frontend-repair`. Install a locally populated copy of `ipd.ts.in` on your T3 dispatcher host with the pinned dispatcher file URL, repository slug and numeric IDs, unique workflow name and absolute registered project root. Use a host with GitHub access. The pool admits Actions-authored issues with this label and requests a reviewed repair PR. Merge separately.
 
 ### Install prebuilt files
 
-Use Linux with renameat2, Python 3.11+, a running stock T3 desktop and enabled Labs workflows and webhooks as below. Keep this helper directory in place. No local T3 checkout, Node installation, build or listening preview service is required. Only subscribe to a trusted public repository. Checksums detect damage but cannot protect against a malicious publisher with write access to that repository.
+Use Linux with renameat2, Python 3.11+, a running stock T3 desktop and enabled Labs workflows and webhooks as below. Keep this helper directory in place. No local T3 checkout, Node installation, build or listening preview service is required. Only subscribe to a trusted repository. Checksums detect damage but cannot protect against a malicious publisher with write access to that repository.
 
 ```sh
 export PROFILE="$HOME/.t3"
@@ -56,6 +38,12 @@ For an existing source installation, replace the first two Python commands with 
 - Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the project clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
 
 ## Install
+
+If you cloned this project under its previous name, keep the directory in place so installed workflows can still find the helper. Update the remote from inside that clone.
+
+```sh
+git remote set-url origin https://github.com/totalolage/t3-code-f8y-ui.git
+```
 
 Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` directory must contain `environment-id`. Choose a new directory for `FORK` outside the clone and the profile.
 
