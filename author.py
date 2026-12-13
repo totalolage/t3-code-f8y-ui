@@ -96,7 +96,7 @@ def dev(project, port):
         and git(project, "branch", "--show-current") == "main"
     ):
         require(
-            not git(project, "status", "--porcelain"),
+            not git(project, "status", "--porcelain", "--untracked-files=all"),
             "Commit packaging edits before pulling",
         )
         git(project, "fetch", "origin", "main")
@@ -105,7 +105,9 @@ def dev(project, port):
             baseline = root / "baseline.json"
             if baseline.exists() and (
                 git(root / "source", "rev-parse", "HEAD") != read(baseline)["tip"]
-                or git(root / "source", "status", "--porcelain")
+                or git(
+                    root / "source", "status", "--porcelain", "--untracked-files=all"
+                )
             ):
                 require(
                     len(layers.manifest(project)["patches"]) == 1,
@@ -186,7 +188,7 @@ def capture(project, root):
 def publish(project, root, message):
     require(git(project, "branch", "--show-current") == "main", "Select main")
     require(
-        not git(project, "status", "--porcelain"),
+        not git(project, "status", "--porcelain", "--untracked-files=all"),
         "Commit or stash packaging edits first",
     )
     require(
@@ -222,7 +224,8 @@ def main():
         dev(project, args.port)
     elif args.action == "capture":
         require(
-            not git(project, "status", "--porcelain"), "Commit packaging edits first"
+            not git(project, "status", "--porcelain", "--untracked-files=all"),
+            "Commit packaging edits first",
         )
         patch, data = capture(project, workspace(project))
         patch.write_bytes(data)

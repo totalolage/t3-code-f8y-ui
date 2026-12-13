@@ -20,6 +20,9 @@ class Releases(unittest.TestCase):
         self.out = self.root / "output"
         self.out.mkdir()
         self.gh = Mock()
+        self.subject = self.enterContext(
+            patch.object(ci.subprocess, "check_output", return_value="ordinary commit")
+        )
         self.enterContext(
             patch.multiple(
                 ci, OUT=self.out, REPO="owner/project", REV="a" * 40, gh=self.gh
@@ -86,6 +89,15 @@ class Releases(unittest.TestCase):
             "[]",
         ]
         self.assertEqual(self.targets(), [])
+
+    def test_validated_version_survives_stable_rotation_without_issue(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        self.subject.return_value = "Refresh frontend parent lock for v1.2.3\n"
+        self.gh.side_effect = ['{"tag_name":"v1.2.4"}', "[]", "[[]]", "[]"]
+        self.assertEqual(self.targets(), ["1.2.3", "1.2.4"])
+        self.subject.assert_called_once_with(
+            ["git", "log", "-1", "--format=%s", ci.REV], text=True
+        )
 
     def test_schedule_recovers_lock_commit_after_failed_dispatch(self):
         os.environ["GITHUB_EVENT_NAME"] = "schedule"

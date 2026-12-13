@@ -133,11 +133,11 @@ def diagnostic():
 def commit(data, target):
     # Atomic comparison and single-file update, even if main moves after current_main().
     query = """
-    mutation($repo:String!, $head:GitObjectID!, $content:Base64!) {
+    mutation($repo:String!, $head:GitObjectID!, $content:Base64!, $headline:String!) {
       createCommitOnBranch(input:{
         branch:{repositoryNameWithOwner:$repo, branchName:"main"},
         expectedHeadOid:$head,
-        message:{headline:"Refresh frontend parent lock"},
+        message:{headline:$headline},
         fileChanges:{additions:[{path:"frontend.lock",contents:$content}]}
       }) { commit { oid } }
     }
@@ -151,6 +151,8 @@ def commit(data, target):
         "repo=" + ci.REPO,
         "-f",
         "head=" + ci.REV,
+        "-f",
+        "headline=" + ci.LOCK_PREFIX + target,
         "-f",
         "content=" + base64.b64encode(data).decode(),
         "--jq",

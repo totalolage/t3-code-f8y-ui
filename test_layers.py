@@ -123,6 +123,14 @@ class Layers(unittest.TestCase):
             self.assertEqual(git(self.work, "rev-parse", "HEAD"), old)
             runner.run.assert_not_called()
             git(checkout.repo, "restore", "stock")
+            git(checkout.repo, "config", "status.showUntrackedFiles", "no")
+            new_file = checkout.repo / "feature.ts"
+            new_file.write_text("work in progress")
+            with self.assertRaisesRegex(ValueError, "Unpublished"):
+                author.dev(self.work, 5733)
+            self.assertEqual(git(self.work, "rev-parse", "HEAD"), old)
+            runner.run.assert_not_called()
+            new_file.unlink()
             author.dev(self.work, 5733)
             self.assertEqual(git(self.work, "rev-parse", "HEAD"), new)
             self.assertTrue(runner.run.called)

@@ -44,8 +44,9 @@ precondition. No build files transfer to the writer. If either branch moves
 during validation, the next poll can try the updated combination.
 
 After the commit, the writer starts **Frontend releases** on main for that
-stable version. The regular release schedule provides a backup if dispatch
-fails. Release publication and nightly compatibility are separate checks.
+stable version. The lock commit subject records the validated version.
+While that commit is main, the release schedule also checks that version
+even if dispatch fails and a newer stable desktop appears. Release publication and nightly compatibility are separate checks.
 
 ## Failed updates
 
