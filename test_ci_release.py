@@ -84,13 +84,37 @@ class Releases(unittest.TestCase):
         ]
         self.assertEqual(self.targets(), [])
 
+    def issue(self, revision):
+        return json.dumps(
+            dict(
+                state="open",
+                title=ci.TITLE + "1.0.0",
+                user=dict(login="github-actions[bot]"),
+                body=f"Failed during **check** at `{revision}`.",
+            )
+        )
+
+    def test_obsolete_run_and_newer_issue_are_never_closed(self):
+        self.gh.return_value = "b" * 40
+        ci.reconcile()
+        self.assertEqual(self.gh.call_count, 1)
+        self.gh.side_effect = [self.issue("b" * 40), "behind"]
+        ci.close_repair("1.0.0", 7)
+        self.assertFalse(any(c.args[0] == "issue" for c in self.gh.call_args_list))
+
+    def test_repair_can_close_ancestor_failure(self):
+        self.gh.side_effect = [self.issue("b" * 40), "ahead", ci.REV, ""]
+        ci.close_repair("1.0.0", 7)
+        self.assertEqual(self.gh.call_args.args[:3], ("issue", "close", "7"))
+
     def test_reconcile_closes_only_published_failures(self):
+        self.gh.side_effect = [ci.REV, self.issue(ci.REV), ci.REV, ""]
         with (
             patch.object(ci, "failures", return_value={"1.0.0": 7, "1.1.0": 8}),
             patch.object(ci, "published_tags", return_value={ci.tag("1.0.0")}),
         ):
             ci.reconcile()
-        self.gh.assert_called_once_with(
+        self.gh.assert_called_with(
             "issue", "close", "7", "--comment", f"Published {ci.tag('1.0.0')}"
         )
 
@@ -99,13 +123,14 @@ class Releases(unittest.TestCase):
             ci.stage("check")
             print("error token=private", file=ci.sys.stderr)
             print("TS2322: Type mismatch @someone ```" + "!" * 8000, file=ci.sys.stderr)
-            raise ValueError("check failed")
+            raise ValueError("Version mismatch")
 
         with patch.object(ci, "build_candidate", fail), self.assertRaises(ValueError):
             ci.build("1.0.0")
         ci.report("1.0.0", None, ci.st.read(self.out / "status.json"))
         body = self.gh.call_args.args[-1]
         self.assertIn("TS2322: Type mismatch", body)
+        self.assertIn("Version mismatch", body)
         self.assertNotIn("private", body)
         self.assertNotIn("@someone", body)
         self.assertLess(len(body), 2000)
