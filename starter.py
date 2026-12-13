@@ -341,7 +341,11 @@ class Installation:
         record = read(self.root / (marker["generation"] + ".json"))
         require(digest(self.live) == record["published"], "Live files changed")
         baseline = self.root / "baseline.json"
-        if not record.get("rollback") and read(baseline)["tip"] != record["commit"]:
+        if (
+            not record.get("distribution")
+            and not record.get("rollback")
+            and read(baseline)["tip"] != record["commit"]
+        ):
             require(self.snapshot()["tip"] == record["tip"], "Source advanced")
             branch = (
                 read(baseline)["branch"]
@@ -405,6 +409,10 @@ class Installation:
             require(marker["target"] == target, "Wrong build")
             return self.confirm(marker)
         require(action in ("prepare", "activate"), "Invalid phase")
+        if self.config.get("distribution"):
+            import distribution
+
+            return distribution.step(self, phase, req, guard)
         snapshot = self.snapshot()
         request = self.root / ("run-" + req["id"])
         if phase == "resolve":
@@ -611,12 +619,17 @@ class Installation:
 def main(root, action, *args):
     os.umask(0o077)
     root = Path(root).expanduser().resolve()
-    if action == "init":
+    if action in ("init", "subscribe"):
         home = Path(args[0]).expanduser().resolve()
         host = (home / "userdata/environment-id").read_text().strip()
         require(str(uuid.UUID(host)) == host, "Invalid local environment")
         tools = {name: shutil.which(name) for name in ("vp", "git")}
-        require(all(tools.values()), "Install Git and Vite+")
+        if action == "subscribe":
+            from distribution import repository
+
+            tools = {"distribution": repository(args[1])}
+        else:
+            require(all(tools.values()), "Install Git and Vite+")
         root.mkdir(parents=True)
         save(
             root / "config.json",
@@ -627,7 +640,20 @@ def main(root, action, *args):
         fcntl.flock(lock, fcntl.LOCK_EX)
         # If the workflow is cancelled, a surviving build must finish before another writer.
         install.lock_fds = (lock.fileno(),)
-        if action in ("init", "setup"):
+        if action == "subscribe":
+            print("Release folder:", install.live)
+        elif action == "releases":
+            from distribution import repository
+
+            if args[0] == "off":
+                require(
+                    "git" in install.config, "This installation has no source checkout"
+                )
+                install.config.pop("distribution", None)
+            else:
+                install.config["distribution"] = repository(args[0])
+            save(root / "config.json", install.config)
+        elif action in ("init", "setup"):
             install.setup()
         elif action == "accept-resolution":
             install.accept_resolution(Path(args[0]))
@@ -665,7 +691,7 @@ def main(root, action, *args):
             print(read(root / "baseline.json")["branch"])
         else:
             raise ValueError(
-                "Expected init, setup, workflow, publish, branch, accept-resolution or rollback"
+                "Expected init, subscribe, releases, setup, workflow, publish, branch, accept-resolution or rollback"
             )
 
 

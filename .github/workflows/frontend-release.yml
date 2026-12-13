@@ -1,0 +1,97 @@
+name: Frontend releases
+
+on:
+  schedule:
+    - cron: '27 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Bare T3 Code version, e.g. 0.1.16
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: frontend-release-${{ inputs.version || github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: vars.FRONTEND_RELEASES == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: python3 ci_release.py plan >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: prepare
+        run: python3 ci_release.py prepare
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.prepare.outputs.node }}
+      - run: python3 ci_release.py build
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frontend-${{ matrix.target }}
+          path: output/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.targets != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    concurrency: frontend-publish-${{ matrix.target }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: frontend-${{ matrix.target }}
+          path: output/
+      - name: Publish or report failure
+        env:
+          TARGET: ${{ matrix.target }}
+          GH_TOKEN: ${{ github.token }}
+          IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
+        run: python3 ci_release.py publish

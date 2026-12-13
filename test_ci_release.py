@@ -1,0 +1,176 @@
+import io
+import json
+import os
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import ci_release as ci
+
+
+class Releases(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / "output"
+        self.out.mkdir()
+        self.gh = Mock()
+        self.enterContext(
+            patch.multiple(
+                ci, OUT=self.out, REPO="owner/project", REV="a" * 40, gh=self.gh
+            )
+        )
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                VERSION="",
+                GITHUB_EVENT_NAME="push",
+                GITHUB_RUN_ID="123",
+                IPD_LABEL="repair",
+            )
+        )
+
+    def targets(self):
+        with redirect_stdout(io.StringIO()) as output:
+            ci.plan()
+        return json.loads(output.getvalue().removeprefix("targets="))
+
+    def test_channels_retry_and_dedup(self):
+        self.gh.side_effect = [
+            '{"tag_name":"v1.2.3"}',
+            json.dumps(
+                [
+                    dict(tag_name="v1.2.4-nightly.20261212." + n, draft=n == "11")
+                    for n in ("9", "11", "10", "bad")
+                ]
+            ),
+            json.dumps(
+                [
+                    [
+                        dict(title=ci.TITLE + v, user=dict(login=user), number=42)
+                        for v, user in [
+                            ("1.0.0", "github-actions[bot]"),
+                            ("1.1.1", "other"),
+                        ]
+                    ]
+                ]
+            ),
+            json.dumps([[dict(tag_name=ci.tag("1.2.3"), draft=False)]]),
+        ]
+        self.assertEqual(self.targets(), ["1.0.0", "1.2.4-nightly.20261212.10"])
+
+    def test_scheduled_failure_waits_for_push(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        self.gh.side_effect = [
+            '{"tag_name":"v1.2.3"}',
+            "[]",
+            json.dumps(
+                [
+                    [
+                        dict(
+                            title=ci.TITLE + "1.2.3",
+                            user=dict(login="github-actions[bot]"),
+                            number=7,
+                        )
+                    ]
+                ]
+            ),
+            "[]",
+        ]
+        self.assertEqual(self.targets(), [])
+
+    def test_manual(self):
+        os.environ["VERSION"] = "v1.0.0"
+        with self.assertRaises(ValueError):
+            ci.plan()
+        os.environ["VERSION"] = "1.0.0"
+        self.gh.return_value = "[]"
+        self.assertEqual(self.targets(), ["1.0.0"])
+
+    def test_setup_and_replay(self):
+        install = Mock(repo=self.root, root=self.root)
+        install.snapshot.return_value = dict(base="old", tip="custom")
+        install.resolve.return_value = "old"
+        install.record_series.return_value = {"commit": "custom"}
+        self.assertEqual(ci.candidate(install, "1.0.0")["commit"], "custom")
+        install.setup.assert_called_once()
+        install.replay.assert_not_called()
+        install.resolve.return_value = "new"
+        install.replay.side_effect = subprocess.CalledProcessError(1, "git")
+        (self.root / "work-example").mkdir()
+        install.git.return_value = "apps/web/src/file.ts"
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci.candidate(install, "1.0.1")
+        self.assertEqual(install.replay.call_args.args[0]["old"], "old")
+        self.assertEqual(
+            ci.st.read(self.out / "status.json")["conflicts"], ["apps/web/src/file.ts"]
+        )
+
+    def test_archive_and_publish(self):
+        dist = self.root / "dist"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("index")
+        os.link(dist / "index.html", dist / "assets/file")
+        ci.package(dist, "1.0.0", "b" * 40)
+        with tarfile.open(self.out / "frontend.tar.gz") as tar:
+            self.assertEqual(tar.getnames(), ["assets", "assets/file", "index.html"])
+            self.assertTrue(all(m.isfile() or m.isdir() for m in tar))
+        data = ci.st.read(self.out / "frontend.json")
+        self.assertEqual(data["digest"], ci.st.digest(dist))
+        ci.stage("complete")
+        self.gh.return_value = "[]"
+        ci.publish("1.0.0")
+        self.assertEqual(
+            self.gh.call_args.args[:3],
+            ("release", "create", "frontend-v1.0.0-" + "a" * 40),
+        )
+        (dist / "link").symlink_to("index.html")
+        with self.assertRaises(ValueError):
+            ci.package(dist, "1.0.0", "b" * 40)
+        (dist / "link").unlink()
+        os.mkfifo(dist / "fifo")
+        with self.assertRaises(ValueError):
+            ci.package(dist, "1.0.0", "b" * 40)
+
+    def test_existing_release_is_untouched(self):
+        self.gh.side_effect = [
+            "[]",
+            json.dumps([[dict(tag_name=ci.tag("1.0.0"), draft=False)]]),
+        ]
+        ci.publish("1.0.0")
+        self.assertEqual(self.gh.call_count, 2)
+
+    def test_failure_updates_issue_without_injecting_markdown(self):
+        ci.stage("replay", ["apps/web/file.ts", "@someone", "foo\n```"])
+        self.gh.side_effect = [
+            json.dumps(
+                [
+                    [
+                        dict(
+                            title=ci.TITLE + "1.0.0",
+                            user=dict(login="github-actions[bot]"),
+                            number=7,
+                        )
+                    ]
+                ]
+            ),
+            "[]",
+            "",
+        ]
+        with self.assertRaises(ValueError):
+            ci.publish("1.0.0")
+        args = self.gh.call_args.args
+        self.assertEqual(args[:5], ("issue", "edit", "7", "--add-label", "repair"))
+        for fragment in [
+            "apps/web/file.ts",
+            "actions/runs/123",
+            "ci_release.py prepare",
+            "replay",
+        ]:
+            self.assertIn(fragment, args[-1])
+        self.assertNotIn("@someone", args[-1])

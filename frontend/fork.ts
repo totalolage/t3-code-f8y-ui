@@ -224,6 +224,32 @@ export async function prepare(expected?: string) {
     if ((await bridge.getUpdateState()).downloadedVersion !== target || !dialog.open)
       throw new Error("Desktop download changed. Retry.");
     return target;
+  } catch (error) {
+    // Restore reloads the window. Leave installation to the stock update flow.
+    if (dialog.open && bridge.restoreBundledFrontend) {
+      dialog.close();
+      const fallback = document.createElement("dialog");
+      const stay = document.createElement("button");
+      stay.textContent = "Stay on this version";
+      stay.onclick = () => fallback.close();
+      const restore = document.createElement("button");
+      restore.textContent = "Switch to bundled frontend";
+      restore.onclick = () => {
+        fallback.close();
+        void bridge.restoreBundledFrontend?.();
+      };
+      fallback.onclose = () => fallback.remove();
+      fallback.append(
+        "Could not verify the frontend for " +
+          target +
+          ". Switching reloads this window. Install the update from the bundled frontend.",
+        stay,
+        restore,
+      );
+      document.body.append(fallback);
+      fallback.showModal();
+    }
+    throw error;
   } finally {
     dialog.remove();
   }
