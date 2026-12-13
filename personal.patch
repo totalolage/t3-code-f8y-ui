@@ -10885,6 +10885,167 @@ index 12e84f1a8486cde0375960f57f4b9312036083ed..dc7325cdf46684f5b9a0fd7f51c099cb
  interface SubagentChild {
    readonly threadId: ThreadId;
    /** Set when the task ran on a linked environment, which holds its thread. */
+diff --git a/apps/web/src/terminal/ghostty/surface.test.ts b/apps/web/src/terminal/ghostty/surface.test.ts
+index b267ffa45b511885a8ea14072e2e8054c9a08157..5961a1d2eff010ebd3fea31be427057c39e4c9fa 100644
+--- a/apps/web/src/terminal/ghostty/surface.test.ts
++++ b/apps/web/src/terminal/ghostty/surface.test.ts
+@@ -280,6 +280,64 @@ describe("GhosttyTerminalSurface visibility", () => {
+     vi.restoreAllMocks();
+   });
+ 
++  it.each([
++    ["Linux x86_64", true, true, true],
++    ["MacIntel", true, true, false],
++    ["Win32", true, true, false],
++    ["Linux x86_64", false, true, false],
++    ["Linux x86_64", true, false, false],
++  ] as const)(
++    "gates terminal controls on %s desktop=%s enabled=%s",
++    async (platform, desktop, enabled, active) => {
++      const readText = vi.fn(async () => "pasted");
++      vi.stubGlobal("navigator", { platform, clipboard: { readText } });
++      const harness = createHarness();
++      if (desktop) Object.assign(window, { desktopBridge: {} });
++      Object.assign(document, {
++        documentElement: { dataset: { terminalAltControls: String(enabled) } },
++      });
++      const surface = await harness.create({ beforeKey: () => true });
++      key(surface, "c", "KeyC", { ctrlKey: true });
++      if (!active) {
++        expect(harness.onData).toHaveBeenCalledWith("\x03");
++        harness.onData.mockClear();
++        key(surface, "c", "KeyC", { altKey: true });
++        key(surface, "/", "Quote", { altKey: true });
++        key(surface, "v", "KeyV", { ctrlKey: true });
++        await Promise.resolve();
++        expect(readText).not.toHaveBeenCalled();
++        expect(harness.onData).not.toHaveBeenCalledWith("\x03");
++        expect(harness.onData).not.toHaveBeenCalledWith("\x1f");
++        expect(harness.onData).toHaveBeenCalledWith("\x16");
++        return;
++      }
++      expect(harness.onData).not.toHaveBeenCalled();
++      key(surface, "v", "KeyV", { ctrlKey: true });
++      await Promise.resolve();
++      expect(readText).toHaveBeenCalledOnce();
++      expect(harness.onData).toHaveBeenCalledWith("pasted");
++      harness.onData.mockClear();
++      for (const letter of "abcdefghijklmnopqrstuvwxyz") {
++        key(surface, letter, "Key" + letter.toUpperCase(), { altKey: true });
++      }
++      key(surface, "z", "KeyY", { altKey: true });
++      key(surface, "y", "KeyZ", { altKey: true });
++      key(surface, "[", "BracketLeft", { altKey: true });
++      key(surface, "/", "Quote", { altKey: true });
++      key(surface, "/", "Digit2", { altKey: true });
++      key(surface, "c", "KeyC", { altKey: true, isComposing: true });
++      key(surface, "c", "KeyC", { altKey: true, getModifierState: () => true });
++      expect(harness.onData.mock.calls.map(([data]) => data.charCodeAt(0))).toEqual([
++        ...Array.from({ length: 26 }, (_, index) => index + 1),
++        26,
++        25,
++        27,
++        31,
++        0,
++      ]);
++    },
++  );
++
+   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
+     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
+     const harness = createHarness();
+diff --git a/apps/web/src/terminal/ghostty/surface.ts b/apps/web/src/terminal/ghostty/surface.ts
+index e7de96f381e641be21ae862fa799e3d8a689bb61..fcf61d7f843f0ee73d2750018fe26779a0556979 100644
+--- a/apps/web/src/terminal/ghostty/surface.ts
++++ b/apps/web/src/terminal/ghostty/surface.ts
+@@ -343,6 +343,30 @@ export function terminalLinkAtPositionWithRange(
+   return linkOf(match);
+ }
+ 
++// Ghostty matches physical bindings before layout-dependent characters.
++const altPhysicalBytes: Record<string, string> = {
++  Digit2: "\x00",
++  Digit3: "\x1b",
++  Digit4: "\x1c",
++  Digit5: "\x1d",
++  Digit6: "\x1e",
++  Digit7: "\x1f",
++  Digit8: "\x7f",
++  BracketLeft: "\x1b",
++  Backslash: "\x1c",
++  BracketRight: "\x1d",
++  Minus: "\x1f",
++};
++
++function altControlByte(event: KeyboardEvent): string | undefined {
++  if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
++  if (Object.hasOwn(altPhysicalBytes, event.code)) return altPhysicalBytes[event.code];
++  if (event.key === "/") return "\x1f";
++  if (/^[a-zA-Z]$/.test(event.key))
++    return String.fromCharCode(event.key.toUpperCase().charCodeAt(0) - 64);
++  return undefined;
++}
++
+ export function isTerminalCopyShortcut(
+   event: Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
+   platform = navigator.platform,
+@@ -597,6 +621,7 @@ export class GhosttyTerminalSurface {
+   private readonly mount: HTMLElement;
+   /** The window that shows the terminal: a thread pop-out's, or this page's. */
+   private readonly view: Window;
++  private readonly altControls: boolean;
+   private measuredCols = 1;
+   private measuredRows = 1;
+   private sharedGrid: { readonly cols: number; readonly rows: number } | null = null;
+@@ -713,6 +738,10 @@ export class GhosttyTerminalSurface {
+   ) {
+     this.mount = mount;
+     this.view = mount.ownerDocument.defaultView ?? window;
++    this.altControls =
++      /^Linux\b/.test(this.view.navigator.platform) &&
++      !!this.view.desktopBridge &&
++      mount.ownerDocument.documentElement.dataset.terminalAltControls === "true";
+     this.canvas = canvas;
+     this.input = input;
+     this.scrollbar = scrollbar;
+@@ -1248,6 +1277,16 @@ export class GhosttyTerminalSurface {
+     if (isTerminalCompositionKey(event, this.composing)) {
+       return;
+     }
++    if (this.altControls) {
++      const byte = altControlByte(event);
++      if (byte !== undefined) {
++        event.preventDefault();
++        event.stopPropagation();
++        this.clearPrimedCopy();
++        this.options.onData(byte);
++        return;
++      }
++    }
+     const mac = isMacPlatform(navigator.platform);
+     const primaryModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+     const selectAllShortcut =
+@@ -1326,12 +1365,18 @@ export class GhosttyTerminalSurface {
+       primaryModifier &&
+       !event.altKey &&
+       (mac ? !event.shiftKey : event.shiftKey || event.key.toLowerCase() === "insert");
+-    if (copyChord && isTerminalCopyShortcut(event)) {
++    if (
++      (copyChord || (this.altControls && primaryModifier && !event.altKey)) &&
++      isTerminalCopyShortcut(event)
++    ) {
+       event.preventDefault();
+       event.stopPropagation();
+       return;
+     }
+-    if (isTerminalPasteShortcut(event)) {
++    if (
++      isTerminalPasteShortcut(event) ||
++      (this.altControls && primaryModifier && !event.altKey && resolveEventKeys(event).has("v"))
++    ) {
+       const gesture = { code: event.code, readText: "" };
+       this.pasteShortcutGesture = gesture;
+       const clipboard = this.view.navigator.clipboard;
 diff --git a/apps/web/src/themeCss.ts b/apps/web/src/themeCss.ts
 index 3fc3cd48bb965389e2d1acb0fbbf8d93abffdcab..dd69beabbfbdeb44b1c66bf6aee8758bb9e2e310 100644
 --- a/apps/web/src/themeCss.ts
