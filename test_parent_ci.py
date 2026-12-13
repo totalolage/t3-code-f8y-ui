@@ -103,6 +103,8 @@ class ParentUpdates(unittest.TestCase):
         self.assertIn("expectedHeadOid:$head", mutation[3])
         self.assertIn('path:"frontend.lock"', mutation[3])
         self.assertIn("head=" + ci.REV, mutation)
+        self.assertIn("headline=Refresh frontend parent lock for v1.2.3", mutation)
+        self.assertIn("headline:$headline", mutation[3])
         self.assertIn("repo=private/child", mutation)
         self.assertIn("content=" + base64.b64encode(self.data).decode(), mutation)
         self.assertEqual(
