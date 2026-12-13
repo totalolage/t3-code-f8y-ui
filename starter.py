@@ -470,6 +470,25 @@ class Installation:
             },
         }
 
+    def install_personal(self):
+        # A retry may find either commit, or the exact patch staged before a crash.
+        patch = str(HERE / "personal.patch")
+        target = (HERE / "personal.tree").read_text().strip()
+        require(re.fullmatch("[0-9a-f]{40}", target), "Invalid personal tree")
+        require(self.git("branch", "--show-current") == "custom", "Select custom first")
+        if self.git("rev-parse", "HEAD^{tree}") != target:
+            if not self.git("status", "--porcelain"):
+                self.git("apply", "--index", patch)
+            require(self.git("write-tree") == target, "Unexpected staged frontend tree")
+            require(not self.git("diff", "--name-only"), "Inspect unstaged frontend edits")
+            self.git(
+                "-c", "user.name=Personal frontend",
+                "-c", "user.email=frontend@example.invalid",
+                "commit", "-m", "Apply personal T3 frontend",
+            )
+        require(self.git("rev-parse", "HEAD^{tree}") == target, "Unexpected personal tree")
+        require(not self.git("status", "--porcelain"), "Inspect local frontend edits")
+
     def setup(self):
         if not self.repo.exists():
             self.repo.mkdir()
@@ -507,6 +526,7 @@ class Installation:
                     "-m",
                     "Integrate the local frontend workflow",
                 )
+            self.install_personal()
             save(
                 self.root / "baseline.json",
                 {

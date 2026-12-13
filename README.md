@@ -1,4 +1,36 @@
-# T3 Code Living Front-end
+# T3 UI
+
+My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
+
+The boilerplate supplies the updater. On first install, `starter.py` checks out the pinned T3 release, commits the updater integration, then applies `personal.patch` as a separate commit. It verifies the complete source tree against `personal.tree` before recording the baseline. Subsequent desktop updates replay the committed changes using the inherited workflow. Existing installations are never automatically overwritten by pulling this repository.
+
+## Maintaining the implementation
+
+The project clone and the generated T3 checkout have different histories. Keep the project clone at the path used to register the workflow. To follow the boilerplate, add its remote once in the project clone and merge updates after inspecting them.
+
+```sh
+git remote add upstream https://github.com/totalolage/t3-code-living-frontend.git
+git fetch upstream main
+git merge upstream/main
+```
+
+To capture new **committed** UI edits from the original v0.1.16 checkout, run these commands in the project clone with `FORK` set as below. The base is the updater integration commit, the first commit after the pinned T3 release. Check the diff for private content before pushing.
+
+```sh
+(
+  set -eu
+  src="${FORK:?Set FORK first}/source"
+  tip=$(git -C "$src" rev-parse HEAD)
+  base=$(git -C "$src" rev-list --reverse --first-parent 64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff.."$tip" | head -1)
+  test "$(git -C "$src" show -s --format=%s "$base")" = "Integrate the local frontend workflow"
+  git -C "$src" diff --no-ext-diff --no-renames --binary --full-index "$base" "$tip" > personal.patch
+  git -C "$src" rev-parse "$tip^{tree}" > personal.tree
+)
+```
+
+Verify a fresh install in a separate empty directory before committing both files. After an upstream release rebase, port changes back to the pinned source or update the bootstrap release and integration together. A patch generated against a different T3 version cannot be assumed to apply. Publishing a local build and pushing this Git repository are separate operations.
+
+## About the updater
 
 Build a personal web frontend for stock T3 Code on Linux. Register its production folder once. The existing web bootstrap checks the desktop version before loading the app. A local T3 workflow prepares a matching build before restart and activates it only when that desktop is running.
 
@@ -12,17 +44,11 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 ## Install
 
-If you cloned this project under its previous name, keep the directory in place so installed workflows can still find the helper. Update the remote from inside that clone.
-
-```sh
-git remote set-url origin https://github.com/totalolage/t3-code-living-frontend.git
-```
-
 Set `PROFILE` to the T3 home used by the running test desktop. Its `userdata` directory must contain `environment-id`. Choose a new directory for `FORK` outside the clone and the profile.
 
 ```sh
-git clone https://github.com/totalolage/t3-code-living-frontend.git
-cd t3-code-living-frontend
+git clone https://github.com/totalolage/t3-ui.git
+cd t3-ui
 
 # Use a persistent tools directory outside the project and the fork.
 export TOOLS="$HOME/.local/share/t3-frontend-tools"
