@@ -21,7 +21,7 @@ OUT = Path("output")
 UPSTREAM = "repos/pingdotgg/t3code/releases"
 REPO = os.getenv("GITHUB_REPOSITORY")
 REV = os.getenv("GITHUB_SHA")
-LOCK_PREFIX = "Refresh frontend parent lock for v"
+VALIDATION = Path("frontend.validation.json")
 TITLE = "Frontend release failed for v"
 
 
@@ -76,13 +76,21 @@ def tag(target):
 
 
 def validated_target():
-    # The lock and its validated version land atomically, even if dispatch
-    # never starts. Actions checks out the exact scheduling revision.
-    subject = subprocess.check_output(
-        ["git", "log", "-1", "--format=%s", REV], text=True
-    ).strip()
-    if subject.startswith(LOCK_PREFIX):
-        return st.release(subject.removeprefix(LOCK_PREFIX))
+    # Ignore stale or malformed optional metadata without losing normal channels.
+    lock = Path("frontend.lock")
+    if VALIDATION.is_symlink() or lock.is_symlink():
+        return None
+    try:
+        record = json.loads(VALIDATION.read_bytes())
+        if (
+            isinstance(record, dict)
+            and isinstance(record.get("target"), str)
+            and "-" not in record["target"]
+            and record.get("sha256") == checksum(lock)
+        ):
+            return st.release(record["target"])
+    except (OSError, ValueError):
+        pass
     return None
 
 
@@ -96,12 +104,12 @@ def plan():
         targets = {st.release(latest[1:])}
         if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
             targets.add(version)
+        if target := validated_target():
+            targets.add(target)
         opened = failure_issues()
         if os.environ["GITHUB_EVENT_NAME"] == "push":
             targets.update(st.release(v) for v in opened)
         elif os.environ["GITHUB_EVENT_NAME"] == "schedule":
-            if target := validated_target():
-                targets.add(target)
             # A lock commit made by Actions may have no push run or dispatch.
             # Only suppress a known failure on this exact packaging revision.
             for version, issue in opened.items():
