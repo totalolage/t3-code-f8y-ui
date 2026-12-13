@@ -65,17 +65,20 @@ def tag(target):
 def plan():
     if version := os.getenv("VERSION"):
         targets = {st.release(version)}
+        opened = failures()
     else:
         latest = json.loads(gh("api", UPSTREAM + "/latest"))["tag_name"]
         st.require(latest.startswith("v"), "Unexpected stable tag")
         targets = {st.release(latest[1:])}
         if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
             targets.add(version)
+        opened = failures()
         if os.environ["GITHUB_EVENT_NAME"] == "push":
-            targets.update(st.release(v) for v in failures())
+            targets.update(st.release(v) for v in opened)
         elif os.environ["GITHUB_EVENT_NAME"] == "schedule":
-            targets.difference_update(failures())
+            targets.difference_update(opened)
     released = published_tags()
+    print("repairs=" + json.dumps(sorted(v for v in opened if tag(v) in released)))
     print("targets=" + json.dumps(sorted(v for v in targets if tag(v) not in released)))
 
 
@@ -195,16 +198,14 @@ def close_repair(target, number):
         gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
 
 
-def reconcile():
+def reconcile(target):
     """Retry a failed close independently of the build matrix."""
     if not current_main():
         return
-    opened = failures()
-    if opened:
-        tags = published_tags()
-        for target, number in opened.items():
-            if tag(target) in tags:
-                close_repair(target, number)
+    # Re-read after acquiring the target's publication lock. Planning is advisory.
+    number = failures().get(target)
+    if number and tag(target) in published_tags():
+        close_repair(target, number)
 
 
 def excerpt(text, *, diagnostics_only=True):
@@ -378,7 +379,7 @@ def publish(target):
 
 if __name__ == "__main__":
     if sys.argv[1] == "reconcile":
-        reconcile()
+        reconcile(st.release(os.environ["TARGET"]))
     elif sys.argv[1] == "plan":
         plan()
     else:

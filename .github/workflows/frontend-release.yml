@@ -26,6 +26,7 @@ jobs:
       issues: read
     outputs:
       targets: ${{ steps.plan.outputs.targets }}
+      repairs: ${{ steps.plan.outputs.repairs }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,6 +39,15 @@ jobs:
 
   reconcile:
     needs: plan
+    if: needs.plan.outputs.repairs != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.repairs) }}
+    # Same lock as publish, including across push, schedule and manual reruns.
+    concurrency: frontend-publish-${{ matrix.target }}
+    env:
+      TARGET: ${{ matrix.target }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

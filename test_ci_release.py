@@ -38,7 +38,9 @@ class Releases(unittest.TestCase):
     def targets(self):
         with redirect_stdout(io.StringIO()) as output:
             ci.plan()
-        return json.loads(output.getvalue().removeprefix("targets="))
+        values = dict(line.split("=", 1) for line in output.getvalue().splitlines())
+        self.repairs = json.loads(values["repairs"])
+        return json.loads(values["targets"])
 
     def test_channels_retry_and_dedup(self):
         self.gh.side_effect = [
@@ -96,7 +98,7 @@ class Releases(unittest.TestCase):
 
     def test_obsolete_run_and_newer_issue_are_never_closed(self):
         self.gh.return_value = "b" * 40
-        ci.reconcile()
+        ci.reconcile("1.0.0")
         self.assertEqual(self.gh.call_count, 1)
         self.gh.side_effect = [self.issue("b" * 40), "behind"]
         ci.close_repair("1.0.0", 7)
@@ -113,10 +115,44 @@ class Releases(unittest.TestCase):
             patch.object(ci, "failures", return_value={"1.0.0": 7, "1.1.0": 8}),
             patch.object(ci, "published_tags", return_value={ci.tag("1.0.0")}),
         ):
-            ci.reconcile()
+            ci.reconcile("1.0.0")
         self.gh.assert_called_with(
             "issue", "close", "7", "--comment", f"Published {ci.tag('1.0.0')}"
         )
+
+    def test_cleanup_and_publication_share_the_same_target_lock(self):
+        workflow = (
+            Path(ci.__file__).parent / ".github/workflows/frontend-release.yml"
+        ).read_text()
+        cleanup = workflow.split("  reconcile:\n")[1].split("  build:\n")[0]
+        publish = workflow.split("  publish:\n")[1]
+        for job in (cleanup, publish):
+            self.assertIn(
+                "    concurrency: frontend-publish-${{ matrix.target }}\n", job
+            )
+            self.assertIn("TARGET: ${{ matrix.target }}", job)
+        with (
+            patch.object(ci, "failures", return_value={"1.0.0": 7, "1.1.0": 8}),
+            patch.object(ci, "published_tags", return_value={ci.tag("1.0.0")}),
+        ):
+            os.environ["VERSION"] = "1.0.0"
+            self.assertEqual(self.targets(), [])
+            self.assertEqual(self.repairs, ["1.0.0"])
+            self.gh.side_effect = [ci.REV, self.issue(ci.REV), ci.REV, ""]
+            ci.reconcile("1.0.0")
+            self.assertEqual(self.gh.call_args.args[:3], ("issue", "close", "7"))
+            # A newer publisher now owns the lock. The old issue has already closed.
+            self.gh.side_effect = None
+            self.gh.return_value = ""
+            ci.stage("check")
+            with (
+                patch.object(ci, "failures", return_value={}),
+                patch.object(ci, "REV", "b" * 40),
+                self.assertRaises(ValueError),
+            ):
+                ci.publish("1.0.0")
+            self.assertEqual(self.gh.call_args.args[:2], ("issue", "create"))
+            self.assertIn("b" * 40, self.gh.call_args.args[-1])
 
     def test_build_failure_excerpt(self):
         def fail(target):
