@@ -9,7 +9,8 @@ import tempfile
 from pathlib import Path
 
 import layers
-from starter import HERE, Installation, read, require, save
+import toolkit
+from starter import Installation, read, require, save
 
 
 def git(cwd, *args):
@@ -34,33 +35,24 @@ def scaffold(project, parent):
     (project / "frontend.yaml").write_text(
         f"extends: {parent}\npatches:\n  - patches/local.patch\n"
     )
-    layers.refresh(project)
-    for name in (
-        "starter.py",
-        "ci_release.py",
-        "author.py",
-        "distribution.py",
-        "layers.py",
-        "parent_ci.py",
-        "frontend.test.mjs",
-        "t3-frontend",
-        "LICENSE",
-        "LAYERS.md",
-        "PARENTS.md",
-        "PRIVATE.md",
-        ".gitignore",
-        ".gitattributes",
-        "workflow.ts",
-        "ipd.ts.in",
-        "test_distribution.py",
-        "test_ci_release.py",
-        "test_layers.py",
-        "test_starter.py",
-        "test_parent_ci.py",
-    ):
-        shutil.copy2(HERE / name, project / name)
-    shutil.copytree(HERE / ".github/workflows", project / ".github/workflows")
-    shutil.copy2(HERE / "LAYERS.md", project / "README.md")
+    with layers.chain(project, latest=True) as (pins, nodes):
+        save(project / "frontend.lock", pins)
+        parent_root = nodes[-2]
+        toolkit.apply(project, toolkit.files(parent_root))
+        for name in ("t3-frontend", "LICENSE", ".gitignore", ".gitattributes"):
+            shutil.copy2(layers.safe(parent_root, name), project / name)
+        workflows = project / ".github/workflows"
+        workflows.mkdir(parents=True)
+        source = (
+            "callers"
+            if not layers.manifest(parent_root)["extends"]
+            else ".github/workflows"
+        )
+        for name in ("frontend-parent.yml", "frontend-release.yml"):
+            shutil.copy2(
+                layers.safe(parent_root, source + "/" + name), workflows / name
+            )
+    shutil.copy2(project / "LAYERS.md", project / "README.md")
     (project / "patches").mkdir()
     (project / "patches/local.patch").touch()
     git(project, "init", "-b", "main")

@@ -10,6 +10,7 @@ import sys
 
 import ci_release as ci
 import layers
+import toolkit
 
 TITLE = "Frontend parent update failed"
 LOCK = Path("frontend.lock")
@@ -101,6 +102,9 @@ def plan():
     tag = json.loads(ci.gh("api", ci.UPSTREAM + "/latest"))["tag_name"]
     ci.st.require(tag.startswith("v") and "-" not in tag, "Unexpected stable tag")
     target = ci.st.release(tag[1:])
+    if target not in ci.parent_targets():
+        print(f"Waiting for parent to publish v{target} at the proposed revision.")
+        return
     if os.environ["GITHUB_EVENT_NAME"] == "schedule" and matches(
         opened, f"{target} {digest}"
     ):
@@ -130,39 +134,60 @@ def diagnostic():
     output("diagnostic", json.dumps(detail)[:2000])
 
 
+def managed_changes():
+    previous = json.loads(
+        subprocess.check_output(["git", "show", "HEAD:frontend.lock"])
+    )
+    proposed = layers.lock(Path.cwd())
+    ci.st.require(
+        previous and proposed and previous[0]["repo"] == proposed[0]["repo"],
+        "Unexpected parent change",
+    )
+    return toolkit.changes(Path.cwd(), previous[0], proposed[0])
+
+
+def validate():
+    check(candidate())
+    toolkit.apply(Path.cwd(), managed_changes())
+
+
 def commit(data, target):
-    validation = json.dumps(
+    edits = managed_changes()
+    edits["frontend.lock"] = data
+    edits["frontend.validation.json"] = json.dumps(
         {"target": target, "sha256": hashlib.sha256(data).hexdigest()}
     ).encode()
-    # Atomic comparison and paired update, even if main moves after current_main().
+    changes = {"additions": [], "deletions": []}
+    for path, content in edits.items():
+        if content is None:
+            changes["deletions"].append({"path": path})
+        else:
+            changes["additions"].append(
+                {"path": path, "contents": base64.b64encode(content).decode()}
+            )
     query = """
-    mutation($repo:String!, $head:GitObjectID!, $content:Base64String!, $validation:Base64String!) {
+    mutation($repo:String!, $head:GitObjectID!, $changes:FileChanges!) {
       createCommitOnBranch(input:{
         branch:{repositoryNameWithOwner:$repo, branchName:"main"},
         expectedHeadOid:$head,
-        message:{headline:"Refresh frontend parent lock"},
-        fileChanges:{additions:[
-          {path:"frontend.lock",contents:$content},
-          {path:"frontend.validation.json",contents:$validation}
-        ]}
+        message:{headline:"Refresh frontend parent lock and updater"},
+        fileChanges:$changes
       }) { commit { oid } }
     }
     """
     oid = ci.gh(
         "api",
         "graphql",
-        "-f",
-        "query=" + query,
-        "-f",
-        "repo=" + ci.REPO,
-        "-f",
-        "head=" + ci.REV,
-        "-f",
-        "validation=" + base64.b64encode(validation).decode(),
-        "-f",
-        "content=" + base64.b64encode(data).decode(),
+        "--input",
+        "-",
         "--jq",
         ".data.createCommitOnBranch.commit.oid",
+        payload=json.dumps(
+            {
+                "query": query,
+                "variables": {"repo": ci.REPO, "head": ci.REV, "changes": changes},
+            }
+        ),
     )
     ci.st.require(oid and oid != "null", "No parent update commit returned")
     ci.gh(
@@ -192,6 +217,8 @@ def finish():
             os.getenv("DIAGNOSTIC") or "See the failed build step.",
         )
         return
+    if target not in ci.parent_targets():
+        return
     oid = commit(data, target)
     close(opened, f"Validated on v{target} and updated frontend.lock in {oid}.")
 
@@ -199,7 +226,7 @@ def finish():
 if __name__ == "__main__":
     {
         "plan": plan,
-        "validate": lambda: check(candidate()),
+        "validate": validate,
         "diagnostic": diagnostic,
         "finish": finish,
     }[sys.argv[1]]()

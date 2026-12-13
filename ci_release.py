@@ -15,6 +15,7 @@ import tarfile
 from pathlib import Path
 
 import starter as st
+import layers
 
 ROOT = Path.cwd() / "candidate"
 OUT = Path("output")
@@ -25,8 +26,8 @@ VALIDATION = Path("frontend.validation.json")
 TITLE = "Frontend release failed for v"
 
 
-def gh(*args):
-    return subprocess.check_output(["gh", *args], text=True).strip()
+def gh(*args, payload=None):
+    return subprocess.check_output(["gh", *args], input=payload, text=True).strip()
 
 
 def pages(endpoint):
@@ -94,29 +95,70 @@ def validated_target():
     return None
 
 
+def parent_targets():
+    """Only complete, published releases for this exact direct parent qualify."""
+    root = Path.cwd()
+    parent = layers.manifest(root)["extends"]
+    pins = layers.lock(root)
+    if not parent:
+        st.require(not pins, "Unexpected root pins")
+        return None
+    st.require(pins and pins[0]["repo"] == parent, "Missing direct parent pin")
+    suffix = "-" + pins[0]["revision"]
+    versions = set()
+    for row in pages(f"repos/{parent}/releases?per_page=100"):
+        name = row["tag_name"]
+        if (
+            row["draft"]
+            or not name.startswith("frontend-v")
+            or not name.endswith(suffix)
+        ):
+            continue
+        assets = {
+            asset["name"]
+            for asset in row["assets"]
+            if asset["state"] == "uploaded" and asset["size"] > 0
+        }
+        if {"frontend.json", "frontend.tar.gz"} <= assets:
+            try:
+                versions.add(st.release(name[len("frontend-v") : -len(suffix)]))
+            except ValueError:
+                continue
+    return versions
+
+
 def plan():
+    allowed = parent_targets()
     if version := os.getenv("VERSION"):
         targets = {st.release(version)}
+        st.require(
+            allowed is None or version in allowed, "Waiting for pinned parent release"
+        )
         opened = failures()
     else:
-        latest = json.loads(gh("api", UPSTREAM + "/latest"))["tag_name"]
-        st.require(latest.startswith("v"), "Unexpected stable tag")
-        targets = {st.release(latest[1:])}
-        if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
-            targets.add(version)
+        if allowed is None:
+            latest = json.loads(gh("api", UPSTREAM + "/latest"))["tag_name"]
+            st.require(latest.startswith("v"), "Unexpected stable tag")
+            targets = {st.release(latest[1:])}
+            if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
+                targets.add(version)
+        else:
+            targets = set(allowed)
+            if not targets:
+                print("Waiting for pinned parent releases", file=sys.stderr)
         if target := validated_target():
             targets.add(target)
         opened = failure_issues()
         if os.environ["GITHUB_EVENT_NAME"] == "push":
             targets.update(st.release(v) for v in opened)
         elif os.environ["GITHUB_EVENT_NAME"] == "schedule":
-            # A lock commit made by Actions may have no push run or dispatch.
-            # Only suppress a known failure on this exact packaging revision.
             for version, issue in opened.items():
                 if failure_revision(issue) == REV:
                     targets.discard(version)
                 else:
                     targets.add(st.release(version))
+        if allowed is not None:
+            targets.intersection_update(allowed)
     released = published_tags()
     print("repairs=" + json.dumps(sorted(v for v in opened if tag(v) in released)))
     print("targets=" + json.dumps(sorted(v for v in targets if tag(v) not in released)))

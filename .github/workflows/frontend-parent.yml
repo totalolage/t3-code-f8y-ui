@@ -5,75 +5,11 @@ on:
     - cron: '9 * * * *'
   workflow_dispatch:
 
-permissions: {}
-concurrency:
-  group: frontend-parent
-  queue: max
+permissions:
+  contents: write
+  issues: write
+  actions: write
 
 jobs:
-  plan:
-    if: vars.FRONTEND_RELEASES == 'true' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
-    outputs:
-      digest: ${{ steps.plan.outputs.digest }}
-      target: ${{ steps.plan.outputs.target }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
-        run: python3 parent_ci.py plan
-
-  build:
-    needs: plan
-    if: needs.plan.outputs.digest != ''
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    permissions:
-      contents: read
-    env:
-      TARGET: ${{ needs.plan.outputs.target }}
-      LOCK_DIGEST: ${{ needs.plan.outputs.digest }}
-    outputs:
-      diagnostic: ${{ steps.failure_info.outputs.diagnostic }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: python3 parent_ci.py validate
-      - id: prepare
-        run: python3 ci_release.py prepare
-      - uses: actions/setup-node@v4
-        with:
-          node-version: ${{ steps.prepare.outputs.node }}
-      - run: python3 ci_release.py build
-      - id: failure_info
-        if: failure()
-        run: python3 parent_ci.py diagnostic
-
-  finish:
-    needs: [plan, build]
-    if: always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.digest != ''
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-      contents: write
-      issues: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - env:
-          TARGET: ${{ needs.plan.outputs.target }}
-          LOCK_DIGEST: ${{ needs.plan.outputs.digest }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          DIAGNOSTIC: ${{ needs.build.outputs.diagnostic }}
-          GH_TOKEN: ${{ github.token }}
-          IPD_LABEL: ${{ vars.FRONTEND_IPD_LABEL }}
-        run: python3 parent_ci.py finish
+  cascade:
+    uses: totalolage/t3-code-living-frontend/.github/workflows/frontend-parent.yml@main

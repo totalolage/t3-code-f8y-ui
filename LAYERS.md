@@ -84,7 +84,7 @@ then each patch from oldest ancestor to child. Only the child patch is
 captured relative to the inherited Git commit. Parent code runs during builds
 and dev and can read private project files. Review the trust boundary before
 enabling [automatic updates](PARENTS.md). To try an update locally run
-`python3 -c 'from pathlib import Path; import layers; layers.refresh(Path.cwd())'`
-in a disposable packaging clone. Tooling, Python helpers and Actions are
-copied at initialization and must be upgraded separately. A parent lock
-update only imports frontend changes.
+`python3 -c 'from pathlib import Path; import toolkit; toolkit.refresh(Path.cwd())'`
+in a disposable packaging clone. Managed tooling follows the parent lock. GitHub Actions jobs
+come from Living Front-end on each run. See [inheritance and permissions](PARENTS.md)
+before enabling automation in a private repository.

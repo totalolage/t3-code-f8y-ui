@@ -7,25 +7,44 @@ your branch rules. If direct commits are prohibited, update the lock through
 your normal review process. No personal token or access to a private parent is
 required or supported by the parent resolver.
 
-Set the first line of `frontend.yaml` to the parent's GitHub slug, for example
+Start with [the layer initializer](LAYERS.md). It installs the direct parent's
+pinned tools and creates the workflow entry points. Keep your own code in
+your declared patches. Only extend a parent that already publishes releases.
 
-```yaml
-extends: owner/frontend
-patches: []
-```
+## Desktop compatibility
 
-Keep your existing patches list if you have local changes. To prepare the initial
-lock, run this from the child checkout with Git and Python 3.11 or newer.
+Living Front-end discovers stable and nightly versions from T3. Each child
+checks the public GitHub releases of its direct parent hourly and on main
+pushes. It builds only versions with an uploaded archive and manifest under
+the exact version and pinned parent SHA. Manual requests have the same gate.
+If the parent fails, descendants wait without filing duplicate repair issues.
+A child that fails after the parent succeeded owns its own repair issue.
+Publishing one version does not prove compatibility with another.
+
+## Inherited tooling and GitHub Actions
+
+`toolkit.txt` lists parent-owned Python helpers, tests, workflow templates
+and guides. The read-only build job stages additions, replacements and
+removals and tests the resulting checkout. A conflicting local edit stops the
+update. Keep private extensions outside these files. The writer independently
+reconstructs the same changes from Git pins. To inspect an update in a
+disposable child clone, run the following and review untracked files too.
 
 ```sh
-python3 -c 'from pathlib import Path; import layers; layers.refresh(Path.cwd())'
-git diff -- frontend.yaml frontend.lock
+python3 -c 'from pathlib import Path; import toolkit; toolkit.refresh(Path.cwd())'
+git status --short
+git diff
 ```
 
-Review and commit both files. The lock pins the direct parent's main commit and
-the ancestry **that parent pinned**. A change to a grandparent reaches you only
-after your direct parent adopts it. Ordinary builds use the committed pins.
-A root frontend uses `extends: null` and an empty JSON array in `frontend.lock`.
+The child entry points call the reusable release and parent workflows on
+`totalolage/t3-code-living-frontend@main`. Shared job changes take effect on
+the next run, independently of lock updates. Only use this setup if you trust
+that repository with the child checkout and the declared write permissions.
+No additional repository secrets are inherited. Allow public reusable workflows
+in your Actions policy. The tiny local trigger files, their permission ceilings,
+the executable CLI shim and repository settings remain local. Changes to
+those entry points require a separate migration. A repository update does
+not replace installed desktop files or registered T3 dispatcher definitions.
 
 ## Automatic updates
 
@@ -34,12 +53,14 @@ failure, select **Actions → Frontend parent updates → Run workflow** on main
 The release workflow also uses `FRONTEND_RELEASES`, so disabling that variable
 stops both automations.
 
-When the lock changes, a fresh read-only runner reproduces its SHA-256 digest
+When the lock changes and that parent revision has published the latest stable
+desktop release, a fresh read-only runner reproduces the lock’s SHA-256 digest
 and runs the release preparation, tests, checks, build and verification against
 the latest stable desktop. Only follow parents you trust. Inherited code runs
 during validation and can read the child checkout, including private source.
 The write job runs the child's own resolver again, checks for the same lock,
-and commits `frontend.lock` and `frontend.validation.json` together with the original main SHA as an atomic
+and commits the managed tools, `frontend.lock` and `frontend.validation.json`
+together with the original main SHA as an atomic
 precondition. No build files transfer to the writer. If either branch moves
 during validation, the next poll can try the updated combination.
 

@@ -29,6 +29,16 @@ class ParentUpdates(unittest.TestCase):
         self.enterContext(
             patch.multiple(ci, gh=self.gh, REV="a" * 40, REPO="private/child")
         )
+        self.enterContext(
+            patch.object(ci, "parent_targets", return_value={"1.2.3", "1.2.4"})
+        )
+        self.enterContext(
+            patch.object(
+                parent,
+                "managed_changes",
+                return_value={"starter.py": b"new", "obsolete.py": None},
+            )
+        )
         self.main = ci.REV
         self.stable = "v1.2.3"
         self.data = b"new lock\n"
@@ -48,7 +58,9 @@ class ParentUpdates(unittest.TestCase):
         (root / "frontend.lock").write_bytes(self.data)
         return True
 
-    def gh(self, *args):
+    def gh(self, *args, payload=None):
+        if payload:
+            self.request = json.loads(payload)
         if args[:2] == ("api", "repos/private/child/commits/main"):
             return self.main
         if args == (
@@ -100,25 +112,25 @@ class ParentUpdates(unittest.TestCase):
         Path("frontend.lock").write_text("untrusted")
         parent.finish()
         mutation, dispatch = self.writes
-        self.assertIn("expectedHeadOid:$head", mutation[3])
-        # GitHub FileAddition.contents is a non-null Base64String scalar.
-        for name in ("content", "validation"):
-            self.assertIn(f"${name}:Base64String!", mutation[3])
-            self.assertIn(f"contents:${name}}}", mutation[3])
-        self.assertIn('path:"frontend.lock"', mutation[3])
-        self.assertIn("head=" + ci.REV, mutation)
-        self.assertIn(
-            'path:"frontend.validation.json",contents:$validation', mutation[3]
-        )
-        validation = next(
-            x.split("=", 1)[1] for x in mutation if x.startswith("validation=")
-        )
+        self.assertEqual(mutation[:4], ("api", "graphql", "--input", "-"))
+        query = self.request["query"]
+        self.assertIn("expectedHeadOid:$head", query)
+        self.assertIn("$changes:FileChanges!", query)
+        fields = self.request["variables"]
+        self.assertEqual(fields["head"], ci.REV)
+        self.assertEqual(fields["repo"], "private/child")
+        changes = fields["changes"]
+        self.assertEqual(changes["deletions"], [{"path": "obsolete.py"}])
+        files = {
+            entry["path"]: base64.b64decode(entry["contents"], validate=True)
+            for entry in changes["additions"]
+        }
+        self.assertEqual(files["starter.py"], b"new")
+        self.assertEqual(files["frontend.lock"], self.data)
         self.assertEqual(
-            json.loads(base64.b64decode(validation)),
+            json.loads(files["frontend.validation.json"]),
             {"target": "1.2.3", "sha256": hashlib.sha256(self.data).hexdigest()},
         )
-        self.assertIn("repo=private/child", mutation)
-        self.assertIn("content=" + base64.b64encode(self.data).decode(), mutation)
         self.assertEqual(
             dispatch,
             (
@@ -131,6 +143,11 @@ class ParentUpdates(unittest.TestCase):
                 "version=1.2.3",
             ),
         )
+
+    def test_wait_for_parent_without_repair_issue(self):
+        with patch.object(ci, "parent_targets", return_value={"1.2.2"}):
+            self.assertEqual(self.plan(), {})
+            self.assertFalse(self.writes)
 
     def test_races_do_not_publish(self):
         self.schedule()
@@ -209,7 +226,7 @@ class ParentUpdates(unittest.TestCase):
     def test_commit_race_cannot_dispatch_or_close(self):
         self.schedule()
 
-        def race(*args):
+        def race(*args, **kwargs):
             if args[:2] == ("api", "graphql"):
                 raise RuntimeError("expectedHeadOid mismatch")
             return self.gh(*args)

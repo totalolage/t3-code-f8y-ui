@@ -1,4 +1,6 @@
 import os
+import shutil
+import toolkit
 import subprocess
 import tempfile
 import unittest
@@ -48,6 +50,14 @@ class Layers(unittest.TestCase):
         (self.root / "frontend.yaml").write_text("extends: null\npatches: []\n")
         (self.root / "frontend.lock").write_text("[]")
         self.addition(self.root / "integration.patch", "stock", "integration")
+        toolkit.apply(self.root, toolkit.files(st.HERE))
+        for name in ("t3-frontend", "LICENSE", ".gitignore", ".gitattributes"):
+            shutil.copy2(st.HERE / name, self.root / name)
+        callers = st.HERE / "callers"
+        shutil.copytree(
+            callers if callers.exists() else st.HERE / ".github/workflows",
+            self.root / "callers",
+        )
         commit(self.root)
 
         def local(repo, ref, dest):
@@ -134,6 +144,26 @@ class Layers(unittest.TestCase):
             author.dev(self.work, 5733)
             self.assertEqual(git(self.work, "rev-parse", "HEAD"), new)
             self.assertTrue(runner.run.called)
+
+    def test_toolkit_moves_one_validated_layer_at_a_time(self):
+        for project in (self.personal, self.work):
+            caller = (project / ".github/workflows/frontend-release.yml").read_text()
+            self.assertIn(
+                "uses: totalolage/t3-code-living-frontend/.github/workflows/frontend-release.yml@main",
+                caller,
+            )
+        old = (self.work / "workflow.ts").read_bytes()
+        (self.root / "workflow.ts").write_bytes(old + b"// new upstream tool")
+        commit(self.root)
+        self.assertFalse(toolkit.refresh(self.work))
+        self.assertTrue(toolkit.refresh(self.personal))
+        self.assertEqual((self.work / "workflow.ts").read_bytes(), old)
+        commit(self.personal)
+        self.assertTrue(toolkit.refresh(self.work))
+        self.assertEqual(
+            (self.work / "workflow.ts").read_bytes(), old + b"// new upstream tool"
+        )
+        self.assertEqual((self.work / "patches/local.patch").read_bytes(), b"")
 
     def test_conflict_keeps_previous_checkout(self):
         app = author.materialize(self.work)
