@@ -165,26 +165,54 @@ def package(dist, target, base):
     )
 
 
+def current_main():
+    return gh("api", f"repos/{REPO}/commits/main", "--jq", ".sha") == REV
+
+
+def close_repair(target, number):
+    # A successful repair can supersede an ancestor's failure, never a later one.
+    issue = json.loads(gh("api", f"repos/{REPO}/issues/{number}"))
+    if (
+        issue["state"] != "open"
+        or issue["title"] != TITLE + target
+        or issue["user"]["login"] != "github-actions[bot]"
+    ):
+        return
+    match = re.match(
+        r"Failed during [*]{2}[a-z]+[*]{2} at `([a-f0-9]{40})`[.]",
+        issue.get("body") or "",
+    )
+    if not match:
+        return
+    failed = match[1]
+    if (
+        failed != REV
+        and gh("api", f"repos/{REPO}/compare/{failed}...{REV}", "--jq", ".status")
+        != "ahead"
+    ):
+        return
+    if current_main():
+        gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
+
+
 def reconcile():
     """Retry a failed close independently of the build matrix."""
+    if not current_main():
+        return
     opened = failures()
     if opened:
         tags = published_tags()
         for target, number in opened.items():
             if tag(target) in tags:
-                gh(
-                    "issue",
-                    "close",
-                    str(number),
-                    "--comment",
-                    f"Published {tag(target)}",
-                )
+                close_repair(target, number)
 
 
-def excerpt(text):
+def excerpt(text, *, diagnostics_only=True):
     lines = []
     for line in re.sub(r"\x1b\[[0-9;]*m", "", text).splitlines():
-        if not re.search(r"error|fail|TS\d{4}|exception|warning|^\s*[×x] ", line, re.I):
+        if diagnostics_only and not re.search(
+            r"error|fail|TS\d{4}|exception|warning|^\s*[×x] ", line, re.I
+        ):
             continue
         if re.search(
             r"token|secret|password|authorization|bearer|private.key|gh[pousr]_|github_pat_|https?://",
@@ -208,13 +236,15 @@ def build(target):
                 stream.flush()
                 log.seek(max(0, log.tell() - 32768))
                 tail = log.read().decode("utf-8", errors="replace")
-                print(excerpt(tail), file=sys.__stderr__)
+                summary = excerpt(str(error), diagnostics_only=False).splitlines()
+                reason = type(error).__name__ + (": " + summary[0] if summary else "")
+                detail = (excerpt(tail) + "\n" + reason).strip()
+                print(detail, file=sys.__stderr__)
                 status = OUT / "status.json"
                 if status.exists():
                     st.save(
                         status,
-                        st.read(status)
-                        | {"diagnostic": excerpt(tail + "\n" + str(error))},
+                        st.read(status) | {"diagnostic": detail},
                     )
                 raise
             finally:
@@ -266,7 +296,9 @@ def report(target, number, status):
     ]
     run = f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
     body = f"Failed during **{phase}** at `{REV}`. [Diagnostics]({run})\n\n"
-    if detail := excerpt(str(status.get("diagnostic", ""))[:2000]):
+    if detail := excerpt(
+        str(status.get("diagnostic", ""))[:2000], diagnostics_only=False
+    ):
         body += f"Build diagnostics (untrusted output)\n\n```text\n{detail}\n```\n\n"
     if paths:
         body += "Conflicting files\n\n" + "".join(f"- `{p}`\n" for p in paths)
@@ -287,7 +319,7 @@ def publish(target):
     number = failures().get(target)
     if tag(target) in published_tags():
         if number:
-            gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
+            close_repair(target, number)
         return
     status = {"stage": "artifact"}
     try:
@@ -341,7 +373,7 @@ def publish(target):
         report(target, number, status)
         raise
     if number:
-        gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
+        close_repair(target, number)
 
 
 if __name__ == "__main__":
@@ -350,10 +382,7 @@ if __name__ == "__main__":
     elif sys.argv[1] == "plan":
         plan()
     else:
-        if (
-            sys.argv[1] == "publish"
-            and gh("api", f"repos/{REPO}/commits/main", "--jq", ".sha") != REV
-        ):
+        if sys.argv[1] == "publish" and not current_main():
             sys.exit("Main advanced. Discarding obsolete build.")
         {"prepare": prepare, "build": build, "publish": publish}[sys.argv[1]](
             st.release(os.environ["TARGET"])
