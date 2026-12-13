@@ -4899,7 +4899,7 @@ index 0000000000000000000000000000000000000000..61cd55acbe4979f2b91423f4b359862d
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
-index eac5193f0f7fe1a370b43f56eda043decf930605..c0ea3c1b3f58d6568b304da413d13d73f75c5872 100644
+index eac5193f0f7fe1a370b43f56eda043decf930605..1aa71f49a6d264a9ee47e2219bc6a0de9591b3c1 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -4988,7 +4988,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..c0ea3c1b3f58d6568b304da413d13d73
      await using screen = await render(
        <WorkflowInbox
          environmentId={environmentId}
-@@ -228,30 +261,99 @@ describe("WorkflowInbox", () => {
+@@ -228,30 +261,147 @@ describe("WorkflowInbox", () => {
      );
      await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
  
@@ -5108,9 +5108,57 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..c0ea3c1b3f58d6568b304da413d13d73
 +  );
 +  await screen.getByRole("button", { name: "Open the file" }).click();
 +  expect(open).toHaveBeenCalledWith(remote);
++});
++
++it("leaves an empty filter, closes the linked item, then returns to chat on separate Escapes", async () => {
++  setup();
++  await using _ = await desktop();
++  returnToChat.mockClear();
++  const closeLinked = vi.fn();
++  const reference = {
++    kind: "issue",
++    key: "bug",
++    address: { tracker: "linear", projectId: "test-project", scope: "tracker", key: "bug" },
++    title: "Test issue",
++    url: null,
++  };
++  state.snapshot = { workflows: [], runs: [run("a", "Tracked work")], questions: [] };
++  state.references.a = [reference];
++  const inbox = (linked: boolean) => (
++    <WorkflowInbox
++      environmentId={environmentId}
++      scope="all"
++      selectedRunId="a"
++      runOpen={false}
++      onOpenRunDetail={vi.fn()}
++      onCloseRunDetail={vi.fn()}
++      onOpenRun={vi.fn()}
++      shownTab={linked ? { kind: "issue", key: "bug" } : null}
++      onOpenReference={vi.fn()}
++      onCloseLinked={closeLinked}
++      onOpenThread={vi.fn()}
++      onOpenDefinitions={vi.fn()}
++    />
++  );
++  await using screen = await render(inbox(true));
++  await expect.element(screen.getByRole("region", { name: "Linked item" })).toBeVisible();
++  const filter = screen.getByRole("searchbox", { name: "Filter runs" });
++  await filter.fill("no-such-run");
++  await expect.element(screen.getByText("No run matches the filter.")).toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  expect(document.activeElement).toBe(
++    screen.getByRole("region", { name: "Workflow runs" }).element(),
++  );
++  expect(closeLinked).not.toHaveBeenCalled();
++  await userEvent.keyboard("{Escape}");
++  expect(closeLinked).toHaveBeenCalledOnce();
++  expect(returnToChat).not.toHaveBeenCalled();
++  await screen.rerender(inbox(false));
++  await userEvent.keyboard("{Escape}");
++  expect(returnToChat).toHaveBeenCalledOnce();
  });
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
-index 0f19cd223321b9ca23f99a6cc9148d4675defba0..8706297c740fc081ef34a22e4d0f19b8161a7516 100644
+index 0f19cd223321b9ca23f99a6cc9148d4675defba0..37ee94a627ad13ddd50bcd511fda0f08ecbabb20 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
 @@ -1,11 +1,7 @@
@@ -5502,6 +5550,15 @@ index 0f19cd223321b9ca23f99a6cc9148d4675defba0..8706297c740fc081ef34a22e4d0f19b8
    /** Whether letters typed at `target` are its own: text entry, type-ahead, a widget's keys. */
    const takesLetters = (target: Element) => {
      if (isEditable(target)) return true;
+@@ -487,7 +448,7 @@ export function WorkflowInbox({
+     if (viewerBox.current?.contains(target) || runBox.current?.contains(target)) {
+       return takesLetters(target) ? "viewer-widget" : "viewer-control";
+     }
+-    if (target === listbox.current) return "list";
++    if (target === listbox.current || target === listSection.current) return "list";
+     if (root.current?.contains(target)) {
+       if (isEditable(target)) return "field";
+       return takesLetters(target) ? "widget" : "control";
 @@ -496,7 +457,7 @@ export function WorkflowInbox({
        ? "page"
        : "outside";
