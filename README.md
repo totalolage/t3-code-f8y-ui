@@ -4,15 +4,19 @@ Build a personal web frontend for stock T3 Code on Linux. Register its productio
 
 This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
+## Extend an existing frontend
+
+See [Layers](LAYERS.md) to start a new implementation, edit it and publish just your changes. [Parent updates](PARENTS.md) explains automatic validation and repair. [Private subscriptions](PRIVATE.md) covers work repositories.
+
 ## GitHub Releases mode
 
-For a public implementation, enable Actions and Issues on the implementation repository and set its Actions variable `FRONTEND_RELEASES=true`. Leave it unset on the template. The workflow runs on pushes to main, hourly and manually on main (bare desktop version). It discovers the stable release and newest nightly in the latest 100 T3 releases. Each clean runner reconstructs your **committed** patch series, rebases it onto that tag, checks the source, builds with release-specific tools and verifies the output. Local edits never reach CI until packaged and pushed.
+For an implementation, enable Actions and Issues on the implementation repository and set its Actions variable `FRONTEND_RELEASES=true`. Leave it unset on the template. The workflow runs on pushes to main, hourly and manually on main (bare desktop version). It discovers the stable release and newest nightly in the latest 100 T3 releases. Each clean runner reconstructs your **committed** patch series, rebases it onto that tag, checks the source, builds with release-specific tools and verifies the output. Local edits never reach CI until packaged and pushed.
 
 Only the publisher gets write permissions. A successful build creates `frontend-v<VERSION>-<FULL_PACKAGING_SHA>` with `frontend.tar.gz` and `frontend.json`. Failed builds open or update a bot issue per version. Scheduled builds skip those versions until a push to main or manual retry. A successful retry closes the issue. If available, create the label `frontend-repair` first and set `FRONTEND_IPD_LABEL=frontend-repair`. Install a locally populated copy of `ipd.ts.in` on your T3 dispatcher host with the pinned dispatcher file URL, repository slug and numeric IDs, unique workflow name and absolute registered project root. Use a host with GitHub access. The pool admits Actions-authored issues with this label and requests a reviewed repair PR. Merge separately.
 
 ### Install prebuilt files
 
-Use Linux with renameat2, Python 3.11+, a running stock T3 desktop and enabled Labs workflows and webhooks as below. Keep this helper directory in place. No local T3 checkout, Node installation, build or listening preview service is required. Only subscribe to a trusted public repository. Checksums detect damage but cannot protect against a malicious publisher with write access to that repository.
+Use Linux with renameat2, Python 3.11+, a running stock T3 desktop and enabled Labs workflows and webhooks as below. Keep this helper directory in place. No local T3 checkout, Node installation, build or listening preview service is required. Only subscribe to a trusted repository. Checksums detect damage but cannot protect against a malicious publisher with write access to that repository.
 
 ```sh
 export PROFILE="$HOME/.t3"

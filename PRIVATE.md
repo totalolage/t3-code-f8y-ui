@@ -1,0 +1,28 @@
+# Private GitHub releases
+
+Install GitHub CLI and sign in with `gh auth login --hostname github.com` as the desktop user. The active account needs read access to the trusted publisher’s repository. Follow the README subscription steps with the private flag.
+
+```sh
+python3 starter.py "$FORK" subscribe "$PROFILE" OWNER/REPO --private
+# For an existing installation instead
+python3 starter.py "$FORK" releases OWNER/REPO --private
+```
+
+Configuration records the path to `gh`. The CLI uses its saved login for release metadata and assets. Token environment overrides are ignored. Preparation needs access to the login, including an unlocked keyring if used. A prepared build can activate offline. Checksums cannot protect against a malicious publisher.
+
+Run `releases OWNER/REPO` without the flag to resume anonymous downloads, or `releases off` on a source installation to resume local builds.
+
+For a new subscription on Linux, enable Labs workflows and webhooks, keep
+the helper clone installed and run these commands while T3 is running.
+
+```sh
+export PROFILE="$HOME/.t3"
+export FORK="$HOME/.local/share/t3-work-frontend"
+python3 starter.py "$FORK" subscribe "$PROFILE" OWNER/REPO --private
+python3 starter.py "$FORK" workflow "$PROFILE/workflows"
+python3 starter.py "$FORK" publish
+```
+
+Choose the printed live directory in T3. Use a separate profile if another
+frontend already owns the frontend-v1 workflow. Restore the bundled frontend
+from the View menu for recovery.

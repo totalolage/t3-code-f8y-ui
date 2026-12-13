@@ -1,9 +1,12 @@
-"""Public GitHub Releases transport for the local frontend workflow."""
+"""GitHub Releases transport for the local frontend workflow."""
 
 import hashlib
 import json
+import os
 import re
+import select
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import urllib.request
@@ -31,6 +34,63 @@ def repository(name):
     return name
 
 
+def release_config(repo, *options):
+    require(options in ((), ("--private",)), "Expected OWNER/REPO [--private]")
+    config = {"distribution": repository(repo)}
+    if options:
+        gh = shutil.which("gh")
+        require(gh, "Install GitHub CLI and run gh auth login for github.com")
+        config["private_gh"] = str(Path(gh).absolute())
+    return config
+
+
+def private_fetch(gh, endpoint, limit, destination, *, binary=False):
+    # Let gh handle login and redirects. Never capture diagnostics or inherit
+    # token overrides from the workflow environment.
+    env = {
+        key: os.environ[key]
+        for key in (
+            "HOME",
+            "XDG_CONFIG_HOME",
+            "GH_CONFIG_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "XDG_RUNTIME_DIR",
+        )
+        if key in os.environ
+    }
+    env.update(GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+    args = [gh, "api", "--hostname", "github.com", endpoint]
+    if binary:
+        args.extend(["-H", "Accept: application/octet-stream"])
+    with (
+        destination.open("wb") as out,
+        subprocess.Popen(
+            args,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as proc,
+    ):
+        try:
+            while True:
+                ready, _, _ = select.select([proc.stdout], [], [], 30)
+                require(ready, "GitHub CLI download timed out")
+                chunk = os.read(proc.stdout.fileno(), min(limit + 1, 128 << 10))
+                if not chunk:
+                    break
+                limit -= len(chunk)
+                require(limit >= 0, "Download exceeds size limit")
+                out.write(chunk)
+            require(
+                proc.wait(timeout=30) == 0,
+                "GitHub CLI download failed. Check gh auth status and repository access",
+            )
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
 def fetch(url, limit, destination):
     req = urllib.request.Request(url, headers={"User-Agent": "living-frontend"})
     with urllib.request.urlopen(req, timeout=30) as response:
@@ -42,15 +102,15 @@ def fetch(url, limit, destination):
                 out.write(chunk)
 
 
-def latest(repo, target, scratch):
+def latest(repo, target, scratch, gh):
     prefix = f"frontend-v{target}-"
     listing = scratch / "releases.json"
     for page in range(1, 11):
-        fetch(
-            f"https://api.github.com/repos/{repo}/releases?per_page=100&page={page}",
-            16 << 20,
-            listing,
-        )
+        endpoint = f"repos/{repo}/releases?per_page=100&page={page}"
+        if gh:
+            private_fetch(gh, endpoint, 16 << 20, listing)
+        else:
+            fetch(f"https://api.github.com/{endpoint}", 16 << 20, listing)
         rows = read(listing)
         for row in rows:
             tag = row["tag_name"]
@@ -59,7 +119,7 @@ def latest(repo, target, scratch):
                 and tag.startswith(prefix)
                 and re.fullmatch("[a-f0-9]{40}", tag[len(prefix) :])
             ):
-                return tag[len(prefix) :]
+                return tag[len(prefix) :], row
         if len(rows) < 100:
             break
     raise ValueError(f"No published frontend for {target} in {repo}")
@@ -100,16 +160,28 @@ def unpack(archive, dist):
                     shutil.copyfileobj(src, out)
 
 
-def download(root, repo, target):
+def download(root, repo, target, gh=None):
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         scratch = Path(tmp)
-        rev = latest(repo, target, scratch)
+        rev, release = latest(repo, target, scratch, gh)
         tag = f"frontend-v{target}-{rev}"
         key = hashlib.sha256(f"{repo}/{tag}".encode()).hexdigest()
         tree = root / ("release-" + key)
-        url = f"https://github.com/{repo}/releases/download/{tag}/"
+
+        def asset(path, limit):
+            if not gh:
+                url = f"https://github.com/{repo}/releases/download/{tag}/{path.name}"
+                return fetch(url, limit, path)
+            ids = [a["id"] for a in release.get("assets", []) if a["name"] == path.name]
+            require(
+                len(ids) == 1 and type(ids[0]) is int and ids[0] > 0,
+                f"Missing or invalid release asset {path.name}",
+            )
+            endpoint = f"repos/{repo}/releases/assets/{ids[0]}"
+            private_fetch(gh, endpoint, limit, path, binary=True)
+
         manifest = scratch / "frontend.json"
-        fetch(url + manifest.name, 16384, manifest)
+        asset(manifest, 16384)
         m = read(manifest)
         require(
             m["repo"] == repo
@@ -125,7 +197,7 @@ def download(root, repo, target):
             valid = False
         if not valid:
             archive = scratch / "frontend.tar.gz"
-            fetch(url + archive.name, 128 << 20, archive)
+            asset(archive, 128 << 20)
             with archive.open("rb") as stream:
                 require(
                     hashlib.file_digest(stream, "sha256").hexdigest() == m["sha256"],
@@ -155,19 +227,22 @@ def download(root, repo, target):
 def step(install, phase, req, guard):
     root = install.root
     repo = repository(install.config["distribution"])
+    gh = install.config.get("private_gh")
     target = req["target"]
-    fingerprint = hashlib.sha256(
-        json.dumps([repo, target, req["generation"]]).encode()
-    ).hexdigest()
+    identity = [repo, target, req["generation"]]
+    if gh:
+        identity.append("private")
+    fingerprint = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
     pin = root / ("prepared-" + fingerprint)
     intent = root / ("preparing-" + fingerprint)
     request = root / ("run-" + req["id"])
     if phase == "resolve" and not request.exists():
         if req["action"] == "prepare":
             save(intent, req["id"])
-            job = download(root, repo, target)
+        if req["action"] == "activate" and pin.exists():
+            job = read(pin)
         else:
-            job = read(pin) if pin.exists() else download(root, repo, target)
+            job = download(root, repo, target, gh)
         save(request, dict(request=req, job=job, done=[]))
     state = read(request)
     job = state["job"]

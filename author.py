@@ -1,0 +1,230 @@
+"""Work only on the last layer of a pinned implementation."""
+
+import argparse
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+import layers
+from starter import HERE, Installation, read, require, save
+
+
+def git(cwd, *args):
+    return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+
+def init(project, parent):
+    layers.slug(parent)
+    require(
+        not project.exists() or not any(project.iterdir()), "Choose an empty directory"
+    )
+    project.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=project.parent) as tmp:
+        staged = Path(tmp) / "implementation"
+        staged.mkdir()
+        scaffold(staged, parent)
+        staged.rename(project)
+    print("New implementation:", project)
+
+
+def scaffold(project, parent):
+    (project / "frontend.yaml").write_text(
+        f"extends: {parent}\npatches:\n  - patches/local.patch\n"
+    )
+    layers.refresh(project)
+    for name in (
+        "starter.py",
+        "ci_release.py",
+        "author.py",
+        "distribution.py",
+        "layers.py",
+        "parent_ci.py",
+        "frontend.test.mjs",
+        "t3-frontend",
+        "LICENSE",
+        "LAYERS.md",
+        "PARENTS.md",
+        "PRIVATE.md",
+        ".gitignore",
+        ".gitattributes",
+        "workflow.ts",
+        "ipd.ts.in",
+        "test_distribution.py",
+        "test_ci_release.py",
+        "test_layers.py",
+        "test_starter.py",
+        "test_parent_ci.py",
+    ):
+        shutil.copy2(HERE / name, project / name)
+    shutil.copytree(HERE / ".github/workflows", project / ".github/workflows")
+    shutil.copy2(HERE / "LAYERS.md", project / "README.md")
+    (project / "patches").mkdir()
+    (project / "patches/local.patch").touch()
+    git(project, "init", "-b", "main")
+    git(project, "add", ".")
+    git(project, "commit", "-m", f"Extend {parent}")
+
+
+def workspace(project):
+    slug = hashlib.sha256(os.fsencode(project)).hexdigest()[:16]
+    return (
+        Path.home()
+        / ".local/share/t3-frontend-layers"
+        / slug
+        / layers.fingerprint(project)
+    )
+
+
+def materialize(project):
+    root = workspace(project)
+    root.mkdir(parents=True, exist_ok=True)
+    save(
+        root / "config.json",
+        dict(home=str(root), path=os.environ["PATH"], git="git"),
+    )
+    app = Installation(root)
+    app.setup(project)
+    return app
+
+
+def dev(project, port):
+    if (
+        "origin" in git(project, "remote").splitlines()
+        and git(project, "branch", "--show-current") == "main"
+    ):
+        require(
+            not git(project, "status", "--porcelain"),
+            "Commit packaging edits before pulling",
+        )
+        git(project, "fetch", "origin", "main")
+        if git(project, "rev-parse", "FETCH_HEAD") != git(project, "rev-parse", "HEAD"):
+            root = workspace(project)
+            if (root / "baseline.json").exists():
+                patch, data = capture(project, root)
+                require(
+                    data == patch.read_bytes()
+                    or (
+                        git(root / "source", "rev-parse", "HEAD")
+                        == read(root / "baseline.json")["tip"]
+                        and not git(root / "source", "status", "--porcelain")
+                    ),
+                    "Unpublished edits. Run ./t3-frontend capture before integrating origin/main.",
+                )
+            git(project, "merge", "--ff-only", "FETCH_HEAD")
+    app = materialize(project)
+    local_bin = app.repo / "node_modules/.bin"
+    if not (local_bin / "vp").is_file():
+        subprocess.run(["vp", "i"], cwd=app.repo, check=True, env=app.env)
+    print(f"Editing {app.repo} at http://127.0.0.1:{port}", flush=True)
+    subprocess.run(
+        [local_bin / "vp", "dev"],
+        cwd=app.repo / "apps/web",
+        check=True,
+        env={
+            **app.env,
+            "HOST": "127.0.0.1",
+            "PORT": str(port),
+            "T3CODE_WEB_SOURCEMAP": "false",
+            "PATH": str(local_bin) + os.pathsep + app.env["PATH"],
+        },
+    )
+
+
+def capture(project, root):
+    files = layers.manifest(project)["patches"]
+    require(len(files) == 1, "Capture requires exactly one local patch")
+    baseline = read(root / "baseline.json")
+    require(
+        baseline["fingerprint"] == layers.fingerprint(project),
+        "Layer changed. Reconcile your work with the new checkout first.",
+    )
+    src = root / "source"
+    git(src, "merge-base", "--is-ancestor", baseline["tip"], "HEAD")
+    require(
+        not git(src, "ls-files", "--others", "--exclude-standard"),
+        "Stage new UI files explicitly with git add",
+    )
+    require(not git(src, "ls-files", "-u"), "Resolve conflicts first")
+    with tempfile.TemporaryDirectory() as tmp:
+
+        def index(*args):
+            return subprocess.check_output(
+                ["git", *args],
+                cwd=src,
+                env=dict(os.environ, GIT_INDEX_FILE=str(Path(tmp) / "index")),
+            )
+
+        # Include committed changes, staged additions, and tracked worktree edits.
+        index("read-tree", git(src, "write-tree"))
+        index("add", "-u")
+        base = baseline["inherited"]
+        data = index(
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-renames",
+            "--binary",
+            "--full-index",
+            base,
+        )
+        tree = index("write-tree")
+        file = Path(tmp) / "check.patch"
+        file.write_bytes(data)
+        index("read-tree", base)
+        if data:
+            index("apply", "--cached", file)
+        require(index("write-tree") == tree, "Captured patch failed replay")
+    return layers.safe(project, files[0]), data
+
+
+def publish(project, root, message):
+    require(git(project, "branch", "--show-current") == "main", "Select main")
+    require(
+        not git(project, "status", "--porcelain"),
+        "Commit or stash packaging edits first",
+    )
+    require(
+        git(project, "ls-remote", "origin", "refs/heads/main").split()[0]
+        == git(project, "rev-parse", "HEAD"),
+        "Remote differs. Reconcile packaging changes before publishing.",
+    )
+    patch, data = capture(project, root)
+    require(data != patch.read_bytes(), "No layer changes to publish")
+    patch.write_bytes(data)
+    git(project, "commit", "--only", "-m", message, "--", str(patch))
+    git(project, "push", "origin", "HEAD:refs/heads/main")
+    print("Published layer", git(project, "rev-parse", "HEAD"))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="action", required=True)
+    create = sub.add_parser("init")
+    create.add_argument("destination", type=Path)
+    create.add_argument("--extends", required=True)
+    sub.add_parser("dev").add_argument("--port", default=5733, type=int)
+    sub.add_parser("source")
+    sub.add_parser("capture")
+    sub.add_parser("publish").add_argument(
+        "-m", "--message", default="Update frontend customizations"
+    )
+    args = parser.parse_args()
+    project = Path.cwd()
+    if args.action == "init":
+        init(args.destination.resolve(), args.extends)
+    elif args.action == "dev":
+        dev(project, args.port)
+    elif args.action == "capture":
+        require(
+            not git(project, "status", "--porcelain"), "Commit packaging edits first"
+        )
+        patch, data = capture(project, workspace(project))
+        patch.write_bytes(data)
+        print("Review and commit", patch)
+    elif args.action == "source":
+        print(workspace(project) / "source")
+    else:
+        publish(project, workspace(project), args.message)

@@ -56,7 +56,7 @@ function renderer({ currentVersion = "1.0.0", downloaded = "1.0.1", host = "here
       }
     },
   });
-  const load = file => stripTypeScriptTypes(readFileSync(new URL("./frontend/"+file+".ts",import.meta.url),"utf8"))
+  const load = file => stripTypeScriptTypes(readFileSync(process.env.FRONTEND_TEST_SRC ? process.env.FRONTEND_TEST_SRC+"/"+file+".ts" : new URL("./frontend/"+file+".ts",import.meta.url),"utf8"))
     .replace(/^import .*$/gm,"").replaceAll("export ","")
     .replaceAll("import.meta.env.APP_VERSION",'"1.0.0"').replaceAll("import.meta.env.PROD","true")
     .replaceAll('import("./forkRun")',"Promise.resolve(rpc)");

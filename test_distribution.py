@@ -132,3 +132,103 @@ class Distribution(unittest.TestCase):
                 tar.addfile(info)
             with self.assertRaises(ValueError):
                 transport.unpack(path, self.out / str(i))
+
+    def fake_gh(self):
+        gh = self.out / "gh"
+        gh.write_text("""#!/usr/bin/python3
+import os, sys
+from pathlib import Path
+out = Path(__file__).parent
+assert not {"GH_TOKEN", "GITHUB_TOKEN", "GH_DEBUG"} & os.environ.keys()
+assert sys.argv[1:4] == ["api", "--hostname", "github.com"]
+endpoint = sys.argv[4]
+with (out / "calls").open("a") as log:
+    print(endpoint, file=log)
+if (out / "fail").exists():
+    print("private diagnostic", file=sys.stderr)
+    print("private response")
+    sys.exit(1)
+if endpoint == "repos/owner/project/releases?per_page=100&page=1":
+    assert len(sys.argv) == 5
+    name = "listing"
+else:
+    assert sys.argv[5:] == ["-H", "Accept: application/octet-stream"]
+    name = {"repos/owner/project/releases/assets/10": "frontend.json",
+            "repos/owner/project/releases/assets/11": "frontend.tar.gz"}[endpoint]
+sys.stdout.buffer.write((out / name).read_bytes())
+""")
+        gh.chmod(0o700)
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                PATH=str(self.out),
+                GH_TOKEN="ignored-token",
+                GITHUB_TOKEN="ignored-token",
+                GH_DEBUG="api",
+            )
+        )
+        st.save(
+            self.out / "listing",
+            [
+                dict(
+                    tag_name=ci.tag(self.target),
+                    draft=False,
+                    assets=[
+                        dict(name="frontend.json", id=10),
+                        dict(name="frontend.tar.gz", id=11),
+                    ],
+                )
+            ],
+        )
+        return gh
+
+    def test_private_subscribe_and_offline_activation(self):
+        gh = self.fake_gh()
+        self.root = self.root.parent / "private-install"
+        st.main(self.root, "subscribe", self.root.parent, self.repo, "--private")
+        self.install = st.Installation(self.root)
+        self.assertNotIn("ignored-token", (self.root / "config.json").read_text())
+        self.assertNotIn("GH_TOKEN", self.install.env)
+        receipt = self.run_steps("prepare", self.target)
+        self.assertEqual(receipt["digest"], st.digest(self.dist))
+        gh.unlink()
+        self.install.local("publish")
+        self.assertEqual(self.install.live_marker()["target"], self.target)
+        self.fetch.assert_not_called()
+
+    def test_private_failures_and_return_to_public(self):
+        self.fake_gh()
+        st.main(self.root, "releases", self.repo, "--private")
+        self.install = st.Installation(self.root)
+        (self.out / "fail").touch()
+        with self.assertRaisesRegex(ValueError, "GitHub CLI download failed") as err:
+            self.run_steps("prepare", self.target)
+        self.assertNotIn("private", str(err.exception))
+        (self.out / "fail").unlink()
+        (self.out / "frontend.tar.gz").write_bytes(b"corrupt")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.run_steps("prepare", self.target)
+        (self.out / "frontend.json").write_bytes(b"x" * 16385)
+        with self.assertRaisesRegex(ValueError, "size limit"):
+            self.run_steps("prepare", self.target)
+        listing = self.out / "listing"
+        rows = st.read(listing)
+        rows[0]["assets"][0]["id"] = "../other"
+        st.save(listing, rows)
+        with self.assertRaisesRegex(ValueError, "invalid release asset"):
+            self.run_steps("prepare", self.target)
+        self.fetch.assert_not_called()
+        self.package(self.target)
+        st.main(self.root, "releases", self.repo)
+        self.install = st.Installation(self.root)
+        self.assertNotIn("private_gh", self.install.config)
+        self.install.local("publish")
+        self.fetch.assert_called()
+
+    def test_invalid_options_and_missing_gh_preserve_config(self):
+        with patch.dict(os.environ, PATH=str(self.out)):
+            with self.assertRaisesRegex(ValueError, "Install GitHub CLI"):
+                st.main(self.root, "releases", self.repo, "--private")
+            with self.assertRaises(ValueError):
+                st.main(self.root, "releases", self.repo, "--privat")
+        self.assertEqual(st.read(self.root / "config.json"), self.install.config)
