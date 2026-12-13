@@ -76,6 +76,7 @@ class Releases(unittest.TestCase):
                     [
                         dict(
                             title=ci.TITLE + "1.2.3",
+                            body=f"Failed during **build** at `{ci.REV}`.",
                             user=dict(login="github-actions[bot]"),
                             number=7,
                         )
@@ -85,6 +86,18 @@ class Releases(unittest.TestCase):
             "[]",
         ]
         self.assertEqual(self.targets(), [])
+
+    def test_schedule_recovers_lock_commit_after_failed_dispatch(self):
+        os.environ["GITHUB_EVENT_NAME"] = "schedule"
+        issue = json.loads(self.issue("b" * 40)) | {"number": 7}
+        for stable in ("v1.0.0", "v1.0.1"):
+            self.gh.side_effect = [
+                json.dumps({"tag_name": stable}),
+                "[]",
+                json.dumps([[issue]]),
+                "[]",
+            ]
+            self.assertIn("1.0.0", self.targets())
 
     def issue(self, revision):
         return json.dumps(

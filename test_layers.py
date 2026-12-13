@@ -3,7 +3,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import author
 import layers
@@ -102,6 +102,30 @@ class Layers(unittest.TestCase):
         self.assertEqual((new.repo / "extension").read_text(), "work\n")
         self.assertEqual(new.git("rev-list", "--count", st.PIN + "..HEAD"), "3")
         self.assertFalse(layers.refresh(self.work))
+
+    def test_dev_empty_layer_advances_only_when_clean(self):
+        (self.work / "frontend.yaml").write_text(
+            "extends: fixture/personal\npatches: []\n"
+        )
+        old = commit(self.work)
+        checkout = author.materialize(self.work)
+        other = self.home / "other"
+        git(self.home, "clone", "-q", str(self.work), str(other))
+        (other / "readme").write_text("updated")
+        new = commit(other)
+        git(self.remote, "fetch", str(other), "main:main")
+        runner = Mock(wraps=subprocess)
+        runner.run = Mock()
+        with patch.object(author, "subprocess", runner):
+            (checkout.repo / "stock").write_text("local edits")
+            with self.assertRaisesRegex(ValueError, "Unpublished"):
+                author.dev(self.work, 5733)
+            self.assertEqual(git(self.work, "rev-parse", "HEAD"), old)
+            runner.run.assert_not_called()
+            git(checkout.repo, "restore", "stock")
+            author.dev(self.work, 5733)
+            self.assertEqual(git(self.work, "rev-parse", "HEAD"), new)
+            self.assertTrue(runner.run.called)
 
     def test_conflict_keeps_previous_checkout(self):
         app = author.materialize(self.work)
