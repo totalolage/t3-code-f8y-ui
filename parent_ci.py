@@ -131,14 +131,20 @@ def diagnostic():
 
 
 def commit(data, target):
-    # Atomic comparison and single-file update, even if main moves after current_main().
+    validation = json.dumps(
+        {"target": target, "sha256": hashlib.sha256(data).hexdigest()}
+    ).encode()
+    # Atomic comparison and paired update, even if main moves after current_main().
     query = """
-    mutation($repo:String!, $head:GitObjectID!, $content:Base64!, $headline:String!) {
+    mutation($repo:String!, $head:GitObjectID!, $content:Base64!, $validation:Base64!) {
       createCommitOnBranch(input:{
         branch:{repositoryNameWithOwner:$repo, branchName:"main"},
         expectedHeadOid:$head,
-        message:{headline:$headline},
-        fileChanges:{additions:[{path:"frontend.lock",contents:$content}]}
+        message:{headline:"Refresh frontend parent lock"},
+        fileChanges:{additions:[
+          {path:"frontend.lock",contents:$content},
+          {path:"frontend.validation.json",contents:$validation}
+        ]}
       }) { commit { oid } }
     }
     """
@@ -152,7 +158,7 @@ def commit(data, target):
         "-f",
         "head=" + ci.REV,
         "-f",
-        "headline=" + ci.LOCK_PREFIX + target,
+        "validation=" + base64.b64encode(validation).decode(),
         "-f",
         "content=" + base64.b64encode(data).decode(),
         "--jq",

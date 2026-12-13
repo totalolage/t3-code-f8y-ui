@@ -5,7 +5,7 @@ import subprocess
 import tarfile
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -20,8 +20,8 @@ class Releases(unittest.TestCase):
         self.out = self.root / "output"
         self.out.mkdir()
         self.gh = Mock()
-        self.subject = self.enterContext(
-            patch.object(ci.subprocess, "check_output", return_value="ordinary commit")
+        self.enterContext(
+            patch.object(ci, "VALIDATION", self.root / "frontend.validation.json")
         )
         self.enterContext(
             patch.multiple(
@@ -90,14 +90,52 @@ class Releases(unittest.TestCase):
         ]
         self.assertEqual(self.targets(), [])
 
-    def test_validated_version_survives_stable_rotation_without_issue(self):
-        os.environ["GITHUB_EVENT_NAME"] = "schedule"
-        self.subject.return_value = "Refresh frontend parent lock for v1.2.3\n"
-        self.gh.side_effect = ['{"tag_name":"v1.2.4"}', "[]", "[[]]", "[]"]
-        self.assertEqual(self.targets(), ["1.2.3", "1.2.4"])
-        self.subject.assert_called_once_with(
-            ["git", "log", "-1", "--format=%s", ci.REV], text=True
-        )
+    def test_lock_target_survives_descendant_and_ignores_subject(self):
+        with chdir(self.root):
+
+            def git(*args):
+                subprocess.run(
+                    [
+                        "git",
+                        "-c",
+                        "user.name=Test",
+                        "-c",
+                        "user.email=test@example.invalid",
+                        "-c",
+                        "commit.gpgsign=false",
+                        *args,
+                    ],
+                    check=True,
+                )
+
+            git("init", "-q")
+            lock = Path("frontend.lock")
+            lock.write_text("[]")
+            record = {"target": "1.2.3", "sha256": ci.checksum(lock)}
+            ci.VALIDATION.write_text(json.dumps(record))
+            git("add", ".")
+            git("commit", "-qm", "Refresh frontend parent lock")
+            Path("README.md").write_text("documentation")
+            git("add", ".")
+            git("commit", "-qm", "Refresh frontend parent lock for version 1.2.3")
+            ci.REV = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], text=True
+            ).strip()
+
+            def plan(event):
+                os.environ["GITHUB_EVENT_NAME"] = event
+                self.gh.side_effect = ['{"tag_name":"v1.2.4"}', "[]", "[[]]", "[]"]
+                return self.targets()
+
+            for event in ("push", "schedule"):
+                self.assertEqual(plan(event), ["1.2.3", "1.2.4"])
+            lock.write_text("changed")
+            self.assertEqual(plan("schedule"), ["1.2.4"])
+            lock.write_text("[]")
+            ci.VALIDATION.write_text(json.dumps(record | {"target": "ersion 1.2.3"}))
+            self.assertEqual(plan("schedule"), ["1.2.4"])
+            ci.VALIDATION.unlink()
+            self.assertEqual(plan("schedule"), ["1.2.4"])
 
     def test_schedule_recovers_lock_commit_after_failed_dispatch(self):
         os.environ["GITHUB_EVENT_NAME"] = "schedule"

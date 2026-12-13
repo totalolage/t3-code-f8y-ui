@@ -39,14 +39,14 @@ and runs the release preparation, tests, checks, build and verification against
 the latest stable desktop. Only follow parents you trust. Inherited code runs
 during validation and can read the child checkout, including private source.
 The write job runs the child's own resolver again, checks for the same lock,
-and commits only `frontend.lock` with the original main SHA as an atomic
+and commits `frontend.lock` and `frontend.validation.json` together with the original main SHA as an atomic
 precondition. No build files transfer to the writer. If either branch moves
 during validation, the next poll can try the updated combination.
 
 After the commit, the writer starts **Frontend releases** on main for that
-stable version. The lock commit subject records the validated version.
-While that commit is main, the release schedule also checks that version
-even if dispatch fails and a newer stable desktop appears. Release publication and nightly compatibility are separate checks.
+stable version. The validation file records that version and the lock’s SHA-256 digest.
+Pushes and scheduled runs include that version while the lock matches, even
+after a failed dispatch, a later push or a new stable desktop release. Release publication and nightly compatibility are separate checks.
 
 ## Failed updates
 
