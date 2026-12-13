@@ -101,6 +101,10 @@ class ParentUpdates(unittest.TestCase):
         parent.finish()
         mutation, dispatch = self.writes
         self.assertIn("expectedHeadOid:$head", mutation[3])
+        # GitHub FileAddition.contents is a non-null Base64String scalar.
+        for name in ("content", "validation"):
+            self.assertIn(f"${name}:Base64String!", mutation[3])
+            self.assertIn(f"contents:${name}}}", mutation[3])
         self.assertIn('path:"frontend.lock"', mutation[3])
         self.assertIn("head=" + ci.REV, mutation)
         self.assertIn(

@@ -136,7 +136,7 @@ def commit(data, target):
     ).encode()
     # Atomic comparison and paired update, even if main moves after current_main().
     query = """
-    mutation($repo:String!, $head:GitObjectID!, $content:Base64!, $validation:Base64!) {
+    mutation($repo:String!, $head:GitObjectID!, $content:Base64String!, $validation:Base64String!) {
       createCommitOnBranch(input:{
         branch:{repositoryNameWithOwner:$repo, branchName:"main"},
         expectedHeadOid:$head,
