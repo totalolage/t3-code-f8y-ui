@@ -3964,10 +3964,10 @@ index 0000000000000000000000000000000000000000..bfb0491e0ab79906adcd24e226676d83
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dba0f5cffd9a48788a5dc144b0cf27e473075c92
+index 0000000000000000000000000000000000000000..0e709e270009fe9489c5287ec5141f23fbd1b330
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,166 @@
 +import * as Schema from "effect/Schema";
 +import fixtures from "../../../../../docs/internals/workflow-questions/fixtures.json";
 +import { RegistryContext } from "@effect/atom-react";
@@ -4039,7 +4039,10 @@ index 0000000000000000000000000000000000000000..dba0f5cffd9a48788a5dc144b0cf27e4
 +  await submit.first().click();
 +  const reason = screen.getByRole("textbox").first();
 +  await expect.element(reason).toHaveFocus();
++  await reason.fill("مراجعة التوثيق");
++  await expect.element(reason).toHaveAttribute("dir", "rtl");
 +  await reason.fill("Docs only");
++  await expect.element(reason).toHaveAttribute("dir", "ltr");
 +  await expect.element(screen.getByRole("textbox").last()).toHaveValue("Docs only");
 +  await submit.last().click();
 +  const confirm = screen.getByRole("button", { name: "Confirm decision" });
@@ -4132,7 +4135,7 @@ index 0000000000000000000000000000000000000000..dba0f5cffd9a48788a5dc144b0cf27e4
 +  await expect.element(screen.getByRole("button", { name: "Submit answer" }).last()).toBeDisabled();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
-index eac5193f0f7fe1a370b43f56eda043decf930605..01530c210d78b0c03034d31f76e9641aa8e74f79 100644
+index eac5193f0f7fe1a370b43f56eda043decf930605..e71120362987bb225c4f98ed0f0f863bcd65322b 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -4172,16 +4175,37 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..01530c210d78b0c03034d31f76e9641a
        {referencesAfter}
        <button type="button" onClick={() => onDecide?.()}>
          Go to decision
-@@ -200,7 +207,7 @@ function setup() {
+@@ -199,8 +206,28 @@ function setup() {
+   state.reply = null;
  }
  
++it("isolates a right-to-left run title in the run feed", async () => {
++  setup();
++  const { WorkflowRunFeed } =
++    await vi.importActual<typeof import("./WorkflowRunFeed")>("./WorkflowRunFeed");
++  const current = run("a", "إصلاح الإصدار رقم 2!");
++  state.snapshot = { workflows: [], runs: [current], questions: [] };
++  await using screen = await render(
++    <WorkflowRunFeed
++      environmentId={environmentId}
++      node={{ run: current, children: [], questions: [] }}
++      parent={null}
++      shownTab={null}
++      onSelect={vi.fn()}
++      onOpenThread={vi.fn()}
++      onOpenReference={vi.fn()}
++    />,
++  );
++  await expect.element(screen.getByText(current.title)).toHaveAttribute("dir", "rtl");
++});
++
  describe("WorkflowInbox", () => {
 -  it("answers only on confirm, stays put on failure, advances on success, and ends clear", async () => {
 +  it("keeps legacy inbox keyboard shortcuts from submitting a workflow decision", async () => {
      setup();
      await using _ = await desktop();
      state.snapshot = {
-@@ -210,6 +217,29 @@ describe("WorkflowInbox", () => {
+@@ -210,6 +237,29 @@ describe("WorkflowInbox", () => {
      };
      state.commands = [];
      state.fail = "This question is no longer open";
@@ -4211,7 +4235,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..01530c210d78b0c03034d31f76e9641a
      await using screen = await render(
        <WorkflowInbox
          environmentId={environmentId}
-@@ -228,30 +258,84 @@ describe("WorkflowInbox", () => {
+@@ -228,30 +278,84 @@ describe("WorkflowInbox", () => {
      );
      await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
  
@@ -6275,7 +6299,7 @@ index 0000000000000000000000000000000000000000..fb0eac5e294250402420f824a7eae2ea
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
-index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d2674039545667 100644
+index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..c01519b18cb8c7962bfcb64ee1c670fe0f7ae9f4 100644
 --- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 +++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 @@ -1,3 +1,4 @@
@@ -6307,12 +6331,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
  
  import { requestConfirmDialog } from "../../confirmDialog";
  import { useNowMinute } from "../../hooks/useNowMinute";
-@@ -48,18 +41,15 @@ import { useEnvironmentQuery } from "../../state/query";
- import { serverEnvironment } from "../../state/server";
- import { useEnvironmentSessionId } from "../../state/session";
- import { useAtomCommand } from "../../state/use-atom-command";
--import { textDirection } from "../../textDirection";
- import { formatRelativeTimeLabel } from "../../timestampFormat";
+@@ -53,13 +46,11 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
  import ChatMarkdown from "../ChatMarkdown";
  import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
  import { Button } from "../ui/button";
@@ -6326,7 +6345,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    workflowAgentSummary,
    isOwnWorkflowAnswer,
    workflowAnswer,
-@@ -76,7 +66,6 @@ import {
+@@ -76,7 +67,6 @@ import {
    workflowOneLine,
    type WorkflowBeat,
    type WorkflowFeedRow,
@@ -6334,7 +6353,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    type WorkflowQuickSteps,
    type WorkflowRunNode,
    type WorkflowRunTone,
-@@ -217,13 +206,6 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
+@@ -217,13 +207,6 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
          )}`,
        );
  
@@ -6348,7 +6367,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
  export function WorkflowRunFeed({
    environmentId,
    node,
-@@ -232,7 +214,6 @@ export function WorkflowRunFeed({
+@@ -232,7 +215,6 @@ export function WorkflowRunFeed({
    onSelect,
    onOpenThread,
    onOpenReference,
@@ -6356,7 +6375,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    embedded = false,
    context,
    referencesAfter,
-@@ -245,12 +226,6 @@ export function WorkflowRunFeed({
+@@ -245,12 +227,6 @@ export function WorkflowRunFeed({
    readonly onSelect: (runId: string | null) => void;
    readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
    readonly onOpenReference: (reference: WorkflowRunReference, opener: HTMLButtonElement) => void;
@@ -6369,7 +6388,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    readonly embedded?: boolean;
    /** The host's own line above the title: its way back and actions, and what it adds. */
    readonly context?: ReactNode;
-@@ -283,17 +258,6 @@ export function WorkflowRunFeed({
+@@ -283,17 +259,6 @@ export function WorkflowRunFeed({
    const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun, { label: "workflow cancel" });
    const [busy, setBusy] = useState(false);
    const target = { environmentId, input: { runId: run.runId } };
@@ -6387,7 +6406,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    const resumeRun = async () => {
      if (busy) return;
      setBusy(true);
-@@ -503,7 +467,7 @@ export function WorkflowRunFeed({
+@@ -503,7 +468,7 @@ export function WorkflowRunFeed({
      (feed.length === 0 && run.status === "paused" && loose.length === 0);
  
    return (
@@ -6396,18 +6415,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
        <article aria-label={run.title} className="flex w-full min-w-0 flex-col px-5 pt-5 pb-10">
          <header className="space-y-1">
            {context}
-@@ -529,9 +493,7 @@ export function WorkflowRunFeed({
-             </button>
-           )}
-           <div className="flex items-center gap-2">
--            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
--              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
--            </h2>
-+            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
-             <WorkflowStateWord node={node} />
-             {ended ? null : (
-               <Button
-@@ -616,17 +578,9 @@ export function WorkflowRunFeed({
+@@ -616,17 +581,9 @@ export function WorkflowRunFeed({
          {/* Above the steps, so a waiting question is read at full width without scrolling to it.
              One element whether or not the steps are there: a card made again when they arrive
              loses focus and forgets an answer it is still sending. */}
@@ -6427,7 +6435,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
            </div>
          ))}
          {withoutSteps ? null : (
-@@ -696,7 +650,7 @@ export function WorkflowRunFeed({
+@@ -696,7 +653,7 @@ export function WorkflowRunFeed({
            </div>
          )}
        </article>
@@ -6436,7 +6444,7 @@ index 16d9c4dbb405c77bd99d2c6b9f94345e672f507c..46713ccd56b633c3dd01d57cf1d26740
    );
  }
  
-@@ -1917,181 +1871,3 @@ function WorkflowPauseCard({
+@@ -1917,181 +1874,3 @@ function WorkflowPauseCard({
      </FeedCard>
    );
  }
