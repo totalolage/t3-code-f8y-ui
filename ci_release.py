@@ -1,0 +1,282 @@
+"""GitHub Actions entry points. Only plan and publish receive a GitHub token."""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+import starter as st
+
+ROOT = Path.cwd() / "candidate"
+OUT = Path("output")
+UPSTREAM = "repos/pingdotgg/t3code/releases"
+REPO = os.getenv("GITHUB_REPOSITORY")
+REV = os.getenv("GITHUB_SHA")
+TITLE = "Frontend release failed for v"
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True).strip()
+
+
+def pages(endpoint):
+    data = gh("api", "--paginate", "--slurp", endpoint)
+    return [item for page in json.loads(data) for item in page]
+
+
+def failures():
+    issues = pages(f"repos/{REPO}/issues?state=open&per_page=100")
+    return {
+        issue["title"][len(TITLE) :]: issue["number"]
+        for issue in issues
+        if issue["user"]["login"] == "github-actions[bot]"
+        and issue["title"].startswith(TITLE)
+        and "pull_request" not in issue
+    }
+
+
+def nightly(releases):
+    versions = []
+    for item in releases:
+        tag = item["tag_name"]
+        if item["draft"] or not tag.startswith("v") or "-nightly." not in tag:
+            continue
+        try:
+            version = st.release(tag[1:])
+        except ValueError:
+            continue
+        versions.append(version)
+    return max(versions, key=lambda v: tuple(map(int, v.split(".")[-2:])), default=None)
+
+
+def tag(target):
+    return f"frontend-v{st.release(target)}-{REV}"
+
+
+def plan():
+    if version := os.getenv("VERSION"):
+        targets = {st.release(version)}
+    else:
+        latest = json.loads(gh("api", UPSTREAM + "/latest"))["tag_name"]
+        st.require(latest.startswith("v"), "Unexpected stable tag")
+        targets = {st.release(latest[1:])}
+        if version := nightly(json.loads(gh("api", UPSTREAM + "?per_page=100"))):
+            targets.add(version)
+        if os.environ["GITHUB_EVENT_NAME"] == "push":
+            targets.update(st.release(v) for v in failures())
+        elif os.environ["GITHUB_EVENT_NAME"] == "schedule":
+            targets.difference_update(failures())
+    released = published_tags()
+    print("targets=" + json.dumps(sorted(v for v in targets if tag(v) not in released)))
+
+
+def published_tags():
+    return {
+        row["tag_name"]
+        for row in pages(f"repos/{REPO}/releases?per_page=100")
+        if not row["draft"]
+    }
+
+
+def stage(name, conflicts=()):
+    st.save(OUT / "status.json", {"stage": name, "conflicts": list(conflicts)[:20]})
+
+
+def candidate(install, target):
+    install.setup()
+    original = install.snapshot()
+    base = install.resolve(target, reuse=True)
+    job = dict(
+        target=target, key=target, base=base, old=original["base"], tip=original["tip"]
+    )
+    stage("replay")
+    if base == original["base"]:
+        return job | install.record_series(job, install.repo)
+    try:
+        return job | install.replay(job)
+    except subprocess.CalledProcessError:
+        for tree in install.root.glob("work-*"):
+            paths = install.git("diff", "--name-only", "--diff-filter=U", cwd=tree)
+            if paths:
+                stage("replay", paths.splitlines())
+        raise
+
+
+def pins(tree):
+    package = st.read(tree / "package.json")
+    workspace = (tree / "pnpm-workspace.yaml").read_text()
+    vp = re.search(r"^  vite-plus: (\d+\.\d+\.\d+)\s*$", workspace, re.M)
+    st.require(vp, "Missing Vite+ catalog pin")
+    node = package["engines"]["node"]
+    manager = package["packageManager"]
+    st.require(re.fullmatch(r"\d+\.\d+\.\d+", node), "Missing Node pin")
+    st.require(re.fullmatch(r"pnpm@\d+\.\d+\.\d+", manager), "Missing pnpm pin")
+    return node, manager, "vite-plus@" + vp[1]
+
+
+def prepare(target):
+    OUT.mkdir()
+    stage("setup")
+    ROOT.mkdir()
+    st.save(
+        ROOT / "config.json",
+        dict(home=str(ROOT), path=os.environ["PATH"], git=shutil.which("git")),
+    )
+    job = candidate(st.Installation(ROOT), target)
+    stage("toolchain")
+    st.save(ROOT / "job.json", job)
+    node, _, _ = pins(Path(job["tree"]))
+    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+        print("node=" + node, file=output)
+
+
+def checksum(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def package(dist, target, base):
+    st.require(stat.S_ISDIR(dist.lstat().st_mode), "Invalid dist")
+    archive = OUT / "frontend.tar.gz"
+    with tarfile.open(archive, "w:gz", dereference=True) as tar:
+        for path in sorted(dist.rglob("*")):
+            mode = path.lstat().st_mode
+            st.require(stat.S_ISREG(mode) or stat.S_ISDIR(mode), "Unexpected file type")
+            tar.add(path, arcname=str(path.relative_to(dist)), recursive=False)
+    st.save(
+        OUT / "frontend.json",
+        dict(
+            target=target,
+            repo=REPO,
+            revision=REV,
+            base=base,
+            sha256=checksum(archive),
+            digest=st.digest(dist),
+        ),
+    )
+
+
+def build(target):
+    job = st.read(ROOT / "job.json")
+    tree = Path(job["tree"])
+    _, manager, vp = pins(tree)
+    tools = ROOT / "tools"
+    subprocess.run(["npm", "install", "--prefix", tools, manager, vp], check=True)
+    bin_dir = tools / "node_modules/.bin"
+    install = st.Installation(ROOT)
+    install.config["vp"] = str(bin_dir / "vp")
+    install.env["PATH"] = str(bin_dir) + os.pathsep + os.environ["PATH"]
+    stage("tests")
+    subprocess.run([sys.executable, "-m", "unittest"], check=True)
+    subprocess.run(["node", "--test", "frontend.test.mjs"], check=True)
+    for phase in ("check", "build", "verify"):
+        stage(phase)
+        job.update(install.build_step(phase, job))
+    stage("packaging")
+    package(tree / "apps/web/dist", target, job["base"])
+    stage("complete")
+
+
+def report(target, number, status):
+    phase = status["stage"]
+    paths = [
+        p
+        for p in status.get("conflicts", [])[:20]
+        if re.fullmatch(r"[a-zA-Z0-9_./+ -]{1,240}", p)
+    ]
+    run = f"https://github.com/{REPO}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+    body = f"Failed during **{phase}** at `{REV}`. [Diagnostics]({run})\n\n"
+    if paths:
+        body += "Conflicting files\n\n" + "".join(f"- `{p}`\n" for p in paths)
+    body += (
+        f"\nReproduce in a clean checkout of `{REV}` with Python 3.11+ and Git. "
+        "Select the printed Node version before running the build.\n"
+        f"\n```sh\nexport TARGET={target} GITHUB_SHA={REV} GITHUB_REPOSITORY={REPO}\n"
+        "GITHUB_OUTPUT=/dev/stdout python3 ci_release.py prepare\n"
+        "python3 ci_release.py build\n```\nA push to main retries open failures."
+    )
+    args = ["edit", str(number)] if number else ["create", "--title", TITLE + target]
+    if label := os.getenv("IPD_LABEL"):
+        args += ["--add-label" if number else "--label", label]
+    gh("issue", *args, "--body", body)
+
+
+def publish(target):
+    number = failures().get(target)
+    if tag(target) in published_tags():
+        if number:
+            gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
+        return
+    status = {"stage": "artifact"}
+    try:
+        result = st.read(OUT / "status.json")
+        st.require(
+            result["stage"]
+            in (
+                "setup",
+                "replay",
+                "toolchain",
+                "tests",
+                "check",
+                "build",
+                "verify",
+                "packaging",
+                "complete",
+            ),
+            "Invalid stage",
+        )
+        if result["stage"] != "complete":
+            status = result
+            raise ValueError("Build failed")
+        manifest = OUT / "frontend.json"
+        archive = OUT / "frontend.tar.gz"
+        data = st.read(manifest)
+        st.require(
+            data["target"] == target
+            and data["repo"] == REPO
+            and data["revision"] == REV
+            and re.fullmatch("[0-9a-f]{40}", data["base"])
+            and re.fullmatch("[0-9a-f]{64}", data["digest"])
+            and data["sha256"] == checksum(archive),
+            "Invalid release metadata",
+        )
+        status = {"stage": "publish"}
+        gh(
+            "release",
+            "create",
+            tag(target),
+            str(archive),
+            str(manifest),
+            "--target",
+            REV,
+            "--title",
+            tag(target),
+            "--notes",
+            f"T3 Code v{target}",
+            "--latest=false",
+        )
+    except Exception:
+        report(target, number, status)
+        raise
+    if number:
+        gh("issue", "close", str(number), "--comment", f"Published {tag(target)}")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "plan":
+        plan()
+    else:
+        if (
+            sys.argv[1] == "publish"
+            and gh("api", f"repos/{REPO}/commits/main", "--jq", ".sha") != REV
+        ):
+            sys.exit("Main advanced. Discarding obsolete build.")
+        {"prepare": prepare, "build": build, "publish": publish}[sys.argv[1]](
+            st.release(os.environ["TARGET"])
+        )

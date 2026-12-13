@@ -2,9 +2,30 @@
 
 Build a personal web frontend for stock T3 Code on Linux. Register its production folder once. The existing web bootstrap checks the desktop version before loading the app. A local T3 workflow prepares a matching build before restart and activates it only when that desktop is running.
 
-This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. It downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
+This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
-## Prerequisites
+## GitHub Releases mode
+
+For a public implementation, enable Actions and Issues on the implementation repository and set its Actions variable `FRONTEND_RELEASES=true`. Leave it unset on the template. The workflow runs on pushes to main, hourly and manually on main (bare desktop version). It discovers the stable release and newest nightly in the latest 100 T3 releases. Each clean runner reconstructs your **committed** patch series, rebases it onto that tag, checks the source, builds with release-specific tools and verifies the output. Local edits never reach CI until packaged and pushed.
+
+Only the publisher gets write permissions. A successful build creates `frontend-v<VERSION>-<FULL_PACKAGING_SHA>` with `frontend.tar.gz` and `frontend.json`. Failed builds open or update a bot issue per version. Scheduled builds skip those versions until a push to main or manual retry. A successful retry closes the issue. If available, create the label `frontend-repair` first and set `FRONTEND_IPD_LABEL=frontend-repair`. Install a locally populated copy of `ipd.ts.in` on your T3 dispatcher host with the pinned dispatcher file URL, repository slug and numeric IDs, unique workflow name and absolute registered project root. Use a host with GitHub access. The pool admits Actions-authored issues with this label and requests a reviewed repair PR. Merge separately.
+
+### Install prebuilt files
+
+Use Linux with renameat2, Python 3.11+, a running stock T3 desktop and enabled Labs workflows and webhooks as below. Keep this helper directory in place. No local T3 checkout, Node installation, build or listening preview service is required. Only subscribe to a trusted public repository. Checksums detect damage but cannot protect against a malicious publisher with write access to that repository.
+
+```sh
+export PROFILE="$HOME/.t3"
+export FORK="$HOME/.local/share/t3-frontend"
+# In your implementation clone, with a NEW state directory
+python3 starter.py "$FORK" subscribe "$PROFILE" OWNER/REPO
+python3 starter.py "$FORK" workflow "$PROFILE/workflows"
+python3 starter.py "$FORK" publish
+```
+
+For an existing source installation, replace the first two Python commands with `python3 starter.py "$FORK" releases OWNER/REPO`. Use `releases off` to return to source builds. Follow the folder selection and private hook instructions below. The active production update button automatically downloads a matching build before restart. The workflow retains the phase names for compatibility. Rebase, check and build happen in Actions. The desktop validates the manifest, archive checksum, extracted file digest, entry assets and version, then pins that candidate for offline activation on the matching desktop. It searches up to ten pages of releases. Missing or invalid builds stop the update. Stay on the current version or switch to bundled and update there. For a newer UI on the same desktop version, rerun `publish`. Healthy backups and rollback use the same local mechanism. Development previews remain separate.
+
+## Source build prerequisites
 
 - Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and Node.js with npm. Select Node 26.14.0 for the initial v0.1.16 checkout. For later releases check the target’s Node and package manager pins.
 - Start with a disposable stock v0.1.16 desktop profile and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.

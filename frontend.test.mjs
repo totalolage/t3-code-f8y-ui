@@ -27,7 +27,7 @@ function renderer({ currentVersion = "1.0.0", downloaded = "1.0.1", host = "here
       querySelector:()=>({content:"old",dataset:{host:"here"}}),
       getElementById:()=>({replaceChildren(){}}),
       createElement(tag){
-        const el={append(){},prepend(){},remove(){},showModal(){this.open=true}};
+        const el={append(...children){this.children=children},prepend(){},remove(){},close(){this.open=false;this.onclose?.()},showModal(){this.open=true}};
         if(tag==="dialog")dialog=el;
         return el;
       },
@@ -61,7 +61,7 @@ function renderer({ currentVersion = "1.0.0", downloaded = "1.0.1", host = "here
     .replaceAll("import.meta.env.APP_VERSION",'"1.0.0"').replaceAll("import.meta.env.PROD","true")
     .replaceAll('import("./forkRun")',"Promise.resolve(rpc)");
   vm.runInContext('const rpc=(()=>{'+load("forkRun")+';return {verifyRun,connected}})();'+load("fork"),context);
-  return {context,posts,reloads:()=>reloads,cancelRestart:()=>{dialog.open=false;}};
+  return {context,posts,dialog:()=>dialog,reloads:()=>reloads,cancelRestart:()=>{dialog.open=false;}};
 }
 
 test("matching bootstrap stays local",async()=>{
@@ -236,4 +236,17 @@ test("a changed primary origin must pass its own identity check before delivery"
   await assert.rejects(context.request("activate", "1.0.2"), /Wrong local server/);
   assert.deepEqual(probes, ["8080", "8081"]);
   assert.equal(posts.length, 0);
+});
+
+test("failed preparation offers explicit bundled recovery without installing", async () => {
+  const view = renderer({status:"failed"});
+  let restored = 0;
+  view.context.window.desktopBridge.restoreBundledFrontend = async () => { restored++; };
+  await assert.rejects(view.context.prepare("1.0.1"));
+  assert.equal(restored, 0);
+  view.dialog().children[1].onclick();
+  assert.equal(restored, 0);
+  await assert.rejects(view.context.prepare("1.0.1"));
+  view.dialog().children[2].onclick();
+  assert.equal(restored, 1);
 });
