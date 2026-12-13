@@ -71,6 +71,24 @@ class Distribution(unittest.TestCase):
             result = self.install.step(phase, req, os.getpid())
         return result
 
+    def test_fresh_prepare_repairs_cache_and_replaces_pin(self):
+        target = self.target
+        self.run_steps("prepare", target)
+        entry = next(self.root.glob("release-*/apps/web/dist/assets/app.js"))
+        entry.write_text("corrupt")
+        self.run_steps("prepare", target)
+        self.assertIn("frontend-version:", entry.read_text())
+        ci.REV = "c" * 40
+        self.package(target)
+        receipt = self.run_steps("prepare", target)
+        self.assertEqual(receipt["commit"], ci.REV)
+        self.fetch.side_effect = AssertionError("offline")
+        self.install.local("publish")
+        marker = self.install.live_marker()
+        self.assertEqual(
+            st.read(self.root / (marker["generation"] + ".json"))["commit"], ci.REV
+        )
+
     def test_prepare_offline_activate_confirm_and_repeat(self):
         self.install.local("publish")
         old = self.run_steps("healthy", "1.0.0")

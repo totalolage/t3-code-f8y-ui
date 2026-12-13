@@ -36,6 +36,20 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: python3 ci_release.py plan >> "$GITHUB_OUTPUT"
 
+  reconcile:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ci_release.py reconcile
+
   build:
     needs: plan
     if: needs.plan.outputs.targets != '[]'

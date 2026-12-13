@@ -9,7 +9,18 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from starter import FIRST, PIN, RECIPE, STEPS, digest, read, require, save, validate
+from starter import (
+    FIRST,
+    PIN,
+    RECIPE,
+    STEPS,
+    exchange,
+    digest,
+    read,
+    require,
+    save,
+    validate,
+)
 
 
 def repository(name):
@@ -108,7 +119,11 @@ def download(root, repo, target):
             and (target != FIRST or m["base"] == PIN),
             "Incompatible manifest",
         )
-        if not tree.exists():
+        try:
+            valid = tree.is_dir() and digest(tree / "apps/web/dist") == m["digest"]
+        except (OSError, ValueError):
+            valid = False
+        if not valid:
             archive = scratch / "frontend.tar.gz"
             fetch(url + archive.name, 128 << 20, archive)
             with archive.open("rb") as stream:
@@ -120,7 +135,10 @@ def download(root, repo, target):
             unpack(archive, dist)
             validate(dist, target)
             require(digest(dist) == m["digest"], "Invalid frontend digest")
-            (scratch / "tree").rename(tree)
+            if tree.exists() or tree.is_symlink():
+                exchange(scratch / "tree", tree)
+            else:
+                (scratch / "tree").rename(tree)
         return dict(
             distribution=repo,
             target=target,
@@ -142,9 +160,14 @@ def step(install, phase, req, guard):
         json.dumps([repo, target, req["generation"]]).encode()
     ).hexdigest()
     pin = root / ("prepared-" + fingerprint)
+    intent = root / ("preparing-" + fingerprint)
     request = root / ("run-" + req["id"])
     if phase == "resolve" and not request.exists():
-        job = read(pin) if pin.exists() else download(root, repo, target)
+        if req["action"] == "prepare":
+            save(intent, req["id"])
+            job = download(root, repo, target)
+        else:
+            job = read(pin) if pin.exists() else download(root, repo, target)
         save(request, dict(request=req, job=job, done=[]))
     state = read(request)
     job = state["job"]
@@ -162,7 +185,7 @@ def step(install, phase, req, guard):
         validate(dist, target)
         require(digest(dist) == job["digest"], "Downloaded files changed")
         guard()
-        if pin.exists():
+        if req["action"] == "activate" and pin.exists():
             require(read(pin) == job, "Prepared release changed")
         if phase == "activate":
             require(req["action"] == "activate", "Invalid activation")
@@ -175,6 +198,7 @@ def step(install, phase, req, guard):
                 return marker
             return install.publish(job, guard)
         if req["action"] == "prepare":
+            require(read(intent) == req["id"], "Newer preparation started")
             save(pin, job)
     if phase not in state["done"]:
         state["done"].append(phase)
