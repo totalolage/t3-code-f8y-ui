@@ -19,39 +19,58 @@ index 279e1b70d5fa002e34ee535648ffa70ffa1717ba..dcf0230b07de765e15e76d733414b237
        </AppAtomRegistryProvider>
      </I18nProvider>
 diff --git a/apps/web/src/components/AppSidebarLayout.browser.test.tsx b/apps/web/src/components/AppSidebarLayout.browser.test.tsx
-index d2c606e5b3370263c19aad886f43e5c445b2769e..18e8d9c88cb2a3a77be739237f1f9c5b2723a65c 100644
+index d2c606e5b3370263c19aad886f43e5c445b2769e..1d26090582637152ef0f9b04e014242db30f5624 100644
 --- a/apps/web/src/components/AppSidebarLayout.browser.test.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.browser.test.tsx
-@@ -42,6 +42,8 @@ describe("sidebar toggle shortcut", () => {
+@@ -17,7 +17,7 @@ vi.mock(import("../state/server"), async (original) => {
+   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
+ });
+ // The thread list needs live environments; the shortcut lives in the shell around it.
+-vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
++vi.mock(import("./Sidebar"), () => ({ default: (() => <input aria-label="Search" />) as never }));
+ 
+ import { AppSidebarLayout } from "./AppSidebarLayout";
+ 
+@@ -42,6 +42,9 @@ describe("sidebar toggle shortcut", () => {
      await userEvent.click(screen.getByRole("button", { name: "Outside" }));
      await userEvent.keyboard("{Control>}b{/Control}");
      await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
++    await expect.element(screen.getByRole("button", { name: "Outside" })).toHaveFocus();
 +    await userEvent.click(screen.getByRole("button", { name: "Toggle main sidebar" }));
 +    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
    });
  
    it("aligns the sidebar toggle icon with the sidebar icon column on Linux", async () => {
-@@ -66,6 +68,10 @@ describe("sidebar toggle shortcut", () => {
+@@ -66,6 +69,13 @@ describe("sidebar toggle shortcut", () => {
          </AppSidebarLayout>,
        );
  
 +      const trigger = '[data-sidebar="trigger"]';
 +      expect(screen.container.querySelector(trigger)).toBeNull();
++      await userEvent.click(screen.getByRole("textbox", { name: "Search" }));
 +      await userEvent.keyboard("{Control>}b{/Control}");
-+      await vi.waitFor(() => expect(screen.container.querySelector(trigger)).toBeVisible());
++      await expect
++        .element(screen.getByRole("button", { name: "Toggle main sidebar" }))
++        .toHaveFocus();
        const triggerIcon = screen.container.querySelector<SVGElement>(
          '[data-sidebar="trigger"] svg',
        )!;
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2a25f691b 100644
+index bf7f498a42668ecb35efaefac94e5d43d89c3d15..fb2cd59e94d5cf87013ee75997b31983ac8f223b 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
-@@ -1,3 +1,4 @@
+@@ -1,8 +1,10 @@
 +import { WorkflowArrival, CollapsedWorkflowBadge } from "./workflows/WorkflowArrival";
  import { useAtomValue } from "@effect/atom-react";
  import { useGT } from "gt-react";
  import * as Schema from "effect/Schema";
-@@ -33,7 +34,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
+ import {
+   useEffect,
++  useRef,
+   useState,
+   useSyncExternalStore,
+   type CSSProperties,
+@@ -33,7 +35,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
  import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
  import { cn, isMacPlatform } from "../lib/utils";
  import { primaryServerKeybindingsAtom } from "../state/server";
@@ -60,7 +79,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2
  import {
    PanelAnimationSuppressionProvider,
    usePanelAnimationSettings,
-@@ -45,7 +46,6 @@ import ThreadSidebar from "./Sidebar";
+@@ -45,7 +47,6 @@ import ThreadSidebar from "./Sidebar";
  import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
  import { isAppModalPage } from "./sidebar/mainAppLocation";
  import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -68,8 +87,22 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2
  import {
    clampThreadSidebarWidth,
    resolveInitialThreadSidebarWidth,
-@@ -325,8 +325,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
-   const { toggleSidebar } = useSidebar();
+@@ -322,11 +323,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+   const router = useRouter();
+   const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
+   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+-  const { toggleSidebar } = useSidebar();
++  const { toggleSidebar, onCollapse } = useSidebar();
++  // The reopen button mounts only after the sidebar has become inert.
++  const focusOnCollapse = useRef(false);
++  const focusReopenButton = (button: HTMLButtonElement | null) => {
++    if (!button || !focusOnCollapse.current) return;
++    focusOnCollapse.current = false;
++    const active = document.activeElement;
++    if (active === document.body || active?.closest("[data-app-sidebar]")) {
++      button.focus({ preventScroll: true });
++    }
++  };
    const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
    const isSidebarVisible = useSidebarVisibility();
 -  const environmentIdentificationMode = useEnvironmentIdentificationMode();
@@ -77,7 +110,28 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2
    const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
      context: { usagePageOpen },
    });
-@@ -395,15 +393,14 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -369,15 +378,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+       toggleSidebar();
+     };
+ 
++    const stopTrackingFocus = onCollapse(() => {
++      focusOnCollapse.current = Boolean(document.activeElement?.closest("[data-app-sidebar]"));
++    });
+     window.addEventListener("keydown", onKeyDown, true);
+     const unsubscribe = window.desktopBridge?.onMenuAction((action) => {
+       if (action === "sidebar.toggle") toggleSidebar();
+     });
+     return () => {
+       window.removeEventListener("keydown", onKeyDown, true);
++      stopTrackingFocus();
+       unsubscribe?.();
+     };
+-  }, [keybindings, router, showSidebar, toggleSidebar, usagePageOpen]);
++  }, [keybindings, onCollapse, router, showSidebar, toggleSidebar, usagePageOpen]);
+ 
+   // The control lives as long as the shell, so it carries the shell's commands. Created
+   // once so re-renders never re-register them.
+@@ -395,15 +408,15 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
        )}
        data-sidebar-control=""
      >
@@ -93,12 +147,13 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2
 -                "pointer-events-auto",
 -                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
 -              )}
++              ref={focusReopenButton}
 +              variant="ghost"
 +              className="pointer-events-auto"
                aria-label={gt`Toggle main sidebar`}
              />
            }
-@@ -503,6 +500,12 @@ export function AppSidebarLayout({
+@@ -503,6 +516,12 @@ export function AppSidebarLayout({
                }}
                style={windowControlsInsetStyle}
              >
@@ -4137,7 +4192,7 @@ index 0000000000000000000000000000000000000000..9ed022a6a20e915f7d92c89d25ebee3d
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091eea470fd1 100644
+index 41d7914bb71c2eb5b732a67e90bd247220f624b7..5b13176198396acb2a704dc83f64c12025ce2507 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
 @@ -1,5 +1,11 @@
@@ -4154,7 +4209,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
  import { T, useGT } from "gt-react";
  import { memo } from "react";
  import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-@@ -204,20 +210,29 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+@@ -204,20 +210,28 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
  }
  
  function SidebarUtilityItem({
@@ -4176,7 +4231,6 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
 -          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
 +          <SidebarMenuButton
 +            ref={buttonRef}
-+            className="relative"
 +            aria-label={typeof label === "string" ? label : undefined}
 +            onClick={onClick}
 +            size="icon"
@@ -4186,7 +4240,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
            </SidebarMenuButton>
          }
          label={label}
-@@ -226,7 +241,17 @@ function SidebarUtilityItem({
+@@ -226,7 +240,17 @@ function SidebarUtilityItem({
    );
  }
  
@@ -4205,7 +4259,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
    const gt = useGT();
-@@ -265,16 +290,39 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -265,16 +289,39 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
      void navigate({ to: "/usage" });
    };
  
@@ -4247,7 +4301,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
              <ArrowLeftIcon />
              <span>
                <T>Back</T>
-@@ -309,6 +357,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -309,6 +356,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
                onClick={handleUsageClick}
              />
            ) : null}
@@ -4271,7 +4325,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
          </>
        )}
        <SidebarThreadUndoNotice />
-@@ -317,7 +382,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -317,7 +381,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    );
  });
  
@@ -4280,7 +4334,7 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091e
    return (
      <SidebarFooter>
        {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
-@@ -326,7 +391,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -326,7 +390,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
        </div>
