@@ -6,6 +6,20 @@ This implementation pins Living Front-end in `frontend.lock` and applies `person
 
 This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
+## Thread details
+
+**Workflow** shows active runs tagged exactly `owner:<threadId>` on this thread’s environment. Open a row for run details. Enable Workflows in Settings → Labs on that environment.
+
+**Watching** is optional and requires an Exangelos build with the read-only local API. Set `exangelos settings set localApiPort=8123`, restart the daemon, then run `exangelos settings local-api`. In Settings → Labs → Watching, paste the loopback URL and token, then save. Only local threads connect. Disconnect removes the saved configuration.
+
+The token can read every session. The client saves it in local storage. Other frontends running at the same origin can read it. Trust the frontend and reserve the port for the daemon. A production desktop custom folder runs at `t3code://app`, already allowed by default. Opening the dev server directly in a browser uses `http://127.0.0.1:5733` by default. To allow it, run the following and restart the daemon. Substitute the actual dev port. This replaces the allow list, so retain any other origins you need.
+
+```sh
+exangelos settings set localApiOrigins=t3code://app,http://localhost:5173,http://127.0.0.1:5733
+```
+
+A blocked browser preflight also appears as **Offline**. Check the origin and port before replacing a token. Child layers can customize step and connector names in `apps/web/src/components/chat/threadActivityLabels.ts`.
+
 ## Extend an existing frontend
 
 See [Layers](LAYERS.md) to start a new implementation, edit it and publish just your changes. [Parent updates](PARENTS.md) explains automatic validation and repair. [Private subscriptions](PRIVATE.md) covers work repositories.

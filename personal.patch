@@ -1455,6 +1455,337 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +    </span>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..afac46772706d8017fcd203d34ef30ffda3f8f0d
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
+@@ -0,0 +1,156 @@
++import { RegistryProvider } from "@effect/atom-react";
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { expect, it, vi } from "vite-plus/test";
++import { userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
++import { saveWatchingConfig, watchingConfig } from "../../watching/settings";
++import { workflowAttentionAtom, type useWorkflowAttention } from "../workflows/workflowAttention";
++import { ThreadWatchingSection, ThreadWorkflowSection } from "./ThreadActivitySections";
++
++const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("sample") };
++
++it("opens the scoped workflow from a narrow panel and drops it when the feed fails", async () => {
++  const owner = {
++    id: thread.environmentId,
++    label: "Local",
++    generation: 1,
++    items: [],
++    omitted: 0,
++  };
++  const at = "2030-01-01T00:00:00Z";
++  const snapshot: ReturnType<typeof useWorkflowAttention> = {
++    items: [],
++    total: 0,
++    incomplete: false,
++    owners: [
++      {
++        ...owner,
++        status: "ready",
++        snapshot: {
++          workflows: [],
++          questions: [],
++          runs: [
++            {
++              runId: "demo",
++              title: "Sample",
++              workflow: "example",
++              version: 1,
++              tags: ["owner:sample"],
++              status: "running",
++              detail: null,
++              result: null,
++              pauses: 0,
++              retired: false,
++              resumesAt: null,
++              parentRunId: null,
++              parentStep: null,
++              startedAt: at,
++              updatedAt: at,
++              endedAt: null,
++              progress: {
++                done: 2,
++                failed: 0,
++                step: {
++                  name: "long-step-without-a-natural-breakpoint",
++                  kind: "step",
++                  status: "running",
++                  startedAt: at,
++                },
++              },
++            },
++          ],
++        },
++      },
++    ],
++  };
++  using attention = vi.spyOn(workflowAttentionAtom, "read").mockReturnValue(snapshot);
++  const panel = (value: typeof snapshot) => (
++    <RegistryProvider key={value.owners[0]?.status}>
++      <div className="w-44">
++        <ThreadWorkflowSection threadRef={thread} />
++      </div>
++    </RegistryProvider>
++  );
++  await using screen = await render(panel(snapshot));
++  const link = screen.getByRole("link");
++  await expect.element(screen.getByText("2 done")).toBeVisible();
++  const url = new URL(link.element().getAttribute("href")!, window.location.href);
++  expect(url.pathname).toBe("/workflows");
++  expect(Object.fromEntries(url.searchParams)).toMatchObject({
++    env: "local",
++    run: "demo",
++    detail: "run",
++  });
++  expect(link.element().scrollWidth).toBeLessThanOrEqual(link.element().clientWidth);
++  await userEvent.tab();
++  await expect.element(link).toHaveFocus();
++  const failed: typeof snapshot = {
++    items: [],
++    total: 0,
++    incomplete: true,
++    owners: [{ ...owner, status: "error" }],
++  };
++  attention.mockReturnValue(failed);
++  await screen.rerender(panel(failed));
++  await expect.element(screen.getByText("Unavailable")).toBeVisible();
++  expect(screen.container.querySelector("a")).toBeNull();
++});
++
++it("clears the previous watch immediately and never sends a remote session", async () => {
++  const credential = watchingConfig("http://127.0.0.1:8123", "synthetic");
++  saveWatchingConfig(credential);
++  const row = {
++    id: "sub_mock",
++    connector: "sample",
++    subject: "longsubjectwithoutanybreaksorwhitespace",
++    state: { _tag: "Expired" },
++    expiresAt: "2000-01-01T00:00:00Z",
++    wakeTarget: { harness: "t3", sessionId: thread.threadId },
++  };
++  const body = new ReadableStream<Uint8Array>({
++    start(controller) {
++      controller.enqueue(
++        new TextEncoder().encode(
++          `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: [row] })}\n\n`,
++        ),
++      );
++    },
++  });
++  const original = window.fetch.bind(window);
++  const requests: RequestInit[] = [];
++  using _fetch = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
++    if (!String(input).startsWith("http://127.0.0.1:8123/")) return original(input, init);
++    requests.push(init ?? {});
++    return Promise.resolve(
++      requests.length === 1 ? new Response(body) : new Response(null, { status: 401 }),
++    );
++  });
++  using _local = vi.spyOn(localEnvironmentIdAtom, "read").mockReturnValue(thread.environmentId);
++  const panel = (ref: typeof thread) => (
++    <RegistryProvider>
++      <div className="w-44">
++        <ThreadWatchingSection threadRef={ref} />
++      </div>
++    </RegistryProvider>
++  );
++  try {
++    await using screen = await render(panel(thread));
++    const item = screen.getByRole("listitem");
++    await expect.element(screen.getByText("Expired")).toBeVisible();
++    await userEvent.tab();
++    await expect.element(item).toHaveFocus();
++    expect(item.element().scrollWidth).toBeLessThanOrEqual(item.element().clientWidth);
++    await screen.rerender(panel({ ...thread, threadId: ThreadId.make("next") }));
++    expect(requests[0]?.signal?.aborted).toBe(true);
++    expect(screen.container.textContent).not.toContain(row.subject);
++    await expect.element(screen.getByText("Rejected auth")).toBeVisible();
++    await screen.rerender(panel({ ...thread, environmentId: EnvironmentId.make("remote") }));
++    expect(screen.container.textContent).toBe("");
++    expect(requests).toHaveLength(2);
++  } finally {
++    saveWatchingConfig(null);
++  }
++});
+diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..a56f6c84aa4e5dcbe82f6efb71759d60d62ec51c
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
+@@ -0,0 +1,163 @@
++import { useAtomValue } from "@effect/atom-react";
++import { workflowRunState } from "@t3tools/client-runtime/workflows";
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { Link } from "@tanstack/react-router";
++import { useGT, useLocale, useMessages } from "gt-react";
++import { useId, useSyncExternalStore } from "react";
++
++import { useNowMinute } from "../../hooks/useNowMinute";
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
++import { isLocalClient, useWatchingConfig } from "../../watching/settings";
++import { subscriptionStatus, watchingStore, type Subscription } from "../../watching/stream";
++import { RenderErrorBoundary } from "../RenderErrorBoundary";
++import { useWorkflowAttention } from "../workflows/workflowAttention";
++import { WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "../workflows/WorkflowRunProgress";
++import { ThreadDetailsSection } from "./ThreadDetailsSection";
++import { connectorLabels, workflowStepLabels } from "./threadActivityLabels";
++import { ownedWorkflows } from "./threadWorkflows";
++
++interface Props {
++  threadRef: ScopedThreadRef;
++}
++
++const rowClass =
++  "grid min-w-0 gap-1 rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none";
++const noteClass = "px-2.5 py-1 text-xs text-muted-foreground";
++
++export function ThreadWorkflowSection({ threadRef }: Props) {
++  const gt = useGT();
++  return (
++    <RenderErrorBoundary
++      resetKeys={[threadRef.environmentId, threadRef.threadId]}
++      fallback={<p className={noteClass}>{gt`Workflow unavailable`}</p>}
++    >
++      <WorkflowRuns threadRef={threadRef} />
++    </RenderErrorBoundary>
++  );
++}
++
++function WorkflowRuns({ threadRef }: Props) {
++  const gt = useGT();
++  const m = useMessages();
++  const heading = useId();
++  const owner = useWorkflowAttention().owners.find((entry) => entry.id === threadRef.environmentId);
++  if (!owner || owner.status === "loading") return null;
++  const rows = owner.snapshot ? ownedWorkflows(threadRef, owner.snapshot) : null;
++  if (rows?.length === 0) return null;
++  return (
++    <ThreadDetailsSection headingId={heading} title={gt`Workflow`} separated={false}>
++      {rows === null ? (
++        <p className={noteClass}>
++          {owner.status === "disabled" ? gt`Workflows disabled` : gt`Unavailable`}
++        </p>
++      ) : (
++        rows.map(({ key, search, node }) => {
++          const { run } = node;
++          const { word, tone } = workflowRunState(node, m);
++          const step = run.progress?.step?.name;
++          return (
++            <Link
++              key={key}
++              to="/workflows"
++              search={search}
++              preload={false}
++              className={`${rowClass} hover:bg-accent/50`}
++            >
++              <span className="flex min-w-0 items-center justify-between gap-2">
++                <span className="min-w-0 font-medium">{run.title || run.workflow}</span>
++                <WorkflowRunTrack node={node} />
++              </span>
++              {step && <span>{workflowStepLabels.get(step) ?? step}</span>}
++              <span className="flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
++                <span className={WORKFLOW_TONE_TEXT[tone]}>{word}</span>
++                {run.progress && <span>{gt`${{ count: run.progress.done }} done`}</span>}
++                {run.progress && run.progress.failed > 0 && (
++                  <span className="text-destructive-foreground">{gt`${{ count: run.progress.failed }} failed`}</span>
++                )}
++              </span>
++            </Link>
++          );
++        })
++      )}
++    </ThreadDetailsSection>
++  );
++}
++
++export function ThreadWatchingSection({ threadRef }: Props) {
++  const gt = useGT();
++  const local = useAtomValue(localEnvironmentIdAtom);
++  if (local !== threadRef.environmentId || !isLocalClient(window.location)) return null;
++  return (
++    <RenderErrorBoundary
++      resetKeys={[local, threadRef.threadId]}
++      fallback={<p className={noteClass}>{gt`Watching unavailable`}</p>}
++    >
++      <LocalWatching threadRef={threadRef} />
++    </RenderErrorBoundary>
++  );
++}
++
++function LocalWatching({ threadRef: { environmentId, threadId } }: Props) {
++  const gt = useGT();
++  const heading = useId();
++  const local = useAtomValue(localEnvironmentIdAtom);
++  const config = useWatchingConfig();
++  const store = watchingStore({ environmentId, threadId }, local, config);
++  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
++  if (state.kind === "unconfigured") return null;
++  return (
++    <ThreadDetailsSection headingId={heading} title={gt`Watching`} separated={false}>
++      {state.kind === "list" ? (
++        <Subscriptions rows={state.rows} />
++      ) : (
++        <p role="status" className={noteClass}>
++          {
++            {
++              connecting: gt`Connecting…`,
++              offline: gt`Offline`,
++              rejected: gt`Rejected auth`,
++              empty: gt`No subscriptions`,
++            }[state.kind]
++          }
++        </p>
++      )}
++    </ThreadDetailsSection>
++  );
++}
++
++function Subscriptions({ rows }: { rows: readonly Subscription[] }) {
++  const gt = useGT();
++  const locale = useLocale();
++  const now = Date.parse(`${useNowMinute()}Z`);
++  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
++  const labels = {
++    Active: gt`Active`,
++    Paused: gt`Paused`,
++    Expired: gt`Expired`,
++    Ended: gt`Ended`,
++    Cancelled: gt`Cancelled`,
++  };
++  return (
++    <ul>
++      {rows.map((row) => {
++        const status = subscriptionStatus(row, now);
++        return (
++          <li key={row.id} tabIndex={0} className={rowClass}>
++            <span className="flex flex-wrap justify-between gap-x-2 text-2xs text-muted-foreground">
++              <span>{connectorLabels.get(row.connector) ?? row.connector}</span>
++              <span
++                className={status === "Expired" ? "font-medium text-warning-foreground" : undefined}
++              >
++                {labels[status]}
++              </span>
++            </span>
++            <span className="font-medium">{row.renamed || row.subject}</span>
++            <time className="text-2xs text-muted-foreground" dateTime={row.expiresAt}>
++              {gt`Expiry ${{ time: date.format(Date.parse(row.expiresAt)) }}`}
++            </time>
++          </li>
++        );
++      })}
++    </ul>
++  );
++}
 diff --git a/apps/web/src/components/chat/ThreadAutomationsPanel.tsx b/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
 index 1ea91e527bcd00986ed8db42f592550df7cfd11d..e29e35fcc4412f3b46e1cc1d52949807a6af02f2 100644
 --- a/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
@@ -1847,10 +2178,33 @@ index 7d0beb78f8979a052f1f879af906dbb98a9d2f27..cd43722328577dfbb154ce341433c002
    );
    return (
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..cc13185625204063325a11303f2c961805a14e1d 100644
+index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..42e37ad931033898387470c414d99f2e3b3967a7 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-@@ -328,7 +328,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -44,6 +44,7 @@ import { useClientSettings } from "../../hooks/useSettings";
+ import { useProject, useServerConfigs } from "../../state/entities";
+ import { filesystemEnvironment } from "../../state/filesystem";
+ import { useEnvironmentQuery } from "../../state/query";
++import { ThreadWorkflowSection, ThreadWatchingSection } from "./ThreadActivitySections";
+ import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
+ import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+ import { cn } from "../../lib/utils";
+@@ -263,6 +264,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+                 ) : null}
+               </>
+             ) : null,
++          workflow:
++            props.isServerThread && visible.workflow ? (
++              <ThreadWorkflowSection threadRef={activeThreadRef} />
++            ) : null,
++          watching:
++            props.isServerThread && visible.watching ? (
++              <ThreadWatchingSection threadRef={activeThreadRef} />
++            ) : null,
+           git:
+             show.git && props.gitCwd ? (
+               <GitActionsControl
+@@ -328,7 +337,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
          };
          return (
            <>
@@ -3369,11 +3723,41 @@ index 8f57c8380346bb1da80969e9ed3329155260a40c..b197fa2144e30f0bb43725a2eaac5bd9
                    <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
                      {activeItem.userText ?? <T>User message</T>}
                    </span>
+diff --git a/apps/web/src/components/chat/threadActivityLabels.ts b/apps/web/src/components/chat/threadActivityLabels.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ab7d1846eb76bc94c835676f1ef3dd187fb06ce2
+--- /dev/null
++++ b/apps/web/src/components/chat/threadActivityLabels.ts
+@@ -0,0 +1,2 @@
++export const workflowStepLabels: ReadonlyMap<string, string> = new Map();
++export const connectorLabels: ReadonlyMap<string, string> = new Map();
+diff --git a/apps/web/src/components/chat/threadDetailsItems.test.ts b/apps/web/src/components/chat/threadDetailsItems.test.ts
+index 9e067bfcb64f96e7cf70686c9413a3b627727b75..57961e88f3a712b9a60901d42261676f77d37c0b 100644
+--- a/apps/web/src/components/chat/threadDetailsItems.test.ts
++++ b/apps/web/src/components/chat/threadDetailsItems.test.ts
+@@ -68,6 +68,8 @@ describe("thread details items", () => {
+       "branch",
+       "git",
+       "repositories",
++      "workflow",
++      "watching",
+       "servers",
+       "automations",
+     ]);
 diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
-index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..86fe3ed870856d84e64024b9c95075e61b913c43 100644
+index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..57dc54fc0fd657dc9a4604abfa91ff12d0bd31be 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.ts
 +++ b/apps/web/src/components/chat/threadDetailsItems.ts
-@@ -23,7 +23,7 @@ export const THREAD_DETAILS_ITEMS = [
+@@ -10,6 +10,8 @@ export const THREAD_DETAILS_ITEMS = [
+   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
+   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+   { id: "repositories", label: msg("Repositories"), defaultVisible: true },
++  { id: "workflow", label: msg("Workflow"), defaultVisible: true },
++  { id: "watching", label: msg("Watching"), defaultVisible: true },
+   {
+     id: "changes",
+     label: msg({ context: "thread details item: version control changes" })`Changes`,
+@@ -23,7 +25,7 @@ export const THREAD_DETAILS_ITEMS = [
    { id: "automations", label: msg("Automations"), defaultVisible: true },
    {
      id: "lineage",
@@ -3382,7 +3766,15 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..86fe3ed870856d84e64024b9c95075e6
      defaultVisible: true,
    },
    { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
-@@ -96,7 +96,7 @@ export const THREAD_DETAILS_BLOCKS = [
+@@ -90,13 +92,15 @@ export const THREAD_DETAILS_BLOCKS = [
+   { id: "branch", group: "versionControl", label: msg("Branch and pull request") },
+   { id: "git", group: "versionControl", label: msg("Git actions") },
+   { id: "repositories", group: "versionControl", label: msg("Repositories") },
++  { id: "workflow", group: null, label: msg("Workflow") },
++  { id: "watching", group: null, label: msg("Watching") },
+   {
+     id: "servers",
+     group: null,
      label: msg({ context: "thread details item: running dev servers" })`Servers`,
    },
    { id: "automations", group: null, label: msg("Automations") },
@@ -3391,6 +3783,90 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..86fe3ed870856d84e64024b9c95075e6
    { id: "tasks", group: null, label: msg("Agent tasks") },
    { id: "usage", group: null, label: msg("Usage limits") },
    { id: "context", group: null, label: msg("Context window") },
+diff --git a/apps/web/src/components/chat/threadWorkflows.test.ts b/apps/web/src/components/chat/threadWorkflows.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0edb15d76a9d5e4cab5c193e7abc5ca263414a08
+--- /dev/null
++++ b/apps/web/src/components/chat/threadWorkflows.test.ts
+@@ -0,0 +1,56 @@
++import { EnvironmentId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++
++import { ownedWorkflows } from "./threadWorkflows";
++
++const first = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("alpha") };
++const start = "2030-01-01T00:00:00Z";
++const run: WorkflowRun = {
++  runId: "shared",
++  workflow: "sample",
++  version: 1,
++  title: "Sample",
++  status: "running",
++  detail: null,
++  result: null,
++  pauses: 0,
++  retired: false,
++  resumesAt: null,
++  parentRunId: null,
++  parentStep: null,
++  startedAt: start,
++  updatedAt: start,
++  endedAt: null,
++  tags: ["extra", "owner:alpha"],
++};
++
++it("shows only directly tagged active runs, including tagged children", () => {
++  const snapshot = {
++    workflows: [],
++    questions: [],
++    runs: [
++      run,
++      { ...run, runId: "nested", parentRunId: run.runId, status: "paused" as const },
++      { ...run, runId: "untagged", parentRunId: run.runId, tags: undefined },
++      { ...run, runId: "other", tags: ["owner:alphabet", "co-owner:alpha", "owner:ALPHA"] },
++      { ...run, runId: "finished", status: "completed" as const, endedAt: start },
++    ],
++  };
++  expect(ownedWorkflows(first, snapshot).map((row) => row.node.run.runId)).toEqual([
++    "shared",
++    "nested",
++  ]);
++  expect(ownedWorkflows({ ...first, threadId: ThreadId.make("child") }, snapshot)).toEqual([]);
++});
++
++it("keeps matching run ids separate in row keys and detail links", () => {
++  const second = { ...first, environmentId: EnvironmentId.make("other") };
++  const rows = [first, second].flatMap((thread) =>
++    ownedWorkflows(thread, { workflows: [], questions: [], runs: [run] }),
++  );
++  expect(new Set(rows.map(({ key }) => key)).size).toBe(2);
++  expect(rows.map(({ search }) => search)).toEqual([
++    { env: "local", run: "shared", detail: "run" },
++    { env: "other", run: "shared", detail: "run" },
++  ]);
++});
+diff --git a/apps/web/src/components/chat/threadWorkflows.ts b/apps/web/src/components/chat/threadWorkflows.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a01198614d8ceb767483f26dfdbb5d003433057
+--- /dev/null
++++ b/apps/web/src/components/chat/threadWorkflows.ts
+@@ -0,0 +1,16 @@
++import { allWorkflowRunNodes, groupWorkflowRuns } from "@t3tools/client-runtime/workflows";
++import type { ScopedThreadRef, WorkflowRunsSnapshot } from "@t3tools/contracts";
++
++export function ownedWorkflows(
++  { environmentId, threadId }: ScopedThreadRef,
++  snapshot: WorkflowRunsSnapshot,
++) {
++  const tag = `owner:${threadId}`;
++  const runs = snapshot.runs.filter((run) => run.endedAt === null && run.tags?.includes(tag));
++  if (runs.length === 0) return [];
++  return allWorkflowRunNodes(groupWorkflowRuns([], runs, snapshot.questions)).map((node) => ({
++    key: JSON.stringify([environmentId, node.run.runId]),
++    search: { env: environmentId, run: node.run.runId, detail: "run" as const },
++    node,
++  }));
++}
 diff --git a/apps/web/src/components/files/FileSelectionToolbar.tsx b/apps/web/src/components/files/FileSelectionToolbar.tsx
 index e2a8c2a21d7c4c09b4bdb792330c79d771df6b36..d6570cdd78c62a0bbc2e2d02d20e477ac1f18a65 100644
 --- a/apps/web/src/components/files/FileSelectionToolbar.tsx
@@ -3403,6 +3879,137 @@ index e2a8c2a21d7c4c09b4bdb792330c79d771df6b36..d6570cdd78c62a0bbc2e2d02d20e477a
        aria-label={gt`Selection actions`}
        data-file-selection-toolbar=""
        className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+index c2db4b4e94f6a5fc8c964dbf485b425df3019a99..62daaa9677f6b8ca6ce9645982abd905a42eb76f 100644
+--- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
++++ b/apps/web/src/components/settings/LabsSettingsPanel.tsx
+@@ -18,6 +18,7 @@ import { Button } from "../ui/button";
+ import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { Switch } from "../ui/switch";
++import { WatchingSettings } from "./WatchingSettings";
+ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+ import { ScopedSwitch } from "./ScopedSwitch";
+ import {
+@@ -49,6 +50,7 @@ export function LabsSettingsPanel() {
+         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+         <WorkflowsRow />
+         <WorkflowSkippedRunsRow />
++        <WatchingSettings />
+         <BackgroundCompactionRow />
+         <McpGatewayRow />
+         <SimlockHostsRow />
+diff --git a/apps/web/src/components/settings/WatchingSettings.tsx b/apps/web/src/components/settings/WatchingSettings.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ed022a6a20e915f7d92c89d25ebee3d23e675e6
+--- /dev/null
++++ b/apps/web/src/components/settings/WatchingSettings.tsx
+@@ -0,0 +1,105 @@
++import { useAtomValue } from "@effect/atom-react";
++import { useGT } from "gt-react";
++import { useState } from "react";
++
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
++import {
++  isLocalClient,
++  saveWatchingConfig,
++  useWatchingConfig,
++  watchingConfig,
++} from "../../watching/settings";
++import { Button } from "../ui/button";
++import { Input } from "../ui/input";
++import { SecretInput } from "./SecretInput";
++import { SettingsRow } from "./settingsLayout";
++import { useOptionalSettingsScope } from "./SettingsScopeContext";
++
++export function WatchingSettings() {
++  const local = useAtomValue(localEnvironmentIdAtom);
++  const scope = useOptionalSettingsScope()?.scope;
++  if (
++    !local ||
++    !isLocalClient(window.location) ||
++    (scope &&
++      scope.kind !== "all" &&
++      !(scope.kind === "environment" && scope.environmentId === local))
++  )
++    return null;
++  return <LocalWatchingSettings />;
++}
++
++function LocalWatchingSettings() {
++  const gt = useGT();
++  const saved = useWatchingConfig();
++  const [url, setUrl] = useState<string | null>(null);
++  const [token, setToken] = useState("");
++  const [error, setError] = useState<string | null>(null);
++  const baseUrl = url ?? saved?.baseUrl ?? "http://127.0.0.1:8123";
++  const save = (clear: boolean) => {
++    const next = clear ? null : watchingConfig(baseUrl, token);
++    if (!clear && !next) {
++      setError(gt`Enter the local API URL with its port and paste the token.`);
++      return;
++    }
++    if (!saveWatchingConfig(next)) {
++      setError(gt`Could not update local storage.`);
++      return;
++    }
++    setToken("");
++    setUrl(null);
++    setError(null);
++  };
++  return (
++    <SettingsRow
++      devicePreference
++      title={gt`Watching`}
++      description={gt`Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.`}
++      status={saved ? gt`Configured` : undefined}
++    >
++      <form
++        className="mt-2 grid gap-2 text-xs"
++        onSubmit={(event) => {
++          event.preventDefault();
++          save(false);
++        }}
++      >
++        <label className="grid gap-1">
++          {gt`Local API URL`}
++          <Input
++            type="url"
++            required
++            autoComplete="off"
++            value={baseUrl}
++            onChange={(event) => setUrl(event.target.value)}
++          />
++        </label>
++        <label className="grid gap-1">
++          {gt`Local API token`}
++          <SecretInput
++            required
++            configured={saved !== null}
++            value={token}
++            onChange={(event) => setToken(event.target.value)}
++          />
++        </label>
++        {error && (
++          <p role="alert" className="text-destructive-foreground">
++            {error}
++          </p>
++        )}
++        <div className="flex flex-wrap gap-2">
++          <Button size="sm" type="submit">{gt`Save`}</Button>
++          {saved && (
++            <Button
++              size="sm"
++              variant="outline"
++              type="button"
++              onClick={() => save(true)}
++            >{gt`Disconnect`}</Button>
++          )}
++        </div>
++      </form>
++    </SettingsRow>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
 index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c893a7205942a80d95e45c5a91b86277e4744d9a 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -7853,10 +8460,10 @@ index 0000000000000000000000000000000000000000..9e55d51917a027b4e2bdb62d3df3b5b7
 +});
 diff --git a/apps/web/src/components/workflows/workflowAttention.ts b/apps/web/src/components/workflows/workflowAttention.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d9eea777c48bf81d43a2ef8b54f397d9628b092d
+index 0000000000000000000000000000000000000000..f65c7b1487cd10bf4e69795f77f7dc2b7ddab0d0
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAttention.ts
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,239 @@
 +import { parseUrl } from "@t3tools/shared/url";
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -7954,6 +8561,7 @@ index 0000000000000000000000000000000000000000..d9eea777c48bf81d43a2ef8b54f397d9
 +  synchronizedGeneration?: number | undefined;
 +  omitted: number;
 +  items: readonly AttentionItem[];
++  snapshot?: WorkflowRunsSnapshot;
 +}
 +export function questionItem(
 +  owner: EnvironmentId,
@@ -8075,6 +8683,7 @@ index 0000000000000000000000000000000000000000..d9eea777c48bf81d43a2ef8b54f397d9
 +      receivedAt: result?._tag === "Success" ? result.timestamp : undefined,
 +      status,
 +      items,
++      snapshot,
 +      omitted: snapshot.unlisted?.questions ?? 0,
 +    };
 +  });
@@ -11725,6 +12334,358 @@ index 7c4f40a2fdd481f3577eddaf078d9fce1c855d86..29ae29947925a9745628e4c035b2be23
    applyThemeBackground(palette?.id);
  
    if (palette) {
+diff --git a/apps/web/src/watching/settings.ts b/apps/web/src/watching/settings.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc9393f9d8f6
+--- /dev/null
++++ b/apps/web/src/watching/settings.ts
+@@ -0,0 +1,64 @@
++import * as Schema from "effect/Schema";
++import { useSyncExternalStore } from "react";
++
++import { subscribeLocalStorageKey } from "../hooks/useLocalStorage";
++
++const key = "f8y.watching.v1";
++const decode = Schema.decodeUnknownOption(
++  Schema.fromJsonString(
++    Schema.Struct({
++      baseUrl: Schema.String,
++      token: Schema.String,
++    }),
++  ),
++);
++
++export function watchingConfig(baseUrl: string, token: string) {
++  const match = /^http:\/\/(?:127\.0\.0\.1|localhost):([1-9]\d{0,4})\/?$/.exec(baseUrl.trim());
++  if (!match || Number(match[1]) > 65535 || !/^[\w-]+$/.test(token.trim())) return null;
++  return { baseUrl: `http://127.0.0.1:${match[1]}`, token: token.trim() };
++}
++
++export type WatchingConfig = NonNullable<ReturnType<typeof watchingConfig>>;
++
++export function isLocalClient(location: Pick<Location, "hostname" | "protocol">) {
++  return (
++    ((location.protocol === "t3code:" || location.protocol === "t3code-dev:") &&
++      location.hostname === "app") ||
++    ((location.protocol === "http:" || location.protocol === "https:") &&
++      (location.hostname === "127.0.0.1" ||
++        location.hostname === "localhost" ||
++        location.hostname === "[::1]"))
++  );
++}
++
++// Storage errors can include the serialized value, so keep them out of the logging settings path.
++function read() {
++  try {
++    return window.localStorage.getItem(key);
++  } catch {
++    return null;
++  }
++}
++
++function subscribe(notify: () => void) {
++  return subscribeLocalStorageKey(key, notify);
++}
++
++export function useWatchingConfig() {
++  const raw = useSyncExternalStore(subscribe, read);
++  if (raw === null) return null;
++  const value = decode(raw);
++  return value._tag === "Some" ? watchingConfig(value.value.baseUrl, value.value.token) : null;
++}
++
++export function saveWatchingConfig(config: WatchingConfig | null) {
++  try {
++    if (config === null) window.localStorage.removeItem(key);
++    else window.localStorage.setItem(key, JSON.stringify(config));
++    window.dispatchEvent(new StorageEvent("storage", { key }));
++    return true;
++  } catch {
++    return false;
++  }
++}
+diff --git a/apps/web/src/watching/stream.test.ts b/apps/web/src/watching/stream.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bbe630118e4cd1005832f29ba38e7b4e054b53e8
+--- /dev/null
++++ b/apps/web/src/watching/stream.test.ts
+@@ -0,0 +1,139 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { expect, it, vi } from "vite-plus/test";
++
++import { isLocalClient, watchingConfig } from "./settings";
++import {
++  subscriptionFrames,
++  subscriptionStatus,
++  watchingStore,
++  type WatchingState,
++} from "./stream";
++
++const thread = {
++  environmentId: EnvironmentId.make("local"),
++  threadId: ThreadId.make("alpha&beta"),
++};
++const config = () => watchingConfig("http://127.0.0.1:8123/", "synthetic")!;
++const row = {
++  id: "sub_demo",
++  connector: "sample",
++  subject: "Café",
++  expiresAt: "2030-01-01T00:00:00Z",
++  state: { _tag: "Active" as const },
++  wakeTarget: { harness: "t3", sessionId: thread.threadId },
++};
++const frame = (...subscriptions: unknown[]) =>
++  `event: subscriptions\r\ndata: ${JSON.stringify({ subscriptions })}\r\n\r\n`;
++const bytes = (text: string) => new TextEncoder().encode(text);
++
++it("reads fragmented UTF-8 and multiple events, ignoring heartbeats and unrelated targets", () => {
++  const updates: WatchingState[] = [];
++  const feed = subscriptionFrames(thread.threadId, (state) => updates.push(state));
++  const packet = bytes(
++    frame(
++      { ...row, wakeTarget: undefined },
++      { ...row, wakeTarget: { harness: "t3-workflow", sessionId: thread.threadId } },
++      { ...row, wakeTarget: { harness: "t3", sessionId: thread.threadId + "x" } },
++      row,
++    ),
++  );
++  for (const byte of packet.slice(0, -1)) feed(Uint8Array.of(byte));
++  expect(updates).toEqual([]);
++  feed(bytes("\n: keep-alive\n\nevent: other\ndata: ignored\n\n" + frame().replaceAll("\r", "")));
++  expect(updates).toEqual([{ kind: "list", rows: [row] }, { kind: "empty" }]);
++});
++
++it("keeps closed states and distinguishes announced and elapsed expiry", () => {
++  const expiry = Date.parse(row.expiresAt);
++  expect(subscriptionStatus(row, expiry - 1)).toBe("Active");
++  expect(subscriptionStatus(row, expiry)).toBe("Expired");
++  expect(subscriptionStatus({ ...row, state: { _tag: "Expired" } }, expiry - 1)).toBe("Expired");
++  expect(subscriptionStatus({ ...row, state: { _tag: "Ended" } }, expiry)).toBe("Ended");
++});
++
++it("rejects nonlocal clients and URLs, including authority and path tricks", () => {
++  expect(isLocalClient(new URL("https://remote.invalid"))).toBe(false);
++  expect(isLocalClient(new URL("t3code://app"))).toBe(true);
++  for (const url of [
++    "https://remote.invalid",
++    "http://127.0.0.1:82@remote.invalid",
++    "http://localhost:82/path",
++    "http://127.0.0.1:65536",
++  ]) {
++    expect(watchingConfig(url, "synthetic")).toBeNull();
++  }
++});
++
++it("never connects for unconfigured or remote threads", () => {
++  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error());
++  for (const store of [
++    watchingStore(thread, thread.environmentId, null),
++    watchingStore(thread, "remote", config()),
++  ]) {
++    const stop = store.subscribe(vi.fn());
++    expect(store.getSnapshot().kind).toBe("unconfigured");
++    stop();
++  }
++  expect(fetch).not.toHaveBeenCalled();
++});
++
++it.each([401, 403])("backs off after network failure and EOF, then stops on %i", async (status) => {
++  vi.useFakeTimers();
++  using fetch = vi
++    .spyOn(globalThis, "fetch")
++    .mockRejectedValueOnce(new Error())
++    .mockResolvedValueOnce(new Response(""))
++    .mockResolvedValueOnce(new Response(null, { status }));
++  const store = watchingStore(thread, thread.environmentId, config());
++  const stop = store.subscribe(vi.fn());
++  try {
++    await vi.advanceTimersByTimeAsync(0);
++    expect(store.getSnapshot().kind).toBe("offline");
++    await vi.advanceTimersByTimeAsync(2999);
++    expect(fetch).toHaveBeenCalledTimes(2);
++    await vi.advanceTimersByTimeAsync(1);
++    expect(store.getSnapshot().kind).toBe("rejected");
++    await vi.runOnlyPendingTimersAsync();
++    expect(fetch).toHaveBeenCalledTimes(3);
++  } finally {
++    stop();
++    vi.useRealTimers();
++  }
++});
++
++it("sends the credential only in a header and drops the old session on switch", async () => {
++  const saved = config();
++  const stream = new ReadableStream<Uint8Array>({
++    start(controller) {
++      controller.enqueue(bytes(frame(row)));
++    },
++  });
++  using fetch = vi
++    .spyOn(globalThis, "fetch")
++    .mockResolvedValueOnce(new Response(stream))
++    .mockResolvedValueOnce(new Response(null, { status: 401 }));
++  const first = watchingStore(thread, thread.environmentId, saved);
++  const loaded = Promise.withResolvers<void>();
++  const stop = first.subscribe(loaded.resolve);
++  await loaded.promise;
++  expect(first.getSnapshot().kind).toBe("list");
++  const [url, options] = fetch.mock.calls[0]!;
++  expect(String(url)).toBe(
++    "http://127.0.0.1:8123/v1/subscriptions/stream?harness=t3&session=alpha%26beta",
++  );
++  expect(new Headers(options?.headers).get("Authorization") === `Bearer ${saved.token}`).toBe(true);
++  expect(options?.redirect).toBe("error");
++  expect(options?.credentials).toBe("omit");
++  stop();
++  expect(options?.signal?.aborted).toBe(true);
++  expect(first.getSnapshot().kind).toBe("connecting");
++  const next = watchingStore(
++    { ...thread, threadId: ThreadId.make("gamma") },
++    thread.environmentId,
++    saved,
++  );
++  const close = next.subscribe(vi.fn());
++  expect(next.getSnapshot().kind).toBe("connecting");
++  expect(String(fetch.mock.calls[1]![0])).toContain("session=gamma");
++  close();
++});
+diff --git a/apps/web/src/watching/stream.ts b/apps/web/src/watching/stream.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7a8ea1193
+--- /dev/null
++++ b/apps/web/src/watching/stream.ts
+@@ -0,0 +1,131 @@
++import * as Schema from "effect/Schema";
++import type { ScopedThreadRef } from "@t3tools/contracts";
++
++import type { WatchingConfig } from "./settings";
++
++const Subscription = Schema.Struct({
++  id: Schema.String,
++  connector: Schema.String,
++  subject: Schema.String,
++  renamed: Schema.optionalKey(Schema.String),
++  expiresAt: Schema.String,
++  state: Schema.Struct({
++    _tag: Schema.Literals(["Active", "Paused", "Expired", "Ended", "Cancelled"]),
++  }),
++  wakeTarget: Schema.optionalKey(
++    Schema.Struct({ harness: Schema.String, sessionId: Schema.String }),
++  ),
++});
++export type Subscription = typeof Subscription.Type;
++const decode = Schema.decodeUnknownSync(
++  Schema.fromJsonString(
++    Schema.Struct({
++      subscriptions: Schema.Array(Subscription),
++    }),
++  ),
++);
++
++const expired = "Expired" as const;
++
++export function subscriptionStatus(row: Subscription, now: number) {
++  const status = row.state._tag;
++  return (status === "Active" || status === "Paused") && Date.parse(row.expiresAt) <= now
++    ? expired
++    : status;
++}
++
++export type WatchingState =
++  | { kind: "unconfigured" | "connecting" | "offline" | "rejected" | "empty" }
++  | { kind: "list"; rows: readonly Subscription[] };
++
++export function subscriptionFrames(session: string, emit: (state: WatchingState) => void) {
++  const decoder = new TextDecoder();
++  let pending = "";
++  return (chunk: Uint8Array) => {
++    const frames = (pending + decoder.decode(chunk, { stream: true })).split(/\r?\n\r?\n/);
++    pending = frames.pop() ?? "";
++    for (const frame of frames) {
++      const lines = frame.split(/\r?\n/);
++      if (!lines.some((line) => /^event: ?subscriptions$/.test(line))) continue;
++      const data = lines
++        .filter((line) => line.startsWith("data:"))
++        .map((line) => line.slice(5))
++        .join("\n");
++      const rows = decode(data).subscriptions.filter(
++        ({ wakeTarget }) => wakeTarget?.harness === "t3" && wakeTarget.sessionId === session,
++      );
++      emit(rows.length === 0 ? { kind: "empty" } : { kind: "list", rows });
++    }
++  };
++}
++
++export function watchingStore(
++  thread: ScopedThreadRef,
++  localEnvironmentId: string | null,
++  config: WatchingConfig | null,
++) {
++  const enabled = thread.environmentId === localEnvironmentId && config !== null;
++  const initial: WatchingState = { kind: enabled ? "connecting" : "unconfigured" };
++  let state: WatchingState = initial;
++  return {
++    getSnapshot: (): WatchingState => state,
++    subscribe(notify: () => void) {
++      if (!enabled) return () => {};
++      const controller = new AbortController();
++      const { signal } = controller;
++      const query = new URLSearchParams({ harness: "t3", session: thread.threadId });
++      const url = `${config.baseUrl}/v1/subscriptions/stream?${query}`;
++      let delay = 1000;
++      let retry: ReturnType<typeof setTimeout> | undefined;
++      const update = (next: WatchingState) => {
++        if (signal.aborted) return;
++        state = next;
++        notify();
++      };
++      const connect = async () => {
++        try {
++          const response = await fetch(url, {
++            signal,
++            headers: { Authorization: `Bearer ${config.token}`, Accept: "text/event-stream" },
++            credentials: "omit",
++            redirect: "error",
++            referrerPolicy: "no-referrer",
++            cache: "no-store",
++          });
++          if (response.status === 401 || response.status === 403) {
++            update({ kind: "rejected" });
++            return;
++          }
++          if (response.ok && response.body) {
++            const feed = subscriptionFrames(thread.threadId, (next) => {
++              delay = 1000;
++              update(next);
++            });
++            const reader = response.body.getReader();
++            try {
++              while (!signal.aborted) {
++                const chunk = await reader.read();
++                if (chunk.done) break;
++                feed(chunk.value);
++              }
++            } finally {
++              await reader.cancel();
++            }
++          }
++        } catch {
++          // A network failure and EOF both need a fresh snapshot.
++        }
++        if (signal.aborted) return;
++        update({ kind: "offline" });
++        retry = setTimeout(() => void connect(), delay);
++        delay = Math.min(delay * 2, 30000);
++      };
++      void connect();
++      return () => {
++        controller.abort();
++        clearTimeout(retry);
++        state = initial;
++      };
++    },
++  };
++}
 diff --git a/docs/internals/workflow-questions/fixtures.json b/docs/internals/workflow-questions/fixtures.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..a5fd0e1173c3d1c42fda1d861e13a2dd88fe8bfa
