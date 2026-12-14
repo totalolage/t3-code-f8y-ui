@@ -4553,7 +4553,7 @@ index 0000000000000000000000000000000000000000..6ea97660ba33277b9ee5194dc384a181
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..cb001dad0ebd25e69f31c3b0f2bd1e6ac80ce5b7
+index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864da4c2dfb
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 @@ -0,0 +1,259 @@
@@ -4640,7 +4640,7 @@ index 0000000000000000000000000000000000000000..cb001dad0ebd25e69f31c3b0f2bd1e6a
 +}
 +
 +const row =
-+  "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
++  "flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 +
 +function WorkflowList({ sessions, ...nav }: { sessions: Session[] } & Navigation) {
 +  const gt = useGT();
@@ -4727,7 +4727,7 @@ index 0000000000000000000000000000000000000000..cb001dad0ebd25e69f31c3b0f2bd1e6a
 +              <button
 +                type="button"
 +                aria-current={key === current ? "page" : undefined}
-+                className="flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-current:bg-accent"
++                className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-current:bg-accent"
 +                onClick={() => onOpen(s.ref)}
 +              >
 +                <span className="flex w-full min-w-0 items-center gap-1.5 text-2xs text-secondary-label">
