@@ -1,0 +1,25 @@
+PRIVATE.md
+  s_0aaf06a48a1475::t_25b48c92b53bdf 15
+frontend.lock
+  s_0aaf06a48a1475::t_576ac910ca9cde 1
+starter.py
+  s_0aaf06a48a1475::t_689af972c3eb70 62-68,581
+test_starter.py
+  s_0aaf06a48a1475::t_3bfb01c930bd4f 1,15-35,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "82ff96d4b2fdf13584531525c2b202dfe73857ff",
+  "prompts": {},
+  "sessions": {
+    "s_0aaf06a48a1475": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "33773830-c6ba-40e9-939f-1b10f8e663b8",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
