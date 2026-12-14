@@ -117,7 +117,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..665ed5d5f28693c4727dc116e99470b905abeaf6 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..4625c6527e1d8f54ed6aae9d690d9d29987e9305 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -281,7 +281,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..665ed5d5f28693c4727dc116e99470b9
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1486,146 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1486,155 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -374,7 +374,12 @@ index 25f498b9c087a6705df0b114a0724797d872387d..665ed5d5f28693c4727dc116e99470b9
 +    },
 +  };
 +  vi.mocked(useProjects).mockReturnValue([p, other]);
-+  vi.mocked(useQuietThreadShells).mockReturnValue([...sessions, reviewer, remoteChild]);
++  const settled = {
++    ...threadShell(p.id, 80),
++    settledOverride: "settled" as const,
++    settledAt: p.createdAt,
++  };
++  vi.mocked(useQuietThreadShells).mockReturnValue([...sessions, reviewer, remoteChild, settled]);
 +  await using screen = await render(
 +    <SidebarProvider>
 +      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -382,6 +387,10 @@ index 25f498b9c087a6705df0b114a0724797d872387d..665ed5d5f28693c4727dc116e99470b9
 +  );
 +  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
 +  const root = screen.getByRole("button", { name: /Workflows.*Running 1/ });
++  const settledToggle = screen.getByTestId("sidebar-settled-shelf-toggle").element();
++  expect(
++    settledToggle.compareDocumentPosition(root.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
++  ).toBeTruthy();
 +  await expect.element(root).toHaveAttribute("aria-expanded", "false");
 +  await userEvent.click(root);
 +  const first = screen.getByRole("button", { name: /Atlas.*Review pool.*Thread 0$/ });
@@ -494,7 +503,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 2ed4e087211d91566967532d9c0a6144a43e8256..dc754530a16c6c7d0c9f7becff5ea873412dcd5f 100644
+index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41dea3a7b964 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,3 +1,16 @@
@@ -767,23 +776,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..dc754530a16c6c7d0c9f7becff5ea873
                    scopeGroups={scopeGroups}
                    scopedProjectGroups={scopedProjectGroups}
                    projectScopeKeys={projectScopeKeys}
-@@ -3550,6 +3626,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-               activeSearchResultIndex={activeSearchResultIndex}
-               onClearSearch={clearThreadSearch}
-             />
-+            {!isSearchingThreads && (
-+              <SidebarWorkflowSessions
-+                threads={threads}
-+                groups={scopedProjectGroups.length ? scopedProjectGroups : projectGroups}
-+                current={routeThreadKey}
-+                workflowBadges={workflowRows.byThread}
-+                onOpen={openWorkflowSession}
-+              />
-+            )}
-           </SidebarGroup>
-         }
-       >
-@@ -3752,6 +3837,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3752,6 +3828,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              optimisticDrop !== null
                            }
                            thread={thread}
@@ -791,7 +784,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..dc754530a16c6c7d0c9f7becff5ea873
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3961,6 +4047,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3961,6 +4038,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -815,7 +808,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..dc754530a16c6c7d0c9f7becff5ea873
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3969,6 +4072,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3969,6 +4063,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -823,8 +816,19 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..dc754530a16c6c7d0c9f7becff5ea873
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4168,7 +4272,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4166,9 +4261,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+               </SidebarSortableContext>
+             </DndContext>
            ) : null}
++          {!isSearchingThreads && (
++            <SidebarWorkflowSessions
++              threads={threads}
++              groups={scopedProjectGroups.length ? scopedProjectGroups : projectGroups}
++              current={routeThreadKey}
++              workflowBadges={workflowRows.byThread}
++              onOpen={openWorkflowSession}
++            />
++          )}
          </SidebarGroup>
        </SidebarContent>
 -      <SidebarChromeFooter />
@@ -4547,17 +4551,17 @@ index 0000000000000000000000000000000000000000..6ea97660ba33277b9ee5194dc384a181
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e2c3013476d27561dd593fe50d0b70c4c96703fc
+index 0000000000000000000000000000000000000000..c3bc4cfe5a85d6aad92fdd2f4c8973072a1be0a1
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,263 @@
 +import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 +import { ProjectFavicon } from "../ProjectFavicon";
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import { RelativeTimeLabel } from "./SidebarThreadRow";
 +import { useState } from "react";
 +import { useGT } from "gt-react";
-+import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
++import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 +import {
 +  scopedProjectKey,
 +  scopeProjectRef,
@@ -4646,32 +4650,30 @@ index 0000000000000000000000000000000000000000..e2c3013476d27561dd593fe50d0b70c4
 +  const states = (Object.keys(dots) as State[]).filter((state) => counts.has(state));
 +  return (
 +    <>
-+      <SharedTooltipTrigger
-+        label={[name, ...Array.from(counts, ([state, count]) => labels[state] + " " + count)].join(
-+          " · ",
-+        )}
-+        render={
-+          <button type="button" className={row} aria-expanded={open} onClick={() => setOpen(!open)}>
-+            <ChevronRightIcon
-+              aria-hidden
-+              className={open ? "size-3 shrink-0 rotate-90" : "size-3 shrink-0"}
-+            />
-+            <WorkflowIcon aria-hidden className="size-3.5 shrink-0" />
-+            <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-+            {states.map((state, index) => (
-+              <span
-+                key={state}
-+                className={`flex items-center gap-1 text-2xs tabular-nums text-muted-foreground ${index > 0 ? "@max-[15rem]/sessions:sr-only" : ""}`}
-+              >
-+                <span aria-hidden className={`size-1.5 rounded-full ${dots[state]}`} />
-+                <span className="sr-only">{labels[state]} </span>
-+                {counts.get(state)}
-+              </span>
-+            ))}
-+          </button>
-+        }
-+      />
-+      {open ? <Sessions sessions={sessions} {...nav} /> : null}
++      <div className="relative mx-0.5 h-8">
++        <CollapsibleSectionHeader
++          expanded={open}
++          onClick={() => setOpen(!open)}
++          title={Array.from(counts, ([state, count]) => labels[state] + " " + count).join(" · ")}
++          accessory={states.map((state, index) => (
++            <span
++              key={state}
++              className={`flex items-center gap-1 font-normal tabular-nums ${index > 0 ? "@max-[15rem]/sessions:sr-only" : ""}`}
++            >
++              <span aria-hidden className={`size-1.5 rounded-full ${dots[state]}`} />
++              <span className="sr-only">{labels[state]} </span>
++              {counts.get(state)}
++            </span>
++          ))}
++        >
++          {name}
++        </CollapsibleSectionHeader>
++      </div>
++      {open ? (
++        <div className="max-h-[35dvh] overflow-y-auto overscroll-contain">
++          <Sessions sessions={sessions} {...nav} />
++        </div>
++      ) : null}
 +    </>
 +  );
 +}
@@ -4811,7 +4813,7 @@ index 0000000000000000000000000000000000000000..e2c3013476d27561dd593fe50d0b70c4
 +  }
 +  if (!sessions.length) return null;
 +  return (
-+    <div className="@container/sessions max-h-[35dvh] overflow-y-auto overscroll-contain text-sidebar-foreground">
++    <div className="@container/sessions mt-auto shrink-0 text-sidebar-foreground">
 +      <WorkflowList sessions={sessions} {...nav} />
 +    </div>
 +  );
