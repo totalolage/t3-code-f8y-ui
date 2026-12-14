@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc015112362bc53 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116d6511276 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,7 +411,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc01511
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,237 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,261 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -478,7 +478,15 @@ index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc01511
 +    }),
 +  );
 +  const startedAt = "2026-01-01T10:00:00.000Z";
-+  const run = { runId: "run-0", startedAt, endedAt: null, status: "waiting", detail: "agent work" };
++  const run = {
++    workflow: "atlas-review-pool",
++    parentRunId: null,
++    runId: "run-0",
++    startedAt,
++    endedAt: null,
++    status: "waiting",
++    detail: "agent work",
++  };
 +  const registry = AtomRegistry.make();
 +  const currentStep = Atom.make("review-pr");
 +  const progress = Atom.make((get) =>
@@ -525,7 +533,17 @@ index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc01511
 +        status: "ready",
 +        omitted: 0,
 +        items: [item],
-+        snapshot: { runs: [run as never], questions: [], workflows: [] },
++        snapshot: {
++          runs: [
++            run,
++            { ...run, runId: "run-13", detail: "invoke" },
++            { ...run, runId: "child", parentRunId: "run-13", detail: "confirm" },
++          ] as never,
++          questions: [
++            { runId: "child", name: "confirm", request: {}, askedAt: startedAt, thread: null },
++          ],
++          workflows: [],
++        },
 +      },
 +    ],
 +    items: [item],
@@ -603,6 +621,12 @@ index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc01511
 +  await expect.element(screen.getByRole("button", { name: /Thread 2/ })).toBeVisible();
 +  const linkedCards = screen.getByRole("button", { name: /Thread 3, Workflow/ }).elements();
 +  expect(linkedCards).toHaveLength(2);
++  // A child with no chat still raises its parent ahead of older questions.
++  const parentCard = screen.getByRole("button", { name: /Thread 13.*Needs you/ });
++  expect(
++    parentCard.element().compareDocumentPosition(linkedCards[1]!) &
++      Node.DOCUMENT_POSITION_FOLLOWING,
++  ).toBeTruthy();
 +  expect(linkedCards[1]?.getAttribute("aria-label")).toContain("Needs you");
 +  expect(
 +    linkedCards[1]!.compareDocumentPosition(first.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -612,9 +636,9 @@ index 25f498b9c087a6705df0b114a0724797d872387d..12b50066b6efdf14cfa221b26fc01511
 +    first.element().querySelector('[aria-label="Settle thread"],[aria-label*="Snooze"]'),
 +  ).toBeNull();
 +  expect(screen.getByText("Thread 14").query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*16/ }));
++  await userEvent.click(screen.getByRole("button", { name: /Show more.*15/ }));
 +  expect(screen.getByText("Thread 4").query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*6$/ }));
++  await userEvent.click(screen.getByRole("button", { name: /Show more.*5$/ }));
 +  await expect.element(screen.getByText("Thread 4")).toBeVisible();
 +  await expect.element(screen.getByText("Thread 5")).toBeVisible();
 +  expect(screen.getByText(reviewer.title).query()).toBeNull();
@@ -5193,11 +5217,14 @@ index 0000000000000000000000000000000000000000..268f4d01a9d0dd4fcd893255f326601e
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38a378f4bc
+index 0000000000000000000000000000000000000000..25425e62f5a08ddc93999e1c620fdd637c602680
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,486 @@
+@@ -0,0 +1,493 @@
 +import {
++  allWorkflowRunNodes,
++  groupWorkflowRuns,
++  type WorkflowRunNode,
 +  workflowRunState,
 +  workflowStepTime,
 +  type WorkflowRunTone,
@@ -5224,12 +5251,7 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +import { useAtomValue } from "@effect/atom-react";
 +import { Atom } from "effect/reactivity";
 +import { serverEnvironment } from "../../state/server";
-+import type {
-+  EnvironmentId,
-+  ScopedThreadRef,
-+  WorkflowRun,
-+  WorkflowRunsSnapshot,
-+} from "@t3tools/contracts";
++import type { EnvironmentId, ScopedThreadRef, WorkflowRunsSnapshot } from "@t3tools/contracts";
 +import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 +
 +const dots = {
@@ -5248,7 +5270,7 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +type Session = {
 +  ref: ScopedThreadRef;
 +  thread: EnvironmentThreadShell;
-+  run: WorkflowRun | undefined;
++  node: WorkflowRunNode | undefined;
 +  updatedAt: string;
 +  state: State;
 +  project: SidebarProjectSnapshot;
@@ -5281,7 +5303,8 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +  }),
 +);
 +
-+function sessionState(thread: EnvironmentThreadShell, run: WorkflowRun | undefined): State {
++function sessionState(thread: EnvironmentThreadShell, node: WorkflowRunNode | undefined): State {
++  if (node && workflowRunState(node).tone === "input") return "input";
 +  const status = resolveThreadListStatus(thread);
 +  switch (status) {
 +    case "connecting":
@@ -5294,9 +5317,10 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +      return "input";
 +  }
 +  // An agent can be waiting on its own work without needing anything from the user.
++  const run = node?.run;
 +  if (run?.status === "paused") return "paused";
-+  if (run?.status === "running" || run?.status === "waiting") {
-+    const { tone } = workflowRunState({ run, questions: [], children: [] });
++  if (node && (run?.status === "running" || run?.status === "waiting")) {
++    const { tone } = workflowRunState(node);
 +    return tone === "working" ? "running" : "waiting";
 +  }
 +  switch (status) {
@@ -5431,7 +5455,9 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +    {
 +      run,
 +      questions,
-+      children: children.map((child) => ({ run: child, children: [], questions: [] })),
++      children:
++        session.node?.children ??
++        children.map((child) => ({ run: child, children: [], questions: [] })),
 +    },
 +    m,
 +  );
@@ -5586,8 +5612,8 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +        {visible.map((s) => {
 +          const [icon, className] = statusStyles[s.state];
 +          const label =
-+            s.state === "waiting" && s.run
-+              ? workflowRunState({ run: s.run, questions: [], children: [] }, m).word
++            s.state === "waiting" && s.node
++              ? workflowRunState(s.node, m).word
 +              : s.state === "running"
 +                ? gt({ context: "thread status" })`Working`
 +                : labels[s.state];
@@ -5635,7 +5661,12 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +      .flatMap((g) => g.memberProjectRefs.map((ref) => [scopedProjectKey(ref), g] as const)),
 +  );
 +  const byOwner = new Map(
-+    owners.map((owner) => [owner.id, new Map(owner.snapshot?.runs.map((run) => [run.runId, run]))]),
++    owners.map(({ id, snapshot }) => {
++      const nodes = snapshot
++        ? allWorkflowRunNodes(groupWorkflowRuns([], snapshot.runs, snapshot.questions))
++        : [];
++      return [id, new Map(nodes.map((node) => [node.run.runId, node]))] as const;
++    }),
 +  );
 +  const sessions: Session[] = [];
 +  const lookups: StepLookup[] = [];
@@ -5648,8 +5679,8 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +    if (!project) continue;
 +    const { workflow, step } = t.workflowRun;
 +    const ref = scopeThreadRef(t.environmentId, t.id);
-+    const run = byOwner.get(t.workflowRun.environmentId)?.get(t.workflowRun.runId);
-+    const state = workflowBadges.has(scopedThreadKey(ref)) ? "input" : sessionState(t, run);
++    const node = byOwner.get(t.workflowRun.environmentId)?.get(t.workflowRun.runId);
++    const state = workflowBadges.has(scopedThreadKey(ref)) ? "input" : sessionState(t, node);
 +    if (
 +      state === "idle" &&
 +      (t.latestRun?.status === "cancelled" || t.latestRun?.status === "interrupted")
@@ -5661,7 +5692,7 @@ index 0000000000000000000000000000000000000000..fa2006385475e8c27fa15c9d0e0fea38
 +      project,
 +      workflow,
 +      thread: t,
-+      run,
++      node,
 +      updatedAt: t.updatedAt,
 +      state,
 +      owner: t.workflowRun.environmentId,
