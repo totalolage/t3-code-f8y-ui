@@ -1,0 +1,1014 @@
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 2ed4e087211d91566967532d9c0a6144a43e8256..207297a11fa3d7da744d17f2fb0b4d3e73ce2772 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -4168,7 +4168,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           ) : null}
+         </SidebarGroup>
+       </SidebarContent>
+-      <SidebarChromeFooter />
++      <SidebarChromeFooter isElectron={isElectron} />
+     </SidebarFolderDrop>
+   );
+ }
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index ae2f3058423652052f72653adecf397382440ebd..1ff02db4b486a3d5c89fd702944e7f4f1b0d7d21 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+@@ -91,9 +91,16 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
+ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+ import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
+ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
++import { useStableCallback } from "../../hooks/useStableCallback";
+ import { useOwnerWindow } from "../../lib/ownerWindow";
++import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+ import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+-import { useRightPanelStore } from "../../rightPanelStore";
++import {
++  rightPanelHostRef,
++  selectThreadRightPanelState,
++  useRightPanelStore,
++  withoutConversationSurfaces,
++} from "../../rightPanelStore";
+ 
+ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+ import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+@@ -101,6 +108,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ import { toastManager } from "../ui/toast";
+ import { Spinner } from "../ui/spinner";
+ import { cn } from "~/lib/utils";
++import { textDirection } from "~/textDirection";
+ import {
+   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+   THREAD_DETAILS_PANEL_ICON_CLASS,
+@@ -269,7 +277,9 @@ function relationshipThreadTitle(input: {
+ function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+   return (
+     <>
+-      <span className="block font-medium">{props.title}</span>
++      <span className="block font-medium" dir={textDirection(props.title)}>
++        {props.title}
++      </span>
+       <span className="block text-muted-foreground">{props.hint}</span>
+     </>
+   );
+@@ -547,6 +557,29 @@ export function ThreadRelationshipsPanel(props: {
+   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
+   const navigate = useNavigate();
+   const view = useOwnerWindow();
++  const subagentsOpen = useRightPanelStore((state) => {
++    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
++    const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
++    return panel.isOpen && panel.activeSurfaceId === "subagents";
++  });
++  const toggleSubagents = () => {
++    const panels = useRightPanelStore.getState();
++    if (subagentsOpen) {
++      panels.setMaximized(rightPanelHostRef(ref), false);
++      panels.close(ref);
++      // Closing the panel can remount this button in the inline details card.
++      requestWorkspaceFocus(
++        {
++          area: "details",
++          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
++        },
++        view.document,
++      );
++    } else {
++      panels.open(ref, "subagents");
++    }
++  };
++  const onToggleSubagents = useStableCallback(toggleSubagents);
+   const trigger = useSideThreadTrigger();
+   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
+   const stopSession = useAtomCommand(threadEnvironment.stopSession);
+@@ -590,6 +623,7 @@ export function ThreadRelationshipsPanel(props: {
+           runId: subagent.runId,
+           nativeTaskRef: subagent.nativeTaskRef,
+           nativeStatus: subagent.status,
++          parked: subagent.status === "idle" && subagent.parked === true,
+           driver: subagent.driver,
+           providerInstanceId: subagent.providerInstanceId,
+           origin: subagent.origin,
+@@ -896,6 +930,8 @@ export function ThreadRelationshipsPanel(props: {
+       ? projectedAgent
+       : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
+     const failed = rowStatus === "failed" || rowStatus === "error";
++    // A parked agent is idle but alive; it reads as waiting instead of its finished time.
++    const parked = projectedAgent?.parked === true;
+     const canStop =
+       agent &&
+       (agent.origin === "app_owned" ||
+@@ -951,7 +987,7 @@ export function ThreadRelationshipsPanel(props: {
+         providers={providers}
+         driver={providerDriver}
+         elapsed={<AgentElapsed agent={agent} />}
+-        status={agent.status}
++        status={parked ? "waiting" : agent.status}
+         result={agent.result}
+         progress={agent.progress}
+         parentThread={currentThread ?? undefined}
+@@ -972,14 +1008,20 @@ export function ThreadRelationshipsPanel(props: {
+           status={rowStatus}
+         />
+         <span className="min-w-0 flex-1">
+-          <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
++          <span
++            className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
++            dir={textDirection(threadTitle)}
++          >
+             {threadTitle}
+           </span>
+         </span>
+         {agent ? null : (
+           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+         )}
+-        {agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
++        {agent &&
++        !failed &&
++        !parked &&
++        (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+           <span
+             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
+           >
+@@ -993,7 +1035,7 @@ export function ThreadRelationshipsPanel(props: {
+                 : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${trailingVisibilityClass}`
+             }
+           >
+-            {threadRelationshipStatusLabel(rowStatus, m)}
++            {threadRelationshipStatusLabel(parked ? "waiting" : rowStatus, m)}
+           </span>
+         ) : null}
+       </>
+@@ -1134,6 +1176,7 @@ export function ThreadRelationshipsPanel(props: {
+     remoteActive.length > 0 ||
+     remotePrevious.length > 0 ||
+     hasProjectionSubagents;
++  const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
+ 
+   return (
+     <TooltipProvider>
+@@ -1166,11 +1209,13 @@ export function ThreadRelationshipsPanel(props: {
+                         size="icon-xs"
+                         variant="ghost"
+                         part="icon"
+-                        aria-label={gt`Open subagents in panel`}
+-                        onClick={() => useRightPanelStore.getState().open(ref, "subagents")}
++                        data-lineage-subagents
++                        aria-label={panelLabel}
++                        aria-expanded={subagentsOpen}
++                        onClick={onToggleSubagents}
+                       />
+                     }
+-                    label={gt`Open subagents in panel`}
++                    label={panelLabel}
+                     side="left"
+                   >
+                     <PanelRightIcon className="size-3.5" />
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 41d7914bb71c2eb5b732a67e90bd247220f624b7..d2498187001718ead0836ffcebf41b997834b13a 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -271,7 +271,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+   };
+ 
+   return (
+-    <SidebarMenu className="flex-row items-center">
++    // Keep room for undo and updates at the minimum sidebar width.
++    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
+       {isOnUtilityPage ? (
+         <SidebarMenuItem className="min-w-0 flex-1">
+           <SidebarMenuButton onClick={handleBackClick}>
+@@ -317,16 +318,22 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+   );
+ });
+ 
+-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
++export const SidebarChromeFooter = memo(function SidebarChromeFooter({
++  isElectron,
++}: {
++  isElectron: boolean;
++}) {
+   return (
+-    <SidebarFooter>
++    <SidebarFooter className="@container">
+       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+         <SidebarHostPressureWarning />
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+       </div>
+-      <SidebarUtilityMenu />
++      <div className={cn(isElectron && "drag-region")}>
++        <SidebarUtilityMenu />
++      </div>
+     </SidebarFooter>
+   );
+ });
+diff --git a/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..0e709e270009fe9489c5287ec5141f23fbd1b330
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
+@@ -0,0 +1,166 @@
++import * as Schema from "effect/Schema";
++import fixtures from "../../../../../docs/internals/workflow-questions/fixtures.json";
++import { RegistryContext } from "@effect/atom-react";
++import { EnvironmentId, WorkflowQuestion } from "@t3tools/contracts";
++import { Atom, AtomRegistry } from "effect/reactivity";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++import { render } from "../../../test/render";
++import { serverEnvironment } from "../../state/server";
++import { WorkflowDecision } from "./WorkflowDecision";
++import {
++  type AttentionItem,
++  attentionKey,
++  questionItem,
++  questionThread,
++} from "./workflowAttention";
++
++const decodeQuestion = Schema.decodeSync(WorkflowQuestion);
++const owner = EnvironmentId.make("laptop");
++
++function policy(scope: string): AttentionItem {
++  const question: WorkflowQuestion = {
++    runId: "disposable",
++    name: "human-approval",
++    kind: "approval",
++    request: {
++      choices: ["approve", "reject"],
++      choiceDetails: [{ value: "approve", requireReason: true }],
++      links: [{ label: "Blocked", url: "javascript:void(0)" }],
++      data: { approvalRequired: scope },
++    },
++    thread: null,
++    askedAt: "2026-12-12T10:01:00Z",
++  };
++  return {
++    key: attentionKey(owner, question),
++    owner,
++    question,
++    title: question.name,
++    environmentLabel: "Laptop",
++    workflow: "Example",
++    stale: false,
++    thread: null,
++  };
++}
++
++it("shares the draft but keeps approval confirmation local and discards both on a scope change", async () => {
++  await using stack = new AsyncDisposableStack();
++  using _permission = vi
++    .spyOn(serverEnvironment.answerWorkflowQuestion, "permissionAtom")
++    .mockReturnValue(Atom.make(true));
++  const registry = AtomRegistry.make();
++  stack.defer(() => registry.dispose());
++  const views = (item: AttentionItem) => (
++    <RegistryContext.Provider value={registry}>
++      <WorkflowDecision item={item} />
++      <WorkflowDecision item={item} />
++    </RegistryContext.Provider>
++  );
++  await using screen = await render(views(policy("Publish docs")));
++  const submit = screen.getByRole("button", { name: "Submit answer" });
++  await expect.element(submit.first()).toBeDisabled();
++  await expect.element(screen.getByText("Blocked")).not.toBeInTheDocument();
++  await screen
++    .getByRole("button", { name: /^approve/ })
++    .first()
++    .click();
++  await userEvent.keyboard("{Enter}");
++  await submit.first().click();
++  const reason = screen.getByRole("textbox").first();
++  await expect.element(reason).toHaveFocus();
++  await reason.fill("مراجعة التوثيق");
++  await expect.element(reason).toHaveAttribute("dir", "rtl");
++  await reason.fill("Docs only");
++  await expect.element(reason).toHaveAttribute("dir", "ltr");
++  await expect.element(screen.getByRole("textbox").last()).toHaveValue("Docs only");
++  await submit.last().click();
++  const confirm = screen.getByRole("button", { name: "Confirm decision" });
++  await expect.element(confirm).toBeVisible();
++  await expect.element(submit).toBeEnabled();
++  await screen.rerender(views(policy("Deploy release")));
++  await expect.element(confirm).not.toBeInTheDocument();
++  await expect.element(submit.first()).toBeDisabled();
++  await expect.element(reason).toHaveValue("");
++});
++
++it("keeps supplied workflow choices, reasons and diagnostics distinct at narrow width", async () => {
++  const size = { width: window.innerWidth, height: window.innerHeight };
++  await using stack = new AsyncDisposableStack();
++  stack.defer(() => page.viewport(size.width, size.height));
++  await page.viewport(360, 740);
++  const items = fixtures.map(({ ownerEnvironmentId, question }) => {
++    const id = EnvironmentId.make(ownerEnvironmentId);
++    const ask = decodeQuestion(question);
++    return questionItem(id, id, ask, undefined, undefined, questionThread(id, ask), false);
++  });
++  using _permission = vi
++    .spyOn(serverEnvironment.answerWorkflowQuestion, "permissionAtom")
++    .mockReturnValue(Atom.make(true));
++  const registry = AtomRegistry.make();
++  stack.defer(() => registry.dispose());
++  const view = (item: AttentionItem) => (
++    <RegistryContext.Provider value={registry}>
++      <WorkflowDecision key={item.key} item={item} />
++    </RegistryContext.Provider>
++  );
++  const [approval, local, remote, recovery, legacy, broken] = items;
++  if (!approval || !local || !remote || !recovery || !legacy || !broken)
++    throw new Error("Missing workflow fixture");
++  expect(approval.thread?.environmentId).toBe("remote");
++  expect(local.key).not.toBe(remote.key);
++  await using screen = await render(view(approval));
++  await expect
++    .element(screen.getByText("Publish the draft guide only.", { exact: false }))
++    .toBeVisible();
++  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(360);
++  await screen.rerender(view(local));
++  await expect.element(screen.getByText("Blocked")).not.toBeInTheDocument();
++  await screen.getByRole("button", { name: /^change/ }).click();
++  await screen.getByRole("button", { name: "Submit answer" }).click();
++  await expect.element(screen.getByRole("textbox")).toHaveFocus();
++  await screen.getByRole("textbox").fill("Local reason");
++  await screen.rerender(view(remote));
++  await expect.element(screen.getByRole("textbox")).toHaveValue("");
++  await screen.rerender(view(recovery));
++  await expect.element(screen.getByRole("button", { name: /^retry/ })).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /^hold/ })).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /^approve/ })).not.toBeInTheDocument();
++  await screen.rerender(view(legacy));
++  await expect.element(screen.getByText("Council unavailable.")).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /^approve/ })).toBeVisible();
++  await screen.rerender(view(broken));
++  await expect.element(screen.getByText("Cannot answer this question")).toBeVisible();
++  await expect
++    .element(screen.getByRole("button", { name: "Submit answer" }))
++    .not.toBeInTheDocument();
++});
++
++it("isolates drafts for identically named questions owned by different environments", async () => {
++  using _permission = vi
++    .spyOn(serverEnvironment.answerWorkflowQuestion, "permissionAtom")
++    .mockReturnValue(Atom.make(true));
++  const local = policy("Publish docs");
++  const remote = questionItem(
++    EnvironmentId.make("remote"),
++    "Remote",
++    local.question,
++    undefined,
++    undefined,
++    null,
++    false,
++  );
++  await using screen = await render(
++    <>
++      <WorkflowDecision item={local} />
++      <WorkflowDecision item={remote} />
++    </>,
++  );
++  await screen
++    .getByRole("button", { name: /^approve/ })
++    .first()
++    .click();
++  await screen.getByRole("textbox").first().fill("Local reason");
++  await expect.element(screen.getByRole("textbox").last()).toHaveValue("");
++  await expect.element(screen.getByRole("button", { name: "Submit answer" }).last()).toBeDisabled();
++});
+diff --git a/apps/web/src/components/workflows/WorkflowDecision.tsx b/apps/web/src/components/workflows/WorkflowDecision.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd8fb56291c4ea81f49e2de0d75de91bbeea1512
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowDecision.tsx
+@@ -0,0 +1,341 @@
++import { parseUrl } from "@t3tools/shared/url";
++import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
++import { T, useGT, Var } from "gt-react";
++import { useId, useRef, useState } from "react";
++import { useClientSettings } from "../../hooks/useSettings";
++import { textDirection } from "../../textDirection";
++import { formatFullTimestamp } from "../../timestampFormat";
++import { QuestionOption } from "../chat/QuestionOption";
++import { Button } from "../ui/button";
++import { Spinner } from "../ui/spinner";
++import { Textarea } from "../ui/textarea";
++import { type AttentionItem, workflowIpd } from "./workflowAttention";
++import { useWorkflowDecision } from "./workflowDecisionState";
++
++function record(value: unknown): Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : {};
++}
++
++function detailText(value: unknown): string {
++  if (typeof value === "string") return value.trim();
++  if (Array.isArray(value))
++    return value.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n");
++  return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : "";
++}
++
++// Keep the body plain text except for web references. Never render HTML or media.
++function renderQuestionBody(body: string) {
++  const destinations = new Set<string>();
++  const parts = [];
++  let start = 0;
++  for (const match of body.matchAll(/!?\[([^\]\n]*)\]\(([^\s)]+)\)|https?:\/\/[^\s<>()]+/gi)) {
++    const url = match[2] ?? match[0];
++    const parsed = parseUrl(url);
++    if (match[0].startsWith("!") || !/^https?:\/\//i.test(url) || !parsed) continue;
++    if (destinations.has(parsed.href)) continue;
++    destinations.add(parsed.href);
++    parts.push(
++      body.slice(start, match.index),
++      <a
++        key={match.index}
++        href={url}
++        target="_blank"
++        rel="noopener noreferrer"
++        className="text-primary underline"
++      >
++        {match[1] || url}
++      </a>,
++    );
++    start = match.index + match[0].length;
++  }
++  return {
++    destinations,
++    content: (
++      <>
++        {parts}
++        {body.slice(start)}
++      </>
++    ),
++  };
++}
++
++export function WorkflowDecision({ item }: { item: AttentionItem }) {
++  const gt = useGT();
++  const format = useClientSettings((s) => s.timestampFormat);
++  const { question } = item;
++  const { draft, canAnswer, locked, edit, submit, recheck } = useWorkflowDecision(item);
++  const [confirmation, setConfirmation] = useState<typeof draft | null>(null);
++  const [invalid, setInvalid] = useState<typeof draft | null>(null);
++  const reasonRef = useRef<HTMLTextAreaElement>(null);
++  const errorId = useId();
++  const view = readWorkflowQuestion(question);
++  const body = view.body && view.body !== view.title ? renderQuestionBody(view.body) : null;
++  const links = new Map<string, string>();
++  for (const { url, label } of view.links) {
++    const href = new URL(url).href;
++    if (!body?.destinations.has(href)) links.set(href, label);
++  }
++  const source = workflowIpd(question)?.issueUrl;
++  if (source) {
++    const href = new URL(source).href;
++    if (!links.has(href) && !body?.destinations.has(href)) links.set(href, item.source || source);
++  }
++  const request = record(question.request);
++  const values = view.choices.map(({ value }) => value);
++  const valid =
++    Array.isArray(request.choices) &&
++    values.length > 0 &&
++    values.length === request.choices.length &&
++    values.every((value) => value.trim() !== "") &&
++    new Set(values).size === values.length;
++  const data = record(request.data);
++  const policy = question.kind === "approval" && question.name === "human-approval";
++  const recovery = question.kind === "approval-recovery" && question.name === "recover-approval";
++  const kind =
++    item.kindLabel ??
++    (question.kind === "approval"
++      ? gt`Approval needed`
++      : question.kind === "approval-recovery"
++        ? gt`Recovery needed`
++        : gt`Question`);
++  const effects = new Map<string, string>(
++    policy
++      ? [
++          ["approve", gt`Release this scope after workflow checks.`],
++          ["reject", gt`Record a rejection.`],
++          ["defer", gt`End this request without releasing work.`],
++        ]
++      : recovery
++        ? [
++            ["retry", gt`Return to intake for fresh checks without approving.`],
++            ["hold", gt`Stop automatic attempts until a new request without approving.`],
++          ]
++        : [],
++  );
++  const scope = policy ? detailText(data.approvalRequired) : "";
++  const context =
++    policy || recovery
++      ? [
++          [gt`Diagnostic`, data.diagnostic],
++          [gt`Instructions`, data.instructions],
++          [gt`Summary`, data.summary],
++          [gt`Recommendation`, data.recommendation],
++          [gt`Options`, data.options],
++          [gt`Risks`, data.risks],
++          [gt`Council input`, data.councilInput],
++        ]
++          .map(([label, value]) => ({ label: String(label), text: detailText(value) }))
++          .filter(({ text }) => text && text !== scope && !view.body?.includes(text))
++      : [];
++  const selection = view.choices.find((choice) => choice.value === draft.choice);
++  const confirming = confirmation === draft;
++  const required = selection?.requireReason === true;
++  const pending = draft.phase === "sending" || draft.phase === "checking";
++  const closed = draft.phase === "closed" || draft.phase === "sent";
++  const choose = (choice: string) => {
++    if (!locked && valid) edit({ choice });
++  };
++  const send = () => {
++    if (!selection || locked || !valid) return;
++    if (required && !draft.reason.trim()) {
++      setInvalid(draft);
++      reasonRef.current?.focus();
++      return;
++    }
++    if (
++      !confirming &&
++      question.kind === "approval" &&
++      ["approve", "reject"].includes(selection.value)
++    ) {
++      setConfirmation(draft);
++      return;
++    }
++    setConfirmation(null);
++    void submit();
++  };
++
++  return (
++    <section
++      className="flex min-w-0 flex-col gap-2 wrap-anywhere text-sm"
++      aria-label={view.title}
++      onKeyDown={(event) => {
++        event.stopPropagation();
++        if (
++          event.target === reasonRef.current ||
++          event.altKey ||
++          event.ctrlKey ||
++          event.metaKey ||
++          event.repeat ||
++          !/^[1-9]$/.test(event.key)
++        )
++          return;
++        const choice = view.choices[Number(event.key) - 1];
++        if (choice) {
++          event.preventDefault();
++          choose(choice.value);
++        }
++      }}
++    >
++      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
++        <span>{kind}</span>
++        <span>{item.workflow}</span>
++        <span>{item.environmentLabel}</span>
++        <time dateTime={question.askedAt}>{formatFullTimestamp(question.askedAt, format)}</time>
++      </div>
++      <h3 className="whitespace-pre-wrap font-semibold" dir="auto">
++        {view.title}
++      </h3>
++      {scope && !view.body?.includes(scope) ? (
++        <p className="whitespace-pre-wrap">
++          <strong>
++            <T>Approval required</T>
++          </strong>{" "}
++          {scope}
++        </p>
++      ) : null}
++      {body ? (
++        <p className="whitespace-pre-wrap" dir="auto">
++          {body.content}
++        </p>
++      ) : null}
++      {context.length ? (
++        <details open={context.every(({ text }) => text.length < 240)}>
++          <summary className="cursor-pointer text-xs font-medium text-secondary-label">
++            <T>Decision details</T>
++          </summary>
++          <dl>
++            {context.map(({ label, text }) => (
++              <div key={label} className="mt-1">
++                <dt className="text-xs font-medium text-secondary-label">{label}</dt>
++                <dd className="whitespace-pre-wrap">{text}</dd>
++              </div>
++            ))}
++          </dl>
++        </details>
++      ) : null}
++      {links.size ? (
++        <div className="flex flex-wrap gap-x-3">
++          {[...links].map(([url, label]) => (
++            <a
++              key={url}
++              target="_blank"
++              rel="noopener noreferrer"
++              href={url}
++              className="text-primary underline"
++            >
++              {label}
++            </a>
++          ))}
++        </div>
++      ) : null}
++      {!valid ? (
++        <p role="status">
++          <T>Cannot answer this question</T>
++        </p>
++      ) : closed ? (
++        <p role="status">{draft.phase === "sent" ? gt`Answer sent` : gt`No longer pending`}</p>
++      ) : (
++        <>
++          <div>
++            {view.choices.map(({ value, description }, index) => (
++              <QuestionOption
++                key={value}
++                label={value}
++                description={description ?? effects.get(value)}
++                selected={draft.choice === value}
++                onSelect={() => choose(value)}
++                disabled={locked}
++                shortcut={index < 9 && !locked ? String(index + 1) : null}
++              />
++            ))}
++          </div>
++          {item.stale ? (
++            <p role="status">
++              <T>Waiting for synchronization</T>
++            </p>
++          ) : !canAnswer ? (
++            <p role="status">
++              <T>You don’t have permission to answer</T>
++            </p>
++          ) : (
++            <>
++              <Textarea
++                size="sm"
++                rows={1}
++                placeholder={required ? gt`Reason required` : gt`Reason (optional)`}
++                aria-label={gt`Reason`}
++                value={draft.reason}
++                dir={textDirection(draft.reason) ?? "auto"}
++                ref={reasonRef}
++                aria-required={required}
++                aria-invalid={invalid === draft}
++                aria-describedby={invalid === draft ? errorId : undefined}
++                disabled={locked}
++                onChange={(event) => edit({ reason: event.target.value })}
++              />
++              {invalid === draft ? (
++                <p id={errorId} role="alert" className="text-xs text-destructive">
++                  <T>This choice requires a reason.</T>
++                </p>
++              ) : null}
++              {draft.error ? (
++                <p role="alert" className="text-xs text-destructive">
++                  {draft.error}
++                </p>
++              ) : null}
++              {confirming && selection ? (
++                <p role="status" className="font-medium">
++                  <T>
++                    Confirm <Var>{selection.value}</Var> for <Var>{scope || view.title}</Var>?
++                  </T>
++                </p>
++              ) : null}
++              <div className="flex flex-wrap items-center gap-2">
++                {pending ? (
++                  <span role="status" className="flex items-center gap-2">
++                    <Spinner />
++                    {draft.phase === "sending"
++                      ? gt`Sending ${{ choice: draft.choice ?? "" }}`
++                      : gt`Checking answer`}
++                  </span>
++                ) : draft.phase === "unknown" ? (
++                  <>
++                    <span role="status">
++                      <T>Waiting for confirmation</T>
++                    </span>
++                    <Button
++                      size="sm"
++                      variant="outline"
++                      type="button"
++                      onClick={() => void recheck()}
++                    >
++                      <T>Check again</T>
++                    </Button>
++                  </>
++                ) : (
++                  <>
++                    {confirming ? (
++                      <Button
++                        type="button"
++                        size="sm"
++                        variant="outline"
++                        onClick={() => setConfirmation(null)}
++                      >
++                        <T>Cancel</T>
++                      </Button>
++                    ) : null}
++                    <Button type="button" size="sm" disabled={locked || !selection} onClick={send}>
++                      {confirming ? gt`Confirm decision` : gt`Submit answer`}
++                    </Button>
++                  </>
++                )}
++              </div>
++            </>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
+index 0f19cd223321b9ca23f99a6cc9148d4675defba0..cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc 100644
+--- a/apps/web/src/components/workflows/WorkflowInbox.tsx
++++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
+@@ -1,6 +1,6 @@
+ import * as Schema from "effect/Schema";
+ import { Atom } from "effect/reactivity";
+-import { useAtom, useAtomValue } from "@effect/atom-react";
++import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
+ import { LegendList, type LegendListRef } from "@legendapp/list/react";
+ import {
+   isAtomCommandInterrupted,
+@@ -36,7 +36,7 @@ import {
+   PanelsTopLeftIcon,
+   WorkflowIcon,
+ } from "lucide-react";
+-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
++import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+ 
+ import { isCommandPaletteOpen } from "../../commandPaletteBus";
+ import { useMediaQuery } from "../../hooks/useMediaQuery";
+@@ -47,6 +47,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { textDirection } from "../../textDirection";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -262,7 +263,11 @@ export function WorkflowInbox({
+   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
+   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
+   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+-  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
++  // Read on demand: only the preview shows the draft, so typing re-renders it, not the list.
++  const registry = useContext(RegistryContext);
++  const reasonFor = (key: string) =>
++    registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
++  const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
+   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
+     null,
+   );
+@@ -675,7 +680,7 @@ export function WorkflowInbox({
+   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
+     const question = row.ask;
+     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
+-    const reason = reasons.get(question.key)?.trim() ?? "";
++    const reason = reasonFor(question.key);
+     if (choice.requireReason && reason === "") {
+       setArmed({ key: question.key, choice: choice.value });
+       reasonInput.current?.focus();
+@@ -750,7 +755,7 @@ export function WorkflowInbox({
+       if (choice === undefined || pending.has(ask.key)) return false;
+       event.preventDefault();
+       setArmed({ key: ask.key, choice: choice.value });
+-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
++      if (choice.requireReason && reasonFor(ask.key) === "") {
+         reasonInput.current?.focus();
+       } else if (toList) {
+         focusList();
+@@ -1368,7 +1373,7 @@ export function WorkflowInbox({
+               error={errors.get(ask.key) ?? null}
+               armed={armed?.key === ask.key ? armed.choice : null}
+               canAnswer={canAnswer}
+-              reason={reasons.get(ask.key) ?? ""}
++              environmentId={environmentId}
+               reasonRef={reasonInput}
+               steps={detail.data?.steps ?? []}
+               links={links ?? { inApp: [], external: [] }}
+@@ -1588,7 +1593,7 @@ function InboxPreview({
+   error,
+   armed,
+   canAnswer,
+-  reason,
++  environmentId,
+   reasonRef,
+   steps,
+   links,
+@@ -1614,7 +1619,7 @@ function InboxPreview({
+   readonly error: string | null;
+   readonly armed: string | null;
+   readonly canAnswer: boolean;
+-  readonly reason: string;
++  readonly environmentId: EnvironmentId;
+   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
+   readonly steps: ReadonlyArray<WorkflowStep>;
+   readonly links: WorkflowInboxLinks;
+@@ -1635,6 +1640,7 @@ function InboxPreview({
+   readonly runDetail: ReactNode;
+ }) {
+   const gt = useGT();
++  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
+   const [reasonFocused, setReasonFocused] = useState(false);
+   const { view } = ask;
+   const { run } = row;
+@@ -1793,6 +1799,7 @@ function InboxPreview({
+               rows={2}
+               className="mt-2"
+               value={reason}
++              dir={textDirection(reason) ?? "auto"}
+               disabled={locked}
+               aria-label={gt`Reason for ${{ title: view.title }}`}
+               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..16d9c4dbb405c77bd99d2c6b9f94345e672f507c 100644
+--- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
++++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+@@ -48,6 +48,7 @@ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useEnvironmentSessionId } from "../../state/session";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { textDirection } from "../../textDirection";
+ import { formatRelativeTimeLabel } from "../../timestampFormat";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+@@ -528,7 +529,9 @@ export function WorkflowRunFeed({
+             </button>
+           )}
+           <div className="flex items-center gap-2">
+-            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{run.title}</h2>
++            <h2 className="min-w-0 flex-1 text-base font-semibold break-words">
++              <bdi dir={textDirection(run.title)}>{run.title}</bdi>
++            </h2>
+             <WorkflowStateWord node={node} />
+             {ended ? null : (
+               <Button
+@@ -2074,6 +2077,7 @@ function WorkflowQuestionCard({
+             size="sm"
+             autoFocus
+             value={reason}
++            dir={textDirection(reason) ?? "auto"}
+             disabled={busy || !canAnswer}
+             aria-label={gt`Reason for ${{ title: view.title }}`}
+             placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..6a3d3fcaecb1be193c71642f25a7858702613445 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -3635,6 +3635,9 @@
+   "d6e16bc660376879": ["Läuft · ", ["label"]],
+   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
+   "1bd9dfcadea4c554": ["Führt ", ["groups"], " aus"],
++  "4b4347a583a51a97": "Braucht dich",
++  "2b33fbdee40824e8": "Braucht dich",
++  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
+   "d0a56145cb89b208": "Wartet auf einen Subagenten",
+   "b20c254fc4f4c948": "Führt einen Subagenten aus",
+   "70e182db5b885c48": "Wartet auf einen Befehl",
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..cf02f6305583fca30f378af68cf9c269f9872028 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -3513,6 +3513,9 @@
+   "d6e16bc660376879": ["Running · ", ["label"]],
+   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
+   "1bd9dfcadea4c554": ["Running ", ["groups"]],
++  "4b4347a583a51a97": "Needs you",
++  "2b33fbdee40824e8": "Needs you",
++  "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
+   "d0a56145cb89b208": "Waiting on a subagent",
+   "b20c254fc4f4c948": "Running a subagent",
+   "70e182db5b885c48": "Waiting on a command",
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 91a6da805d0342efbc1c80c778d737252cd15943..f4442f0fd983310826fdddf438968fcd65a9f5cc 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -3594,6 +3594,9 @@
+   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
+   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
+   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
++  "4b4347a583a51a97": "Te necesita",
++  "2b33fbdee40824e8": "Te necesita",
++  "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
+   "d0a56145cb89b208": "Esperando a un subagente",
+   "b20c254fc4f4c948": "Ejecutando un subagente",
+   "70e182db5b885c48": "Esperando a un comando",
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 491244b3a535ab6394aff1b8599f02274e511bd5..0d6690af879e714034dbe3ea236a113f3cc883aa 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -3623,6 +3623,9 @@
+   "d6e16bc660376879": ["En cours · ", ["label"]],
+   "82aeb2358dc16045": ["En attente de ", ["groups"]],
+   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
++  "4b4347a583a51a97": "Attend ton action",
++  "2b33fbdee40824e8": "Attend ton action",
++  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
+   "d0a56145cb89b208": "En attente d’un sous-agent",
+   "b20c254fc4f4c948": "Exécution d’un sous-agent",
+   "70e182db5b885c48": "En attente d’une commande",
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d624ab98916c3fc7aa94c2ee00b3955d8e4ca1d1 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -3310,6 +3310,9 @@
+   "d6e16bc660376879": ["実行中 · ", ["label"]],
+   "82aeb2358dc16045": [["groups"], " を待っています"],
+   "1bd9dfcadea4c554": [["groups"], " を実行中"],
++  "4b4347a583a51a97": "対応待ち",
++  "2b33fbdee40824e8": "対応待ち",
++  "94d9357656f20c22": ["あなたの操作待ち · ", ["tasks"]],
+   "d0a56145cb89b208": "サブエージェントを待っています",
+   "b20c254fc4f4c948": "サブエージェントを実行中",
+   "70e182db5b885c48": "コマンドを待っています",
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..f008087985b2d764a66546baf8f2f4b1dbff1bbc 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -3218,6 +3218,9 @@
+   "d6e16bc660376879": ["실행 중 · ", ["label"]],
+   "82aeb2358dc16045": [["groups"], " 대기 중"],
+   "1bd9dfcadea4c554": [["groups"], " 실행 중"],
++  "4b4347a583a51a97": "조치 필요",
++  "2b33fbdee40824e8": "조치 필요",
++  "94d9357656f20c22": ["사용자 작업 대기 중 · ", ["tasks"]],
+   "d0a56145cb89b208": "서브에이전트 대기 중",
+   "b20c254fc4f4c948": "서브에이전트 실행 중",
+   "70e182db5b885c48": "명령 대기 중",
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index d925c500b54db170ae2bc4db10663bc756c8084e..6929c7e6999f3c2861206adfb645d59f5fb9701b 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -4272,6 +4272,9 @@
+   "d6e16bc660376879": ["Wykonywanie · ", ["label"]],
+   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
+   "1bd9dfcadea4c554": ["Wykonywanie: ", ["groups"]],
++  "4b4347a583a51a97": "Czeka na ciebie",
++  "2b33fbdee40824e8": "Czeka na ciebie",
++  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
+   "d0a56145cb89b208": "Oczekiwanie na subagenta",
+   "b20c254fc4f4c948": "Działa subagent",
+   "70e182db5b885c48": "Oczekiwanie na polecenie",
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ec112f92bf16c03866e02f576d71bb0a1595caa5 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -3600,6 +3600,9 @@
+   "d6e16bc660376879": ["Executando · ", ["label"]],
+   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
+   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
++  "4b4347a583a51a97": "Precisa de você",
++  "2b33fbdee40824e8": "Precisa de você",
++  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
+   "d0a56145cb89b208": "Aguardando um subagente",
+   "b20c254fc4f4c948": "Executando um subagente",
+   "70e182db5b885c48": "Aguardando um comando",
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..2cfe68952b501ff5b36421e99da916a1ec3053ed 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -4195,6 +4195,9 @@
+   "d6e16bc660376879": ["Выполняется · ", ["label"]],
+   "82aeb2358dc16045": ["Ожидание: ", ["groups"]],
+   "1bd9dfcadea4c554": ["Выполняется: ", ["groups"]],
++  "4b4347a583a51a97": "Ждёт вас",
++  "2b33fbdee40824e8": "Ждёт вас",
++  "94d9357656f20c22": ["Ждёт вас · ", ["tasks"]],
+   "d0a56145cb89b208": "Ожидание субагента",
+   "b20c254fc4f4c948": "Работает субагент",
+   "70e182db5b885c48": "Ожидание команды",
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..30e1ba8783bdb017d850de42b8f2c07d218fcdf3 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -3569,6 +3569,9 @@
+   "d6e16bc660376879": ["Kör · ", ["label"]],
+   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
+   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
++  "4b4347a583a51a97": "Behöver dig",
++  "2b33fbdee40824e8": "Behöver dig",
++  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
+   "d0a56145cb89b208": "Väntar på en subagent",
+   "b20c254fc4f4c948": "Kör en subagent",
+   "70e182db5b885c48": "Väntar på ett kommando",
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..2d4b1f8d3e151bae6a3186b7d57a237afdbddc65 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -3098,6 +3098,9 @@
+   "d6e16bc660376879": ["运行中 · ", ["label"]],
+   "82aeb2358dc16045": ["正在等待 ", ["groups"]],
+   "1bd9dfcadea4c554": ["正在运行 ", ["groups"]],
++  "4b4347a583a51a97": "需要你",
++  "2b33fbdee40824e8": "需要你",
++  "94d9357656f20c22": ["等待你操作 · ", ["tasks"]],
+   "d0a56145cb89b208": "正在等待子智能体",
+   "b20c254fc4f4c948": "正在运行子智能体",
+   "70e182db5b885c48": "正在等待命令",
