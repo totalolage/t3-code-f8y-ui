@@ -117,7 +117,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..4b046be00e5771e5a45e464fbf4089ff008f56f1 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..6ef6034e82ba6e358b2392c11021167dd98af553 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -281,14 +281,14 @@ index 25f498b9c087a6705df0b114a0724797d872387d..4b046be00e5771e5a45e464fbf4089ff
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1486,126 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1486,136 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
 +
 +it("groups workflow sessions across runs and keeps live sessions ahead of paged history", async () => {
 +  const p: Project = { ...project("Atlas"), projectIcon: { kind: "emoji", emoji: "🌍" } };
-+  const sessions = Array.from({ length: 15 }, (_, index) => {
++  const sessions = Array.from({ length: 20 }, (_, index) => {
 +    const shell = threadShell(p.id, index);
 +    return {
 +      ...shell,
@@ -296,7 +296,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..4b046be00e5771e5a45e464fbf4089ff
 +      workflowRun: {
 +        environmentId: p.environmentId,
 +        runId: "run-" + index,
-+        workflow: "review-pool",
++        workflow: index < 15 ? "review-pool" : "triage-history",
 +        step: "work",
 +      },
 +      updatedAt: `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
@@ -401,6 +401,16 @@ index 25f498b9c087a6705df0b114a0724797d872387d..4b046be00e5771e5a45e464fbf4089ff
 +  expect(screen.getByText(remoteChild.title).query()).toBeNull();
 +  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
 +  expect(screen.getByText("Thread 5").query()).toBeNull();
++  await userEvent.click(screen.getByRole("button", { name: /triage-history/ }));
++  for (const index of [19, 18, 17]) {
++    await expect.element(screen.getByText(`Thread ${index}`)).toBeVisible();
++  }
++  expect(screen.getByText("Thread 16").query()).toBeNull();
++  await userEvent.click(screen.getByRole("button", { name: /Show more.*2$/ }));
++  await expect.element(screen.getByText("Thread 15")).toBeVisible();
++  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
++  await expect.element(screen.getByText("Thread 17")).toBeVisible();
++  expect(screen.getByText("Thread 16").query()).toBeNull();
 +  await userEvent.click(screen.getByText("Thread 1"));
 +  expect(navigate).toHaveBeenCalledWith(
 +    expect.objectContaining({
@@ -4518,10 +4528,10 @@ index 0000000000000000000000000000000000000000..6ea97660ba33277b9ee5194dc384a181
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a11b775b442ff748869137f71c92533cd6475ee
+index 0000000000000000000000000000000000000000..ba0d60dee0f1cc12d3393467ee0148fd704ad77d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,269 @@
 +import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 +import { ProjectFavicon } from "../ProjectFavicon";
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -4660,7 +4670,9 @@ index 0000000000000000000000000000000000000000..9a11b775b442ff748869137f71c92533
 +  const ordered = sessions.toSorted(
 +    (a, b) => Number(live(b)) - Number(live(a)) || b.updatedAt.localeCompare(a.updatedAt),
 +  );
-+  const visible = ordered.slice(0, ordered.filter(live).length + limit);
++  const liveCount = ordered.filter(live).length;
++  const initialCount = liveCount === 0 ? 3 : liveCount;
++  const visible = ordered.slice(0, initialCount + limit);
 +  const remaining = sessions.length - visible.length;
 +  return (
 +    <>
@@ -4694,7 +4706,7 @@ index 0000000000000000000000000000000000000000..9a11b775b442ff748869137f71c92533
 +          {gt`Show more`} · {remaining}
 +        </button>
 +      ) : null}
-+      {limit > 0 && ordered.some((s) => !live(s)) ? (
++      {limit > 0 && ordered.length > initialCount ? (
 +        <button
 +          type="button"
 +          className={row + " text-muted-foreground"}
