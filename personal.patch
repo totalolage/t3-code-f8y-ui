@@ -3785,10 +3785,10 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..57dc54fc0fd657dc9a4604abfa91ff12
    { id: "context", group: null, label: msg("Context window") },
 diff --git a/apps/web/src/components/chat/threadWorkflows.test.ts b/apps/web/src/components/chat/threadWorkflows.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0edb15d76a9d5e4cab5c193e7abc5ca263414a08
+index 0000000000000000000000000000000000000000..e952fea5414a7a27701afa03135ce2cb12391afa
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflows.test.ts
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,69 @@
 +import { EnvironmentId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
 +
@@ -3845,12 +3845,25 @@ index 0000000000000000000000000000000000000000..0edb15d76a9d5e4cab5c193e7abc5ca2
 +    { env: "other", run: "shared", detail: "run" },
 +  ]);
 +});
++
++it("keeps an untagged paused child under its owned parent without listing it", () => {
++  const child = {
++    ...run,
++    runId: "child",
++    parentRunId: run.runId,
++    status: "paused" as const,
++    tags: [],
++  };
++  const rows = ownedWorkflows(first, { workflows: [], questions: [], runs: [run, child] });
++  expect(rows.map((row) => row.node.run.runId)).toEqual(["shared"]);
++  expect(rows[0]?.node.children.map((node) => node.run.runId)).toEqual(["child"]);
++});
 diff --git a/apps/web/src/components/chat/threadWorkflows.ts b/apps/web/src/components/chat/threadWorkflows.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5a01198614d8ceb767483f26dfdbb5d003433057
+index 0000000000000000000000000000000000000000..fd7c8bdf640433bc79082d1215d0624ae78ef647
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflows.ts
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,21 @@
 +import { allWorkflowRunNodes, groupWorkflowRuns } from "@t3tools/client-runtime/workflows";
 +import type { ScopedThreadRef, WorkflowRunsSnapshot } from "@t3tools/contracts";
 +
@@ -3859,13 +3872,18 @@ index 0000000000000000000000000000000000000000..5a01198614d8ceb767483f26dfdbb5d0
 +  snapshot: WorkflowRunsSnapshot,
 +) {
 +  const tag = `owner:${threadId}`;
-+  const runs = snapshot.runs.filter((run) => run.endedAt === null && run.tags?.includes(tag));
-+  if (runs.length === 0) return [];
-+  return allWorkflowRunNodes(groupWorkflowRuns([], runs, snapshot.questions)).map((node) => ({
-+    key: JSON.stringify([environmentId, node.run.runId]),
-+    search: { env: environmentId, run: node.run.runId, detail: "run" as const },
-+    node,
-+  }));
++  const owned = (run: WorkflowRunsSnapshot["runs"][number]) =>
++    run.endedAt === null && run.tags?.includes(tag) === true;
++  if (!snapshot.runs.some(owned)) return [];
++  // Group every run so untagged children still drive their owned parent's state.
++  const nodes = allWorkflowRunNodes(groupWorkflowRuns([], snapshot.runs, snapshot.questions));
++  return nodes
++    .filter((node) => owned(node.run))
++    .map((node) => ({
++      key: JSON.stringify([environmentId, node.run.runId]),
++      search: { env: environmentId, run: node.run.runId, detail: "run" as const },
++      node,
++    }));
 +}
 diff --git a/apps/web/src/components/files/FileSelectionToolbar.tsx b/apps/web/src/components/files/FileSelectionToolbar.tsx
 index e2a8c2a21d7c4c09b4bdb792330c79d771df6b36..d6570cdd78c62a0bbc2e2d02d20e477ac1f18a65 100644
@@ -9108,7 +9126,7 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +  };
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..e99e0ae278fe8cef8a26f9bd8fc8be766d8e3a0c 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2e4413e06 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -9272,7 +9290,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..e99e0ae278fe8cef8a26f9bd8fc8be76
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23423,78 @@
+@@ -23491,5 +23423,91 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -9350,10 +9368,23 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..e99e0ae278fe8cef8a26f9bd8fc8be76
 +  "ad0c9138be059006": "Keine Fragen zur Anzeige verfügbar",
 +  "3a71e58c8ba27ddf": "Keine offenen Fragen",
 +  "3c204fb2b2823522": "Frage nicht verfügbar",
-+  "c01f83570cb733d7": "Die Antwort konnte nicht bestätigt werden."
++  "c01f83570cb733d7": "Die Antwort konnte nicht bestätigt werden.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579eb1dabfdc 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf177964bf1 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -9517,7 +9548,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579e
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23053,78 @@
+@@ -23121,5 +23053,91 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -9595,10 +9626,23 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..c556be14f0b44fc634725ccf6d91579e
 +  "ad0c9138be059006": "No questions available to show",
 +  "3a71e58c8ba27ddf": "No open questions",
 +  "3c204fb2b2823522": "Question unavailable",
-+  "c01f83570cb733d7": "Could not confirm the answer."
++  "c01f83570cb733d7": "Could not confirm the answer.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27eea13d204 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb2c6d3af8 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -9762,7 +9806,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27e
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23353,78 @@
+@@ -23421,5 +23353,91 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -9840,10 +9884,23 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..5a7764b3af9a99e2babf351fd2c1f27e
 +  "ad0c9138be059006": "No hay preguntas disponibles para mostrar",
 +  "3a71e58c8ba27ddf": "No hay preguntas pendientes",
 +  "3c204fb2b2823522": "Pregunta no disponible",
-+  "c01f83570cb733d7": "No se pudo confirmar la respuesta."
++  "c01f83570cb733d7": "No se pudo confirmar la respuesta.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee45cad2356 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d03647647f031bd 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -10007,7 +10064,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee4
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23460,78 @@
+@@ -23528,5 +23460,91 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -10085,10 +10142,23 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..7fd0e5e5709389c4d150ced56e808ee4
 +  "ad0c9138be059006": "Aucune question à afficher",
 +  "3a71e58c8ba27ddf": "Aucune question en attente",
 +  "3c204fb2b2823522": "Question indisponible",
-+  "c01f83570cb733d7": "Impossible de confirmer la réponse."
++  "c01f83570cb733d7": "Impossible de confirmer la réponse.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d81e5d627b09d18795273cc7cdfaf778a2fc676d 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b52d6fdf0f 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -10262,7 +10332,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d81e5d627b09d18795273cc7cdfaf778
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22323,78 @@
+@@ -22382,5 +22323,91 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -10340,10 +10410,23 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d81e5d627b09d18795273cc7cdfaf778
 +  "ad0c9138be059006": "表示できる質問がありません",
 +  "3a71e58c8ba27ddf": "未回答の質問はありません",
 +  "3c204fb2b2823522": "質問を表示できません",
-+  "c01f83570cb733d7": "回答を確認できませんでした。"
++  "c01f83570cb733d7": "回答を確認できませんでした。",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d342966a45f2716193f33508871d83ba56744118 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee35669251 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -10518,7 +10601,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d342966a45f2716193f33508871d83ba
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22155,78 @@
+@@ -22215,5 +22155,91 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -10596,10 +10679,23 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d342966a45f2716193f33508871d83ba
 +  "ad0c9138be059006": "표시할 수 있는 질문이 없습니다",
 +  "3a71e58c8ba27ddf": "대기 중인 질문이 없습니다",
 +  "3c204fb2b2823522": "질문을 사용할 수 없습니다",
-+  "c01f83570cb733d7": "답변을 확인하지 못했습니다."
++  "c01f83570cb733d7": "답변을 확인하지 못했습니다.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..bd2d0103df0969a56046283f0944987aa50fcaba 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b803a63efa3 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -10759,7 +10855,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..bd2d0103df0969a56046283f0944987a
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24995,78 @@
+@@ -25067,5 +24995,91 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -10837,10 +10933,23 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..bd2d0103df0969a56046283f0944987a
 +  "ad0c9138be059006": "Brak pytań do wyświetlenia",
 +  "3a71e58c8ba27ddf": "Brak pytań oczekujących na odpowiedź",
 +  "3c204fb2b2823522": "Pytanie niedostępne",
-+  "c01f83570cb733d7": "Nie udało się potwierdzić odpowiedzi."
++  "c01f83570cb733d7": "Nie udało się potwierdzić odpowiedzi.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591ee61c96db 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c98f804c0 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -11004,7 +11113,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591e
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23361,78 @@
+@@ -23429,5 +23361,91 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -11082,10 +11191,23 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..ad655ed8b7dc22a365bf0fd8fb32591e
 +  "ad0c9138be059006": "Nenhuma pergunta disponível para exibição",
 +  "3a71e58c8ba27ddf": "Nenhuma pergunta pendente",
 +  "3c204fb2b2823522": "Pergunta indisponível",
-+  "c01f83570cb733d7": "Não foi possível confirmar a resposta."
++  "c01f83570cb733d7": "Não foi possível confirmar a resposta.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab22ad0879 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d5097307402680f828 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -11247,7 +11369,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24839,78 @@
+@@ -24913,5 +24839,91 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -11325,10 +11447,23 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..57f1cbe2378d491de52eeed62c40e3ab
 +  "ad0c9138be059006": "Нет доступных для показа вопросов",
 +  "3a71e58c8ba27ddf": "Нет открытых вопросов",
 +  "3c204fb2b2823522": "Вопрос недоступен",
-+  "c01f83570cb733d7": "Не удалось подтвердить ответ."
++  "c01f83570cb733d7": "Не удалось подтвердить ответ.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138ff641e311 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d82dc9d3f 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -11492,7 +11627,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138f
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23194,78 @@
+@@ -23262,5 +23194,91 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -11570,10 +11705,23 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..23a9f5578c4fcbb6e37086292474138f
 +  "ad0c9138be059006": "Inga frågor att visa",
 +  "3a71e58c8ba27ddf": "Inga öppna frågor",
 +  "3c204fb2b2823522": "Frågan är inte tillgänglig",
-+  "c01f83570cb733d7": "Det gick inte att bekräfta svaret."
++  "c01f83570cb733d7": "Det gick inte att bekräfta svaret.",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89116e0e7e 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb1960af39193 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -11752,7 +11900,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21778,74 @@
+@@ -21838,5 +21778,87 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
@@ -11826,7 +11974,20 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..f0636f651a535ea264614ee5121fbb89
 +  "ad0c9138be059006": "暂无可显示的问题",
 +  "3a71e58c8ba27ddf": "没有待回答的问题",
 +  "3c204fb2b2823522": "问题不可用",
-+  "c01f83570cb733d7": "无法确认回答。"
++  "c01f83570cb733d7": "无法确认回答。",
++  "4b485636da736258": "Workflow unavailable",
++  "27a46c3c0f02aaaf": "Workflows disabled",
++  "baa46db9e0086c3b": "Watching unavailable",
++  "dee6c735b5db81e8": "Rejected auth",
++  "71b26337290cb0eb": "No subscriptions",
++  "0325345a208bc875": "Active",
++  "0e10096093dfcd5c": ["Expiry ", ["time"]],
++  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
++  "1418c4602fdd47ce": "Could not update local storage.",
++  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
++  "0e76cf2a3826e459": "Local API URL",
++  "8f6abdaaa0ab6727": "Local API token",
++  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab71209bb3377 100644
