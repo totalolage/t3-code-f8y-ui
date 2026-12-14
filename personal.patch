@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116d6511276 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..3b5b0cfa78afa045b280406b3034d8f8e37a0505 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,7 +411,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,261 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,282 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -504,9 +504,22 @@ index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116
 +      ],
 +    }),
 +  );
++  const olderParent = Atom.make(
++    AsyncResult.success({
++      run: { ...run, runId: "run-13", detail: "invoke" },
++      steps: [{ name: "invoke", kind: "step", status: "running", startedAt, endedAt: null }],
++    }),
++  );
 +  using read = vi
 +    .spyOn(serverEnvironment, "workflowRun")
-+    .mockImplementation(({ input }) => (input.runId === "run-0" ? progress : detail) as never);
++    .mockImplementation(
++      ({ input }) =>
++        (input.runId === "run-0"
++          ? progress
++          : input.runId === "run-13"
++            ? olderParent
++            : detail) as never,
++    );
 +  const linked = sessions[3]!;
 +  const ref = scopeThreadRef(linked.environmentId, linked.id);
 +  const item = attention.questionItem(
@@ -536,7 +549,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116
 +        snapshot: {
 +          runs: [
 +            run,
-+            { ...run, runId: "run-13", detail: "invoke" },
++            // The older parent has fallen outside the recent-run window.
 +            { ...run, runId: "child", parentRunId: "run-13", detail: "confirm" },
 +          ] as never,
 +          questions: [
@@ -627,6 +640,14 @@ index 25f498b9c087a6705df0b114a0724797d872387d..efec28ad1c341de101c7a6b2be200116
 +    parentCard.element().compareDocumentPosition(linkedCards[1]!) &
 +      Node.DOCUMENT_POSITION_FOLLOWING,
 +  ).toBeTruthy();
++  await userEvent.hover(parentCard);
++  await expect.element(tip.getByText("Invoke")).toBeVisible();
++  expect(tip.element().textContent).toContain("Needs you");
++  await userEvent.click(tip.getByRole("button", { name: /Invoke/ }));
++  expect(navigate).toHaveBeenCalledWith({
++    to: "/workflows",
++    search: { env: p.environmentId, run: "run-13", detail: "run", step: "invoke" },
++  });
 +  expect(linkedCards[1]?.getAttribute("aria-label")).toContain("Needs you");
 +  expect(
 +    linkedCards[1]!.compareDocumentPosition(first.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -5217,10 +5238,10 @@ index 0000000000000000000000000000000000000000..268f4d01a9d0dd4fcd893255f326601e
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..25425e62f5a08ddc93999e1c620fdd637c602680
+index 0000000000000000000000000000000000000000..69ef6ebed690325c7e150dc7a3c5ce78e15a0a2d
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,493 @@
+@@ -0,0 +1,502 @@
 +import {
 +  allWorkflowRunNodes,
 +  groupWorkflowRuns,
@@ -5662,10 +5683,14 @@ index 0000000000000000000000000000000000000000..25425e62f5a08ddc93999e1c620fdd63
 +  );
 +  const byOwner = new Map(
 +    owners.map(({ id, snapshot }) => {
-+      const nodes = snapshot
-+        ? allWorkflowRunNodes(groupWorkflowRuns([], snapshot.runs, snapshot.questions))
-+        : [];
-+      return [id, new Map(nodes.map((node) => [node.run.runId, node]))] as const;
++      const groups = groupWorkflowRuns([], snapshot?.runs ?? [], snapshot?.questions ?? []);
++      const nodes = new Map(allWorkflowRunNodes(groups).map((node) => [node.run.runId, node]));
++      // The server retains open questions beyond the recent-run window. An invoked
++      // subtree then appears as a root, but still names its missing parent.
++      const parentsNeedingInput = new Set(
++        groups.needsYou.flatMap(({ run }) => (run.parentRunId === null ? [] : [run.parentRunId])),
++      );
++      return [id, { nodes, parentsNeedingInput }] as const;
 +    }),
 +  );
 +  const sessions: Session[] = [];
@@ -5679,8 +5704,13 @@ index 0000000000000000000000000000000000000000..25425e62f5a08ddc93999e1c620fdd63
 +    if (!project) continue;
 +    const { workflow, step } = t.workflowRun;
 +    const ref = scopeThreadRef(t.environmentId, t.id);
-+    const node = byOwner.get(t.workflowRun.environmentId)?.get(t.workflowRun.runId);
-+    const state = workflowBadges.has(scopedThreadKey(ref)) ? "input" : sessionState(t, node);
++    const owner = byOwner.get(t.workflowRun.environmentId);
++    const node = owner?.nodes.get(t.workflowRun.runId);
++    const state =
++      workflowBadges.has(scopedThreadKey(ref)) ||
++      owner?.parentsNeedingInput.has(t.workflowRun.runId)
++        ? "input"
++        : sessionState(t, node);
 +    if (
 +      state === "idle" &&
 +      (t.latestRun?.status === "cancelled" || t.latestRun?.status === "interrupted")
