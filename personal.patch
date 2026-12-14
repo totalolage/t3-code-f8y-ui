@@ -18,8 +18,32 @@ index 279e1b70d5fa002e34ee535648ffa70ffa1717ba..dcf0230b07de765e15e76d733414b237
          <QuitHoldOverlay />
        </AppAtomRegistryProvider>
      </I18nProvider>
+diff --git a/apps/web/src/components/AppSidebarLayout.browser.test.tsx b/apps/web/src/components/AppSidebarLayout.browser.test.tsx
+index d2c606e5b3370263c19aad886f43e5c445b2769e..18e8d9c88cb2a3a77be739237f1f9c5b2723a65c 100644
+--- a/apps/web/src/components/AppSidebarLayout.browser.test.tsx
++++ b/apps/web/src/components/AppSidebarLayout.browser.test.tsx
+@@ -42,6 +42,8 @@ describe("sidebar toggle shortcut", () => {
+     await userEvent.click(screen.getByRole("button", { name: "Outside" }));
+     await userEvent.keyboard("{Control>}b{/Control}");
+     await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("collapsed"));
++    await userEvent.click(screen.getByRole("button", { name: "Toggle main sidebar" }));
++    await vi.waitFor(() => expect(wrapper.getAttribute("data-sidebar-state")).toBe("expanded"));
+   });
+ 
+   it("aligns the sidebar toggle icon with the sidebar icon column on Linux", async () => {
+@@ -66,6 +68,10 @@ describe("sidebar toggle shortcut", () => {
+         </AppSidebarLayout>,
+       );
+ 
++      const trigger = '[data-sidebar="trigger"]';
++      expect(screen.container.querySelector(trigger)).toBeNull();
++      await userEvent.keyboard("{Control>}b{/Control}");
++      await vi.waitFor(() => expect(screen.container.querySelector(trigger)).toBeVisible());
+       const triggerIcon = screen.container.querySelector<SVGElement>(
+         '[data-sidebar="trigger"] svg',
+       )!;
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index bf7f498a42668ecb35efaefac94e5d43d89c3d15..c4650ce452e308f07ae2a5c88a1fb6bbd694c1cb 100644
+index bf7f498a42668ecb35efaefac94e5d43d89c3d15..28a3504f0cd109571c3dd77cf8f243d2a25f691b 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
 @@ -1,3 +1,4 @@
@@ -27,15 +51,66 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..c4650ce452e308f07ae2a5c88a1fb6bb
  import { useAtomValue } from "@effect/atom-react";
  import { useGT } from "gt-react";
  import * as Schema from "effect/Schema";
-@@ -395,6 +396,8 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -33,7 +34,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
+ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
+ import { cn, isMacPlatform } from "../lib/utils";
+ import { primaryServerKeybindingsAtom } from "../state/server";
+-import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
++import { useClientSettings } from "../hooks/useSettings";
+ import {
+   PanelAnimationSuppressionProvider,
+   usePanelAnimationSettings,
+@@ -45,7 +46,6 @@ import ThreadSidebar from "./Sidebar";
+ import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+ import { isAppModalPage } from "./sidebar/mainAppLocation";
+ import type { SidebarRouteReveal } from "./sidebar/routeReveal";
+-import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
+ import {
+   clampThreadSidebarWidth,
+   resolveInitialThreadSidebarWidth,
+@@ -325,8 +325,6 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+   const { toggleSidebar } = useSidebar();
+   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
+   const isSidebarVisible = useSidebarVisibility();
+-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
+-  const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
+   const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
+     context: { usagePageOpen },
+   });
+@@ -395,15 +393,14 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
        )}
        data-sidebar-control=""
      >
+-      {showSidebar ? (
 +      <WorkflowArrival />
 +      {showSidebar && !isSidebarVisible ? <CollapsedWorkflowBadge /> : null}
-       {showSidebar ? (
++      {showSidebar && !isSidebarVisible ? (
          <SharedTooltipTrigger
            render={
+             <SidebarTrigger
+-              variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+-              className={cn(
+-                "pointer-events-auto",
+-                isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+-              )}
++              variant="ghost"
++              className="pointer-events-auto"
+               aria-label={gt`Toggle main sidebar`}
+             />
+           }
+@@ -503,6 +500,12 @@ export function AppSidebarLayout({
+               }}
+               style={windowControlsInsetStyle}
+             >
++              {isMacosDesktop && !isWindowFullscreen ? (
++                <div
++                  aria-hidden
++                  className="drag-region hidden h-[var(--workspace-topbar-height)] shrink-0 md:block"
++                />
++              ) : null}
+               <ThreadSidebar routeReveal={sidebarRouteReveal} />
+               <SidebarRail onDoubleClick={resetSidebarWidth} />
+             </Sidebar>
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..b22d074cc6b578e891b87b1e8ea7cf4485bb1e17 100644
 --- a/apps/web/src/components/ChatView.tsx
@@ -117,7 +192,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b81c2cc7c7 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..55fff7c0c6ae247f4027e8b13188e20332782ca1 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,5 @@
@@ -126,7 +201,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b8
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,10 +29,11 @@ import {
+@@ -27,7 +29,8 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -135,11 +210,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b8
 +import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
  import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
--import { useState } from "react";
-+import { type ReactNode, useState } from "react";
- 
- import { act, fakeTimers, render, stubGlobal } from "../../test/render";
- import { openCommandPalette } from "../commandPaletteBus";
+ import { useState } from "react";
 @@ -65,6 +68,8 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
@@ -149,16 +220,18 @@ index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b8
  vi.mock("../state/assets", { spy: true });
  vi.mock("../state/entities", { spy: true });
  vi.mock("../state/environments", { spy: true });
-@@ -93,7 +98,7 @@ vi.mock("../commandPaletteBus", () => ({
+@@ -91,10 +96,6 @@ vi.mock("../commandPaletteBus", () => ({
+   openCommandPalette: vi.fn(),
+   isCommandPaletteOpen: () => false,
  }));
- vi.mock("./sidebar/SidebarChrome", () => ({
-   SidebarChromeHeader: () => null,
+-vi.mock("./sidebar/SidebarChrome", () => ({
+-  SidebarChromeHeader: () => null,
 -  SidebarChromeFooter: () => null,
-+  SidebarChromeFooter: ({ children }: { children: ReactNode }) => children,
- }));
+-}));
  
  function project(id: string): Project {
-@@ -700,6 +705,123 @@ describe("sidebar thread click", () => {
+   return {
+@@ -700,6 +701,123 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -282,7 +355,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b8
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1487,173 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1483,173 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -522,10 +595,10 @@ index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41dea3a7b964 100644
+index 2ed4e087211d91566967532d9c0a6144a43e8256..b901ed12505befb39218e0c8540ce6965ca92cd2 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -1,3 +1,16 @@
+@@ -1,3 +1,15 @@
 +import { SidebarWorkflowSessions } from "./sidebar/SidebarWorkflowSessions";
 +import { useWorkflowAttention } from "./workflows/workflowAttention";
 +import {
@@ -536,13 +609,12 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
 +import {
 +  type InboxAddress,
 +  InboxQuestionDialog,
-+  SidebarWorkflows,
 +  SidebarWorkflowRow,
 +} from "./sidebar/SidebarWorkflowNavigation";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { msg, T, useGT, useMessages, plural, part } from "gt-react";
  import { m } from "../i18n/messages";
-@@ -48,7 +61,11 @@ import {
+@@ -48,7 +60,11 @@ import {
    THREAD_LIST_SETTLED_INITIAL_COUNT,
    THREAD_LIST_SETTLED_PAGE_COUNT,
  } from "@t3tools/client-runtime/state/thread-list";
@@ -555,7 +627,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
  import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
  import {
    filterSearchableThreads,
-@@ -420,6 +437,7 @@ type SidebarOptimisticDrop = {
+@@ -420,6 +436,7 @@ type SidebarOptimisticDrop = {
  };
  
  interface SidebarThreadPartitionInput {
@@ -563,7 +635,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    readonly threads: readonly EnvironmentThreadShell[];
    readonly scopedProjectKeys: ReadonlySet<string> | null;
    /** Tasks linked environments run for a listed thread; they show under it. */
-@@ -458,15 +476,6 @@ function resolveDraggedSettledOrder(
+@@ -458,15 +475,6 @@ function resolveDraggedSettledOrder(
    ]).map(threadShellKey);
  }
  
@@ -579,7 +651,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
  // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
  function useSidebarThreads(input: {
    readonly projectScopeKey: string | null;
-@@ -474,6 +483,7 @@ function useSidebarThreads(input: {
+@@ -474,6 +482,7 @@ function useSidebarThreads(input: {
    readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
    readonly connectedEnvironmentIds: readonly EnvironmentId[];
    readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -587,7 +659,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    readonly threads: readonly EnvironmentThreadShell[];
    readonly delegatedUnderParent: ReadonlySet<string>;
    readonly routeRowThreadKey: string | null;
-@@ -539,6 +549,7 @@ function useSidebarThreads(input: {
+@@ -539,6 +548,7 @@ function useSidebarThreads(input: {
        : THREAD_LIST_SETTLED_INITIAL_COUNT;
  
    const partition = partitionSidebarThreads({
@@ -595,7 +667,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
      threads,
      scopedProjectKeys,
      delegatedUnderParent,
-@@ -591,10 +602,14 @@ function useSidebarThreads(input: {
+@@ -591,10 +601,14 @@ function useSidebarThreads(input: {
              sidebarFolderExpansionKeys(folder.group),
            );
            const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
@@ -612,7 +684,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
            const listsAll = showAll || hidden.length === 0;
            return {
              group: folder.group,
-@@ -603,7 +618,11 @@ function useSidebarThreads(input: {
+@@ -603,7 +617,11 @@ function useSidebarThreads(input: {
                ? folder.threads
                : [
                    ...folder.threads.slice(0, previewCount),
@@ -625,7 +697,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
                  ],
              hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
              canShowLess: showAll && hidden.length > 0,
-@@ -703,6 +722,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -703,6 +721,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
    const preciseNow = new Date().toISOString();
    const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
    // Availability gates dragging only; sorting stays consistent across clients.
@@ -638,7 +710,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    const partition = partitionThreadList({
      threads,
      now: preciseNow,
-@@ -713,11 +738,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -713,11 +737,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      workingShelfEnabled,
      sortActiveBySend,
      isWorking: inboxObservation.isWorking,
@@ -668,7 +740,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
              if (optimisticDrop.key !== threadKey) {
                // A drop can pin a member of the thread's group. Hold it in Pinned until that lands.
                const orderKey = optimisticDrop.assignedKeys.get(threadKey);
-@@ -759,11 +800,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -759,11 +799,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
              };
            },
    });
@@ -696,7 +768,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    return {
      pinnedThreads:
        optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
-@@ -776,9 +833,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -776,9 +832,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      draggableThreadKeys,
      activeThreads:
        optimisticDrop?.section !== "active" || optimisticDrop.order === null
@@ -708,7 +780,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
              preferredIds: optimisticDrop.order,
              getId: threadShellKey,
            }),
-@@ -787,7 +844,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -787,7 +843,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      settledThreads: partition.settledThreads,
      visibleThreads: partition.visibleThreads,
      snoozeNow: preciseNow,
@@ -717,7 +789,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    };
  }
  
-@@ -1171,6 +1228,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1171,6 +1227,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    });
    const isSearchingThreads = threadSearchQuery.trim().length > 0;
    const threads = useQuietThreadShells(isSearchingThreads);
@@ -729,7 +801,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
    const listedThreads =
      promotingDraftThreadKeys.length === 0
-@@ -1381,6 +1443,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1381,6 +1442,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      pinnedKeysById,
      activeKeysById,
    } = useSidebarThreads({
@@ -737,7 +809,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
      projectScopeKey,
      scopedProjectKeys,
      serverConfigs,
-@@ -1717,6 +1780,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1717,6 +1779,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      navigateToThread(threadRef);
    };
@@ -745,7 +817,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
    const handleThreadClickStable = useStableCallback(handleThreadClick);
  
    // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -2262,6 +2326,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2262,6 +2325,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -753,7 +825,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2304,14 +2369,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2304,14 +2368,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              key,
              section,
              group,
@@ -773,10 +845,12 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -3504,6 +3572,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3503,7 +3570,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
-       <SidebarChromeHeader isElectron={isElectron} />
+-      <SidebarChromeHeader isElectron={isElectron} />
++      {isMobile ? <SidebarChromeHeader isElectron={isElectron} /> : null}
 +      {inboxQuestion ? (
 +        <InboxQuestionDialog
 +          workflowsRef={workflowsRef}
@@ -787,7 +861,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3513,6 +3588,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3513,6 +3587,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                hasProjects={projectGroups.length > 0}
                projectScope={
                  <SidebarProjectScopeMenu
@@ -795,7 +869,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
                    scopeGroups={scopeGroups}
                    scopedProjectGroups={scopedProjectGroups}
                    projectScopeKeys={projectScopeKeys}
-@@ -3752,6 +3828,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3752,6 +3827,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              optimisticDrop !== null
                            }
                            thread={thread}
@@ -803,7 +877,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3961,6 +4038,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3961,6 +4037,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -827,7 +901,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3969,6 +4063,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3969,6 +4062,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -835,7 +909,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4166,9 +4261,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4166,9 +4260,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -851,20 +925,11 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..7dec0900a593816bff234f49a88e41de
          </SidebarGroup>
        </SidebarContent>
 -      <SidebarChromeFooter />
-+      <SidebarChromeFooter>
-+        <SidebarWorkflows
-+          workflowsRef={workflowsRef}
-+          total={attention.total}
-+          incomplete={attention.incomplete}
-+          onOpen={() => {
-+            if (isMobile) setOpenMobile(false);
-+            void router.navigate({
-+              to: "/workflows",
-+              search: {},
-+            });
-+          }}
-+        />
-+      </SidebarChromeFooter>
++      <SidebarChromeFooter
++        workflowsRef={workflowsRef}
++        total={attention.total}
++        incomplete={attention.incomplete}
++      />
      </SidebarFolderDrop>
    );
  }
@@ -4072,113 +4137,104 @@ index 0000000000000000000000000000000000000000..9ed022a6a20e915f7d92c89d25ebee3d
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c893a7205942a80d95e45c5a91b86277e4744d9a 100644
+index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c1f7279d8cefa955c42fedee1512091eea470fd1 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } fr
- import type { ReactNode } from "react";
+@@ -1,5 +1,11 @@
+-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+-import type { ReactNode } from "react";
++import {
++  ArrowLeftIcon,
++  ArrowRightIcon,
++  ChartNoAxesColumnIcon,
++  SettingsIcon,
++  WorkflowIcon,
++} from "lucide-react";
++import type { ReactNode, RefObject } from "react";
  import { T, useGT } from "gt-react";
  import { memo } from "react";
--import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-+import { useLocation, useNavigate } from "@tanstack/react-router";
- 
- import { useAtomValue } from "@effect/atom-react";
- import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
-@@ -16,7 +16,6 @@ import {
- import { primaryServerKeybindingsAtom } from "../../state/server";
- import { cn } from "../../lib/utils";
- import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
--import { T3Wordmark } from "../T3Wordmark";
- import {
-   resolveEnvironmentIdentificationPillLabel,
-   resolveSidebarStageBackdropVariant,
-@@ -77,18 +76,15 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
-           aria-label={gt`Toggle main sidebar`}
-         />
-       </div>
--      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
--        <div className="flex shrink-0 items-center gap-1">
--          <SidebarBrand onBackdrop={backdropVariant !== null} />
--          {isElectron ? (
--            <div className="hidden items-center md:flex">
--              <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
--              <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
--            </div>
--          ) : null}
--        </div>
-+      <div className="relative z-10 flex min-w-0 flex-1 items-center gap-1">
-+        {isElectron ? (
-+          <div className="ml-[var(--workspace-titlebar-content-left)] hidden shrink-0 items-center md:flex">
-+            <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
-+            <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
-+          </div>
-+        ) : null}
-         {pillLabel ? (
--          <div className="ml-1 flex h-7 items-center">
-+          <div className="ml-1 flex h-7 min-w-0 items-center overflow-hidden">
-             <Badge data-environment-identification="pill" size="sm" variant="secondary">
-               {pillLabel}
-             </Badge>
-@@ -118,8 +114,7 @@ export function SidebarBrandWidthProbe({
-       className="pointer-events-none invisible fixed top-0 left-0 flex w-max border-r border-transparent pr-3"
-       ref={observeWidth}
-     >
--      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
--        <SidebarBrandMark onBackdrop={false} />
-+      <div className="ml-[var(--workspace-titlebar-content-left)] flex">
-         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
-       </div>
-     </div>
-@@ -170,39 +165,6 @@ function HistoryNavigationButton({
-   );
+ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+@@ -204,20 +210,29 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
  }
  
--function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
--  const gt = useGT();
--  return (
--    <Link
--      aria-label={gt`T3 Code home`}
--      className={cn(
--        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
--        onBackdrop ? "text-white" : "text-foreground",
--      )}
--      to="/"
--    >
--      <SidebarBrandMark onBackdrop={onBackdrop} />
--    </Link>
--  );
--}
--
--function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
--  return (
--    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
--      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
--      <span
--        className={cn(
--          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
--          onBackdrop ? "text-white/70" : "text-muted-foreground",
--        )}
--      >
--        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
--        {"Code"}
--      </span>
--    </span>
--  );
--}
--
  function SidebarUtilityItem({
++  buttonRef,
    icon,
    label,
-@@ -226,7 +188,7 @@ function SidebarUtilityItem({
+   onClick,
+ }: {
+   icon: ReactNode;
+-  label: string;
++  buttonRef?: RefObject<HTMLButtonElement | null>;
++  label: ReactNode;
+   onClick: () => void;
+ }) {
+   return (
+     <SidebarMenuItem className="shrink-0">
+       <SharedTooltipTrigger
+         render={
+-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
++          <SidebarMenuButton
++            ref={buttonRef}
++            className="relative"
++            aria-label={typeof label === "string" ? label : undefined}
++            onClick={onClick}
++            size="icon"
++          >
+             {icon}
++            {typeof label !== "string" ? <span className="sr-only">{label}</span> : null}
+           </SidebarMenuButton>
+         }
+         label={label}
+@@ -226,7 +241,17 @@ function SidebarUtilityItem({
    );
  }
  
 -const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
-+const SidebarUtilityMenu = memo(function SidebarUtilityMenu({ children }: { children: ReactNode }) {
++type SidebarFooterProps = {
++  workflowsRef: RefObject<HTMLButtonElement | null>;
++  total: number;
++  incomplete: boolean;
++};
++
++const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
++  workflowsRef,
++  total,
++  incomplete,
++}: SidebarFooterProps) {
    const navigate = useNavigate();
    const navigateToMainApp = useNavigateToMainApp();
    const gt = useGT();
-@@ -271,7 +233,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+@@ -265,16 +290,39 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+     void navigate({ to: "/usage" });
+   };
+ 
++  const handleWorkflowsClick = () => {
++    closeMobileSidebar();
++    void navigate({ to: "/workflows", search: {} });
++  };
++
++  const count = incomplete ? (total > 0 ? gt`${{ total }}+` : "…") : total;
++  const workflowLabel = (
++    <>
++      <T>Workflows</T>
++      {total > 0 || incomplete ? (
++        <>
++          {" "}
++          · <T>Needs you</T> {count}
++          {incomplete ? (
++            <>
++              {" "}
++              · <T>Some environments are unavailable</T>
++            </>
++          ) : null}
++        </>
++      ) : null}
++    </>
++  );
+   const handleBackClick = () => {
+     closeMobileSidebar();
+     void navigateToMainApp();
    };
  
    return (
@@ -4186,33 +4242,50 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c893a7205942a80d95e45c5a91b86277
 +    <SidebarMenu layout="utility">
        {isOnUtilityPage ? (
          <SidebarMenuItem className="min-w-0 flex-1">
-           <SidebarMenuButton onClick={handleBackClick}>
-@@ -311,13 +273,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+-          <SidebarMenuButton onClick={handleBackClick}>
++          <SidebarMenuButton ref={workflowsRef} onClick={handleBackClick}>
+             <ArrowLeftIcon />
+             <span>
+               <T>Back</T>
+@@ -309,6 +357,23 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+               onClick={handleUsageClick}
+             />
            ) : null}
++          <SidebarUtilityItem
++            buttonRef={workflowsRef}
++            icon={
++              <>
++                <WorkflowIcon aria-hidden />
++                {total > 0 ? (
++                  <span
++                    data-slot="workflow-attention-dot"
++                    aria-hidden
++                    className="absolute top-1 right-1 size-1.5 rounded-full bg-info-foreground"
++                  />
++                ) : null}
++              </>
++            }
++            label={workflowLabel}
++            onClick={handleWorkflowsClick}
++          />
          </>
        )}
-+      {children}
        <SidebarThreadUndoNotice />
-       <SidebarUpdatePill />
-     </SidebarMenu>
+@@ -317,7 +382,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
    );
  });
  
 -export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
-+export const SidebarChromeFooter = memo(function SidebarChromeFooter({
-+  children,
-+}: {
-+  children: ReactNode;
-+}) {
++export const SidebarChromeFooter = memo(function SidebarChromeFooter(props: SidebarFooterProps) {
    return (
      <SidebarFooter>
        {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
-@@ -326,7 +293,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
+@@ -326,7 +391,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
          <SidebarProviderUpdatePill />
          <SidebarUpdateArchitectureWarning />
        </div>
 -      <SidebarUtilityMenu />
-+      <SidebarUtilityMenu>{children}</SidebarUtilityMenu>
++      <SidebarUtilityMenu {...props} />
      </SidebarFooter>
    );
  });
@@ -4435,78 +4508,18 @@ index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ea97660ba33277b9ee5194dc384a181dec048f5
+index 0000000000000000000000000000000000000000..268f4d01a9d0dd4fcd893255f326601e7ac24d2f
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,69 @@
 +import type { RefObject } from "react";
 +import { Link } from "@tanstack/react-router";
-+import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 +import { WorkflowQuestionSurface } from "../workflows/WorkflowQuestionSurface";
 +import { T, useGT } from "gt-react";
 +import { WorkflowIcon } from "lucide-react";
 +import type { AttentionItem } from "../workflows/workflowAttention";
 +import { useWorkflowBadgeLabel } from "./SidebarWorkflowBadge";
-+
-+export function SidebarWorkflows({
-+  workflowsRef,
-+  total,
-+  incomplete,
-+  onOpen,
-+}: {
-+  workflowsRef: RefObject<HTMLButtonElement | null>;
-+  total: number;
-+  incomplete: boolean;
-+  onOpen: () => void;
-+}) {
-+  const gt = useGT();
-+  const count = incomplete ? (total > 0 ? gt`${{ total }}+` : "…") : total;
-+  const label = (
-+    <>
-+      <T>Workflows</T>
-+      {total > 0 || incomplete ? (
-+        <>
-+          {" "}
-+          · <T>Needs you</T> {count}
-+          {incomplete ? (
-+            <>
-+              {" "}
-+              · <T>Some environments are unavailable</T>
-+            </>
-+          ) : null}
-+        </>
-+      ) : null}
-+    </>
-+  );
-+  return (
-+    <SidebarMenuItem className="shrink-0">
-+      <SharedTooltipTrigger
-+        render={
-+          <SidebarMenuButton
-+            ref={workflowsRef}
-+            type="button"
-+            className="relative"
-+            size="icon"
-+            onClick={onOpen}
-+          >
-+            <WorkflowIcon aria-hidden />
-+            {total > 0 ? (
-+              <span
-+                data-slot="workflow-attention-dot"
-+                aria-hidden
-+                className="absolute top-1 right-1 size-1.5 rounded-full bg-info-foreground"
-+              />
-+            ) : null}
-+            <span className="sr-only">{label}</span>
-+          </SidebarMenuButton>
-+        }
-+        label={label}
-+      />
-+    </SidebarMenuItem>
-+  );
-+}
 +
 +export function SidebarWorkflowRow({ item, onOpen }: { item: AttentionItem; onOpen: () => void }) {
 +  const label = useWorkflowBadgeLabel({ count: 1, kind: item.question.kind });
@@ -9214,7 +9227,7 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +  };
 +}
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2e4413e06 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..9757771b8300c68f86f430c23c61161a38f1ad75 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -9256,15 +9269,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "ec045fc4902f8611": "Intervall für Anbieterzustand",
    "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
    "4105164e21ea3baf": "Energiemonitor des Hosts",
-@@ -21436,7 +21442,6 @@
-   "5d79960ab601b701": "Tastenkürzel wählen",
-   "2fbd421139ce3c29": "Zurück",
-   "c4828c33d09ed09c": "Vorwärts",
--  "18600b36873c0a35": "T3-Code-Startseite",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22463,14 +22468,11 @@
+@@ -22463,14 +22469,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " warten auf dich"],
    "eea200a1bede92b3": [["count"], " wartend"],
@@ -9279,7 +9284,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "df319c2f329d9589": "Der Lauf",
    "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
    "43940245d18474c4": "Im Web öffnen",
-@@ -22539,49 +22541,6 @@
+@@ -22539,49 +22542,6 @@
      }
    ],
    "c98009be9a273b31": "Ausführung öffnen",
@@ -9329,7 +9334,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "a0853e7a9b995cd3": "Zurück zur Entscheidung",
    "1513a15edb785f58": "Zurück zum Lauf",
    "a9daa49a2cea608e": "Zurück zur Frage",
-@@ -22595,11 +22554,7 @@
+@@ -22595,11 +22555,7 @@
    "80c048a9aa342fd6": "bewegen",
    "ad54b42fb39e5444": "zwischen Elementen wechseln",
    "88e1a60a5763ae49": "drücken",
@@ -9341,7 +9346,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "e5f0a740f34abf81": "Lauf öffnen",
    "b64bad46b0393fcc": "Lauf lesen",
    "8779da9f65deb1b4": "filtern",
-@@ -22676,8 +22631,6 @@
+@@ -22676,8 +22632,6 @@
    "394a8e237a31f40e": "versucht es gleich von selbst erneut",
    "00bca85ab38e38e2": "Grund der Pause",
    "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
@@ -9350,7 +9355,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "004c41aff9c97873": "Ausführungen",
    "2996e0b92cb5a68f": [
      "Teil von ",
-@@ -22782,27 +22735,6 @@
+@@ -22782,27 +22736,6 @@
    ],
    "3d9761e81798fcd8": "Fortsetzen",
    "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
@@ -9378,7 +9383,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23423,91 @@
+@@ -23491,5 +23424,91 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -9472,7 +9477,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..20dd70bda2349af445d3715b4f878ff2
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf177964bf1 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..d2a70715d248f62ea464ba5fab80842880b930e0 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -9514,15 +9519,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "ec045fc4902f8611": "Provider health interval",
    "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
    "4105164e21ea3baf": "Host power monitor",
-@@ -21089,7 +21095,6 @@
-   "5d79960ab601b701": "Choose shortcut",
-   "2fbd421139ce3c29": "Go back",
-   "c4828c33d09ed09c": "Go forward",
--  "18600b36873c0a35": "T3 Code home",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22100,14 +22105,11 @@
+@@ -22100,14 +22106,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " waiting on you"],
    "eea200a1bede92b3": [["count"], " waiting"],
@@ -9537,7 +9534,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "df319c2f329d9589": "The run",
    "e9fa2a9e07bc739a": "Open on its own page",
    "43940245d18474c4": "Open on the web",
-@@ -22176,49 +22178,6 @@
+@@ -22176,49 +22179,6 @@
      }
    ],
    "c98009be9a273b31": "Open run",
@@ -9587,7 +9584,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "a0853e7a9b995cd3": "Back to decision",
    "1513a15edb785f58": "Back to run",
    "a9daa49a2cea608e": "Back to question",
-@@ -22232,11 +22191,7 @@
+@@ -22232,11 +22192,7 @@
    "80c048a9aa342fd6": "move",
    "ad54b42fb39e5444": "move between controls",
    "88e1a60a5763ae49": "press",
@@ -9599,7 +9596,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "e5f0a740f34abf81": "open run",
    "b64bad46b0393fcc": "read the run",
    "8779da9f65deb1b4": "filter",
-@@ -22310,8 +22265,6 @@
+@@ -22310,8 +22266,6 @@
    "394a8e237a31f40e": "about to try again by itself",
    "00bca85ab38e38e2": "Why it paused",
    "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
@@ -9608,7 +9605,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "004c41aff9c97873": "Runs",
    "2996e0b92cb5a68f": [
      "Part of ",
-@@ -22416,27 +22369,6 @@
+@@ -22416,27 +22370,6 @@
    ],
    "3d9761e81798fcd8": "Resume",
    "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
@@ -9636,7 +9633,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23053,91 @@
+@@ -23121,5 +23054,91 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -9730,7 +9727,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..204656bd4c7a6a82c5077f9647c59cf1
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb2c6d3af8 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..d2a72113adb249a3e723de04a5b96def8a422c54 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -9772,15 +9769,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "ec045fc4902f8611": "Intervalo de estado de los proveedores",
    "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
    "4105164e21ea3baf": "Monitor de energía del host",
-@@ -21348,7 +21354,6 @@
-   "5d79960ab601b701": "Elegir atajo",
-   "2fbd421139ce3c29": "Atrás",
-   "c4828c33d09ed09c": "Adelante",
--  "18600b36873c0a35": "Inicio de T3 Code",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22380,14 +22385,11 @@
+@@ -22380,14 +22386,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
    "eea200a1bede92b3": [["count"], " en espera"],
@@ -9795,7 +9784,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "df319c2f329d9589": "La ejecución",
    "e9fa2a9e07bc739a": "Abrir en su propia página",
    "43940245d18474c4": "Abrir en la web",
-@@ -22456,49 +22458,6 @@
+@@ -22456,49 +22459,6 @@
      }
    ],
    "c98009be9a273b31": "Abrir ejecución",
@@ -9845,7 +9834,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "a0853e7a9b995cd3": "Volver a la decisión",
    "1513a15edb785f58": "Volver a la ejecución",
    "a9daa49a2cea608e": "Volver a la pregunta",
-@@ -22512,11 +22471,7 @@
+@@ -22512,11 +22472,7 @@
    "80c048a9aa342fd6": "mover",
    "ad54b42fb39e5444": "moverse entre controles",
    "88e1a60a5763ae49": "pulsar",
@@ -9857,7 +9846,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "e5f0a740f34abf81": "abrir ejecución",
    "b64bad46b0393fcc": "leer la ejecución",
    "8779da9f65deb1b4": "filtrar",
-@@ -22594,8 +22549,6 @@
+@@ -22594,8 +22550,6 @@
    "394a8e237a31f40e": "a punto de reintentarlo sola",
    "00bca85ab38e38e2": "Por qué se pausó",
    "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
@@ -9866,7 +9855,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "004c41aff9c97873": "Ejecuciones",
    "2996e0b92cb5a68f": [
      "Parte de ",
-@@ -22700,27 +22653,6 @@
+@@ -22700,27 +22654,6 @@
    ],
    "3d9761e81798fcd8": "Reanudar",
    "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
@@ -9894,7 +9883,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23353,91 @@
+@@ -23421,5 +23354,91 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -9988,7 +9977,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d9f76edd8f2847ea6250b112758d1edb
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d03647647f031bd 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..8bdb23dd86d07b0adb0ef7614e7fb1341e7be38b 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -10030,15 +10019,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
    "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
    "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
-@@ -21468,7 +21474,6 @@
-   "5d79960ab601b701": "Choisir un raccourci",
-   "2fbd421139ce3c29": "Revenir en arrière",
-   "c4828c33d09ed09c": "Avancer",
--  "18600b36873c0a35": "Accueil T3 Code",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22496,14 +22501,11 @@
+@@ -22496,14 +22502,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
    "eea200a1bede92b3": [["count"], " en attente"],
@@ -10053,7 +10034,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "df319c2f329d9589": "L'exécution",
    "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
    "43940245d18474c4": "Ouvrir sur le web",
-@@ -22573,49 +22575,6 @@
+@@ -22573,49 +22576,6 @@
      }
    ],
    "c98009be9a273b31": "Ouvrir l’exécution",
@@ -10103,7 +10084,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "a0853e7a9b995cd3": "Retour à la décision",
    "1513a15edb785f58": "Retour à l'exécution",
    "a9daa49a2cea608e": "Retour à la question",
-@@ -22629,11 +22588,7 @@
+@@ -22629,11 +22589,7 @@
    "80c048a9aa342fd6": "déplacer",
    "ad54b42fb39e5444": "passer d'une commande à l'autre",
    "88e1a60a5763ae49": "appuyer",
@@ -10115,7 +10096,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "e5f0a740f34abf81": "ouvrir l'exécution",
    "b64bad46b0393fcc": "lire l'exécution",
    "8779da9f65deb1b4": "filtrer",
-@@ -22711,8 +22666,6 @@
+@@ -22711,8 +22667,6 @@
    "394a8e237a31f40e": "va réessayer d’elle-même",
    "00bca85ab38e38e2": "Raison de la pause",
    "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
@@ -10124,7 +10105,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "004c41aff9c97873": "Exécutions",
    "2996e0b92cb5a68f": [
      "Fait partie de ",
-@@ -22817,27 +22770,6 @@
+@@ -22817,27 +22771,6 @@
    ],
    "3d9761e81798fcd8": "Reprendre",
    "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
@@ -10152,7 +10133,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23460,91 @@
+@@ -23528,5 +23461,91 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -10246,7 +10227,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..d2abfa52b65a2c50be9636c38d036476
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b52d6fdf0f 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..32ea3e6f9f38465df997cbeb61242b114ff18e82 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -10287,15 +10268,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
    "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
    "4105164e21ea3baf": "ホストの電源モニター",
-@@ -20458,7 +20463,6 @@
-   "5d79960ab601b701": "ショートカットを選択",
-   "2fbd421139ce3c29": "戻る",
-   "c4828c33d09ed09c": "進む",
--  "18600b36873c0a35": "T3 Code ホーム",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -21406,14 +21410,11 @@
+@@ -21406,14 +21411,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " 件があなたの対応待ち"],
    "eea200a1bede92b3": [["count"], " 件が待機中"],
@@ -10310,7 +10283,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "df319c2f329d9589": "実行",
    "e9fa2a9e07bc739a": "専用のページで開く",
    "43940245d18474c4": "Web で開く",
-@@ -21481,46 +21482,6 @@
+@@ -21481,46 +21483,6 @@
      "に質問"
    ],
    "c98009be9a273b31": "実行を開く",
@@ -10357,7 +10330,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "a0853e7a9b995cd3": "判断に戻る",
    "1513a15edb785f58": "実行に戻る",
    "a9daa49a2cea608e": "質問に戻る",
-@@ -21534,11 +21495,7 @@
+@@ -21534,11 +21496,7 @@
    "80c048a9aa342fd6": "移動",
    "ad54b42fb39e5444": "操作項目間を移動",
    "88e1a60a5763ae49": "押す",
@@ -10369,7 +10342,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "e5f0a740f34abf81": "実行を開く",
    "b64bad46b0393fcc": "実行を読む",
    "8779da9f65deb1b4": "絞り込み",
-@@ -21614,8 +21571,6 @@
+@@ -21614,8 +21572,6 @@
    "394a8e237a31f40e": "まもなく自動で再試行",
    "00bca85ab38e38e2": "一時停止の理由",
    "8c4411e98c9b2ba2": [["step"], " で一時停止中"],
@@ -10378,7 +10351,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "004c41aff9c97873": "実行",
    "2996e0b92cb5a68f": [
      {
-@@ -21712,26 +21667,6 @@
+@@ -21712,26 +21668,6 @@
    ],
    "3d9761e81798fcd8": "再開",
    "8cebd63fc4c967d5": "失敗したステップだけが再実行されます。それより前に完了したものは保持されます。",
@@ -10405,7 +10378,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    "5b89593fcd070edf": "停止している可能性あり",
    "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
    "4963c6955bddfb92": "スレッドを読み込んでいます…",
-@@ -22356,7 +22291,13 @@
+@@ -22356,7 +22292,13 @@
    "aefb74928bd5de6a": "対応済みにする",
    "4412f47232ce48f8": "引き継ぐ",
    "079c938b15263152": [
@@ -10420,7 +10393,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22323,91 @@
+@@ -22382,5 +22324,91 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -10514,7 +10487,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..937ea9fa6f651b01fa0e4e71774979b5
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee35669251 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..377fe08987e3b3b9a08646fd7b93b040b5f17c27 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -10555,15 +10528,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "ec045fc4902f8611": "제공자 상태 확인 간격",
    "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
    "4105164e21ea3baf": "호스트 전원 모니터",
-@@ -20302,7 +20307,6 @@
-   "5d79960ab601b701": "단축키 선택",
-   "2fbd421139ce3c29": "뒤로",
-   "c4828c33d09ed09c": "앞으로",
--  "18600b36873c0a35": "T3 Code 홈",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -21248,14 +21252,11 @@
+@@ -21248,14 +21253,11 @@
    ],
    "6e273cbecdaed47a": [["count"], "개가 응답 대기 중"],
    "eea200a1bede92b3": [["count"], "개 대기 중"],
@@ -10578,7 +10543,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "df319c2f329d9589": "실행",
    "e9fa2a9e07bc739a": "전용 페이지에서 열기",
    "43940245d18474c4": "웹에서 열기",
-@@ -21323,46 +21324,6 @@
+@@ -21323,46 +21325,6 @@
      "질문함"
    ],
    "c98009be9a273b31": "실행 열기",
@@ -10625,7 +10590,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "a0853e7a9b995cd3": "결정으로 돌아가기",
    "1513a15edb785f58": "실행으로 돌아가기",
    "a9daa49a2cea608e": "질문으로 돌아가기",
-@@ -21376,11 +21337,7 @@
+@@ -21376,11 +21338,7 @@
    "80c048a9aa342fd6": "이동",
    "ad54b42fb39e5444": "컨트롤 간 이동",
    "88e1a60a5763ae49": "누르기",
@@ -10637,7 +10602,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "e5f0a740f34abf81": "실행 열기",
    "b64bad46b0393fcc": "실행 읽기",
    "8779da9f65deb1b4": "필터",
-@@ -21456,8 +21413,6 @@
+@@ -21456,8 +21414,6 @@
    "394a8e237a31f40e": "곧 자동으로 다시 시도",
    "00bca85ab38e38e2": "일시 중지된 이유",
    "8c4411e98c9b2ba2": [["step"], "에서 일시 중지됨"],
@@ -10646,7 +10611,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "004c41aff9c97873": "실행",
    "2996e0b92cb5a68f": [
      {
-@@ -21556,27 +21511,6 @@
+@@ -21556,27 +21512,6 @@
    ],
    "3d9761e81798fcd8": "재개",
    "8cebd63fc4c967d5": "실패한 단계만 다시 실행되며, 그 전에 완료된 내용은 유지됩니다.",
@@ -10674,7 +10639,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    "5b89593fcd070edf": "멈췄을 수 있음",
    "16f1a3f1b6ae2035": "이 스레드는 더 이상 존재하지 않습니다.",
    "4963c6955bddfb92": "스레드를 불러오는 중…",
-@@ -22189,7 +22123,13 @@
+@@ -22189,7 +22124,13 @@
    "aefb74928bd5de6a": "정리",
    "4412f47232ce48f8": "넘기기",
    "079c938b15263152": [
@@ -10689,7 +10654,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22155,91 @@
+@@ -22215,5 +22156,91 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -10783,7 +10748,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..0bc0df1d58701e8a2d13b91b212a15ee
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b803a63efa3 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..743265ac90876b74154eb4dda6f5e9abbcc57126 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -10821,15 +10786,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
      ]
    ],
    "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
-@@ -22882,7 +22884,6 @@
-   "5d79960ab601b701": "Wybierz skrót",
-   "2fbd421139ce3c29": "Wstecz",
-   "c4828c33d09ed09c": "Do przodu",
--  "18600b36873c0a35": "Strona główna T3 Code",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -24026,14 +24027,11 @@
+@@ -24026,14 +24028,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
    "eea200a1bede92b3": [["count"], " oczekuje"],
@@ -10844,7 +10801,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
    "df319c2f329d9589": "Uruchomienie",
    "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
    "43940245d18474c4": "Otwórz w przeglądarce",
-@@ -24104,49 +24102,6 @@
+@@ -24104,49 +24103,6 @@
      }
    ],
    "c98009be9a273b31": "Otwórz uruchomienie",
@@ -10894,7 +10851,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
    "a0853e7a9b995cd3": "Wróć do decyzji",
    "1513a15edb785f58": "Wróć do uruchomienia",
    "a9daa49a2cea608e": "Wróć do pytania",
-@@ -24160,11 +24115,7 @@
+@@ -24160,11 +24116,7 @@
    "80c048a9aa342fd6": "przesuń",
    "ad54b42fb39e5444": "przechodź między kontrolkami",
    "88e1a60a5763ae49": "naciśnij",
@@ -10906,7 +10863,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
    "e5f0a740f34abf81": "otwórz uruchomienie",
    "b64bad46b0393fcc": "czytaj uruchomienie",
    "8779da9f65deb1b4": "filtruj",
-@@ -24242,8 +24193,6 @@
+@@ -24242,8 +24194,6 @@
    "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
    "00bca85ab38e38e2": "Dlaczego się wstrzymało",
    "8c4411e98c9b2ba2": ["Wstrzymano na ", ["step"]],
@@ -10915,7 +10872,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
    "004c41aff9c97873": "Uruchomienia",
    "2996e0b92cb5a68f": [
      "Część ",
-@@ -24348,27 +24297,6 @@
+@@ -24348,27 +24298,6 @@
    ],
    "3d9761e81798fcd8": "Wznów",
    "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
@@ -10943,7 +10900,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24995,91 @@
+@@ -25067,5 +24996,91 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -11037,7 +10994,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..1123f53a142996a15e51299c20d85b80
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c98f804c0 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..f1e47f3d626419744761bb844b0be799dd7d4907 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -11079,15 +11036,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "ec045fc4902f8611": "Intervalo de saúde dos provedores",
    "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
    "4105164e21ea3baf": "Monitor de energia do host",
-@@ -21376,7 +21382,6 @@
-   "5d79960ab601b701": "Escolher atalho",
-   "2fbd421139ce3c29": "Voltar",
-   "c4828c33d09ed09c": "Avançar",
--  "18600b36873c0a35": "Início do T3 Code",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22401,14 +22406,11 @@
+@@ -22401,14 +22407,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " esperando por você"],
    "eea200a1bede92b3": [["count"], " aguardando"],
@@ -11102,7 +11051,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "df319c2f329d9589": "A execução",
    "e9fa2a9e07bc739a": "Abrir na própria página",
    "43940245d18474c4": "Abrir na web",
-@@ -22478,49 +22480,6 @@
+@@ -22478,49 +22481,6 @@
      }
    ],
    "c98009be9a273b31": "Abrir execução",
@@ -11152,7 +11101,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "a0853e7a9b995cd3": "Voltar para a decisão",
    "1513a15edb785f58": "Voltar para a execução",
    "a9daa49a2cea608e": "Voltar para a pergunta",
-@@ -22534,11 +22493,7 @@
+@@ -22534,11 +22494,7 @@
    "80c048a9aa342fd6": "mover",
    "ad54b42fb39e5444": "mover entre controles",
    "88e1a60a5763ae49": "pressionar",
@@ -11164,7 +11113,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "e5f0a740f34abf81": "abrir execução",
    "b64bad46b0393fcc": "ler a execução",
    "8779da9f65deb1b4": "filtrar",
-@@ -22616,8 +22571,6 @@
+@@ -22616,8 +22572,6 @@
    "394a8e237a31f40e": "prestes a tentar de novo sozinha",
    "00bca85ab38e38e2": "Por que pausou",
    "8c4411e98c9b2ba2": ["Pausada em ", ["step"]],
@@ -11173,7 +11122,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "004c41aff9c97873": "Execuções",
    "2996e0b92cb5a68f": [
      "Parte de ",
-@@ -22722,27 +22675,6 @@
+@@ -22722,27 +22676,6 @@
    ],
    "3d9761e81798fcd8": "Retomar",
    "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
@@ -11201,7 +11150,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23361,91 @@
+@@ -23429,5 +23362,91 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -11295,7 +11244,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..992bdfd8303dcc7a523e64a49328c63c
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d5097307402680f828 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..a68f2ac5c5f416db6bc516d8184acdb0125cc7b5 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -11333,15 +11282,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
      ]
    ],
    "ec045fc4902f8611": "Интервал проверки провайдеров",
-@@ -22701,7 +22703,6 @@
-   "5d79960ab601b701": "Выбрать сочетание",
-   "2fbd421139ce3c29": "Назад",
-   "c4828c33d09ed09c": "Вперёд",
--  "18600b36873c0a35": "Главная T3 Code",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -23856,14 +23857,11 @@
+@@ -23856,14 +23858,11 @@
    ],
    "6e273cbecdaed47a": ["Ждут вас: ", ["count"]],
    "eea200a1bede92b3": ["Ожидают: ", ["count"]],
@@ -11356,7 +11297,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
    "df319c2f329d9589": "Запуск",
    "e9fa2a9e07bc739a": "Открыть на отдельной странице",
    "43940245d18474c4": "Открыть в браузере",
-@@ -23934,50 +23932,6 @@
+@@ -23934,50 +23933,6 @@
      }
    ],
    "c98009be9a273b31": "Открыть запуск",
@@ -11407,7 +11348,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
    "a0853e7a9b995cd3": "Назад к решению",
    "1513a15edb785f58": "Назад к запуску",
    "a9daa49a2cea608e": "Назад к вопросу",
-@@ -23991,11 +23945,7 @@
+@@ -23991,11 +23946,7 @@
    "80c048a9aa342fd6": "перемещение",
    "ad54b42fb39e5444": "между элементами",
    "88e1a60a5763ae49": "нажать",
@@ -11419,7 +11360,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
    "e5f0a740f34abf81": "открыть запуск",
    "b64bad46b0393fcc": "читать запуск",
    "8779da9f65deb1b4": "фильтр",
-@@ -24078,8 +24028,6 @@
+@@ -24078,8 +24029,6 @@
    "394a8e237a31f40e": "вот-вот повторит попытку сам",
    "00bca85ab38e38e2": "Почему приостановлен",
    "8c4411e98c9b2ba2": ["Приостановлен на шаге ", ["step"]],
@@ -11428,7 +11369,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
    "004c41aff9c97873": "Запуски",
    "2996e0b92cb5a68f": [
      "В составе: ",
-@@ -24183,28 +24131,6 @@
+@@ -24183,28 +24132,6 @@
    ],
    "3d9761e81798fcd8": "Возобновить",
    "8cebd63fc4c967d5": "Заново выполняется только упавший шаг; всё, что завершилось до него, сохраняется.",
@@ -11457,7 +11398,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24839,91 @@
+@@ -24913,5 +24840,91 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -11551,7 +11492,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..56ca49443eb532785ecf74d509730740
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d82dc9d3f 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..5ba1e856f2d16511dd08e27c492a72492221f4a3 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -11593,15 +11534,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "ec045fc4902f8611": "Intervall för leverantörshälsa",
    "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
    "4105164e21ea3baf": "Strömövervakning av värd",
-@@ -21245,7 +21251,6 @@
-   "5d79960ab601b701": "Välj kortkommando",
-   "2fbd421139ce3c29": "Gå tillbaka",
-   "c4828c33d09ed09c": "Gå framåt",
--  "18600b36873c0a35": "T3 Code start",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -22236,14 +22241,11 @@
+@@ -22236,14 +22242,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " väntar på dig"],
    "eea200a1bede92b3": [["count"], " väntar"],
@@ -11616,7 +11549,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "df319c2f329d9589": "Körningen",
    "e9fa2a9e07bc739a": "Öppna på en egen sida",
    "43940245d18474c4": "Öppna på webben",
-@@ -22312,49 +22314,6 @@
+@@ -22312,49 +22315,6 @@
      }
    ],
    "c98009be9a273b31": "Öppna körning",
@@ -11666,7 +11599,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "a0853e7a9b995cd3": "Tillbaka till beslutet",
    "1513a15edb785f58": "Tillbaka till körningen",
    "a9daa49a2cea608e": "Tillbaka till frågan",
-@@ -22368,11 +22327,7 @@
+@@ -22368,11 +22328,7 @@
    "80c048a9aa342fd6": "flytta",
    "ad54b42fb39e5444": "flytta mellan kontroller",
    "88e1a60a5763ae49": "tryck",
@@ -11678,7 +11611,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "e5f0a740f34abf81": "öppna körning",
    "b64bad46b0393fcc": "läs körningen",
    "8779da9f65deb1b4": "filtrera",
-@@ -22450,8 +22405,6 @@
+@@ -22450,8 +22406,6 @@
    "394a8e237a31f40e": "försöker strax igen själv",
    "00bca85ab38e38e2": "Varför den pausades",
    "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
@@ -11687,7 +11620,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "004c41aff9c97873": "Körningar",
    "2996e0b92cb5a68f": [
      "Del av ",
-@@ -22556,27 +22509,6 @@
+@@ -22556,27 +22510,6 @@
    ],
    "3d9761e81798fcd8": "Återuppta",
    "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
@@ -11715,7 +11648,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23194,91 @@
+@@ -23262,5 +23195,91 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -11809,7 +11742,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..2b6002d06b1d3027751015d9f4ae895d
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb1960af39193 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..66ff9d92b8154fcf403ef1f8c05be51b72206538 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -11850,15 +11783,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "ec045fc4902f8611": "提供方状态检查间隔",
    "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
    "4105164e21ea3baf": "主机电源监测",
-@@ -19954,7 +19959,6 @@
-   "5d79960ab601b701": "选择快捷键",
-   "2fbd421139ce3c29": "后退",
-   "c4828c33d09ed09c": "前进",
--  "18600b36873c0a35": "T3 Code 首页",
-   "aba2fe3ecdb4e1ed": [
-     [
-       "count",
-@@ -20872,14 +20876,11 @@
+@@ -20872,14 +20877,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " 个等待你处理"],
    "eea200a1bede92b3": [["count"], " 个等待中"],
@@ -11873,7 +11798,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "df319c2f329d9589": "运行",
    "e9fa2a9e07bc739a": "在单独的页面打开",
    "43940245d18474c4": "在网页中打开",
-@@ -20947,49 +20948,6 @@
+@@ -20947,49 +20949,6 @@
      "提问"
    ],
    "c98009be9a273b31": "打开运行",
@@ -11923,7 +11848,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "a0853e7a9b995cd3": "返回决策",
    "1513a15edb785f58": "返回运行",
    "a9daa49a2cea608e": "返回问题",
-@@ -21003,11 +20961,7 @@
+@@ -21003,11 +20962,7 @@
    "80c048a9aa342fd6": "移动",
    "ad54b42fb39e5444": "在控件间移动",
    "88e1a60a5763ae49": "按下",
@@ -11935,7 +11860,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "e5f0a740f34abf81": "打开运行",
    "b64bad46b0393fcc": "阅读运行",
    "8779da9f65deb1b4": "筛选",
-@@ -21080,8 +21034,6 @@
+@@ -21080,8 +21035,6 @@
    "394a8e237a31f40e": "即将自动重试",
    "00bca85ab38e38e2": "暂停原因",
    "8c4411e98c9b2ba2": ["暂停于 ", ["step"]],
@@ -11944,7 +11869,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "004c41aff9c97873": "运行",
    "2996e0b92cb5a68f": [
      "属于 ",
-@@ -21178,26 +21130,6 @@
+@@ -21178,26 +21131,6 @@
    ],
    "3d9761e81798fcd8": "继续",
    "8cebd63fc4c967d5": "只会重新运行失败的步骤；此前已完成的内容会保留。",
@@ -11971,7 +11896,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "5b89593fcd070edf": "可能已停滞",
    "16f1a3f1b6ae2035": "此会话已不存在。",
    "4963c6955bddfb92": "正在加载会话…",
-@@ -21813,7 +21745,15 @@
+@@ -21813,7 +21746,15 @@
    "1d0c0c1419decff5": "置顶",
    "aefb74928bd5de6a": "搞定",
    "4412f47232ce48f8": "移交",
@@ -11988,7 +11913,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..3db90448b7991f9e26b6bed13accb196
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21778,87 @@
+@@ -21838,5 +21779,87 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
