@@ -117,15 +117,16 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea9822dca2 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..bd9740901b3f5535d9f6308a926a67b81c2cc7c7 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
++import { serverEnvironment } from "../state/server";
 +import * as attention from "./workflows/workflowAttention";
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,10 +28,11 @@ import {
+@@ -27,10 +29,11 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -139,7 +140,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
  
  import { act, fakeTimers, render, stubGlobal } from "../../test/render";
  import { openCommandPalette } from "../commandPaletteBus";
-@@ -65,6 +67,8 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
+@@ -65,6 +68,8 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
  });
@@ -148,7 +149,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
  vi.mock("../state/assets", { spy: true });
  vi.mock("../state/entities", { spy: true });
  vi.mock("../state/environments", { spy: true });
-@@ -93,7 +97,7 @@ vi.mock("../commandPaletteBus", () => ({
+@@ -93,7 +98,7 @@ vi.mock("../commandPaletteBus", () => ({
  }));
  vi.mock("./sidebar/SidebarChrome", () => ({
    SidebarChromeHeader: () => null,
@@ -157,7 +158,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
  }));
  
  function project(id: string): Project {
-@@ -700,6 +704,123 @@ describe("sidebar thread click", () => {
+@@ -700,6 +705,123 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -281,7 +282,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1486,157 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1487,173 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -321,7 +322,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
 +        index > 2
 +          ? {
 +              runId: RunId.make("turn-" + index),
-+              status: "completed" as const,
++              status: index === 19 ? ("cancelled" as const) : ("completed" as const),
 +              requestedAt: null,
 +              startedAt: null,
 +              completedAt: shell.updatedAt,
@@ -330,7 +331,21 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
 +          : null,
 +    };
 +  });
-+  // Delegates inherit the workflow origin. Only their parent belongs in this list.
++  const detail = Atom.make(
++    AsyncResult.success({
++      run: { runId: "run-19" },
++      steps: [
++        {
++          kind: "agent",
++          name: "work",
++          threadId: sessions[19]!.id,
++          environmentId: null,
++          status: "completed",
++        },
++      ],
++    }),
++  );
++  using read = vi.spyOn(serverEnvironment, "workflowRun").mockReturnValue(detail as never);
 +  const linked = sessions[3]!;
 +  const ref = scopeThreadRef(linked.environmentId, linked.id);
 +  const item = attention.questionItem(
@@ -352,6 +367,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
 +    .spyOn(attention, "useWorkflowAttention")
 +    .mockReturnValue({ owners: [], items: [item], total: 1, incomplete: false });
 +  const parent = sessions[0]!;
++  // Delegates inherit the workflow origin. Only their parent belongs in this list.
 +  const reviewer = {
 +    ...parent,
 +    id: ThreadId.make("reviewer"),
@@ -426,11 +442,12 @@ index 25f498b9c087a6705df0b114a0724797d872387d..7e83e9135b627f201f317bed3df4c9ea
 +    </SidebarProvider>,
 +  );
 +  await expect
-+    .element(screen.getByRole("button", { name: /Beta.*F8Y API triage.*Thread 19$/ }))
++    .element(screen.getByRole("button", { name: /Beta.*F8Y API triage.*Completed.*Thread 19$/ }))
 +    .toBeVisible();
 +  await expect
 +    .element(screen.getByRole("button", { name: /Atlas.*Review pool.*check-db$/ }))
 +    .toBeVisible();
++  expect(read).toHaveBeenCalledWith({ environmentId: p.environmentId, input: { runId: "run-19" } });
 +  await expect.element(screen.getByText("Fix #17: main-ui")).toBeVisible();
 +  expect(screen.getByText("Thread 16").query()).toBeNull();
 +  await userEvent.click(screen.getByRole("button", { name: /Show more.*2$/ }));
@@ -4553,10 +4570,10 @@ index 0000000000000000000000000000000000000000..6ea97660ba33277b9ee5194dc384a181
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864da4c2dfb
+index 0000000000000000000000000000000000000000..1e188e904731e9cd2843494c148d7220a5c206c7
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,303 @@
 +import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 +import { ProjectFavicon } from "../ProjectFavicon";
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -4572,7 +4589,10 @@ index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864
 +} from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-+import type { ScopedThreadRef } from "@t3tools/contracts";
++import { useAtomValue } from "@effect/atom-react";
++import { Atom } from "effect/reactivity";
++import { serverEnvironment } from "../../state/server";
++import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 +import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 +
 +const dots = {
@@ -4595,6 +4615,30 @@ index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864
 +  workflow: string;
 +  step: string;
 +};
++
++// A later cancelled chat turn can obscure the original agent step's outcome.
++// Only subscribe to run details for those ambiguous sessions, even when collapsed.
++type StepLookup = { owner: EnvironmentId; runId: string; step: string; ref: ScopedThreadRef };
++const stepOutcomes = Atom.family((key: string) =>
++  Atom.make((get) => {
++    const outcomes = new Map<string, State>();
++    for (const { owner, runId, step, ref } of JSON.parse(key) as StepLookup[]) {
++      const result = get(serverEnvironment.workflowRun({ environmentId: owner, input: { runId } }));
++      if (result._tag !== "Success" || result.waiting || result.value.run.runId !== runId) continue;
++      const agent = result.value.steps.find(
++        (s) =>
++          s.kind === "agent" &&
++          s.name === step &&
++          s.threadId === ref.threadId &&
++          (s.environmentId ?? owner) === ref.environmentId,
++      );
++      if (agent?.status === "completed" || agent?.status === "failed") {
++        outcomes.set(scopedThreadKey(ref), agent.status);
++      }
++    }
++    return outcomes;
++  }),
++);
 +
 +function sessionState(thread: EnvironmentThreadShell): State {
 +  const status = resolveThreadListStatus(thread);
@@ -4722,6 +4766,7 @@ index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864
 +        return (
 +          <SharedTooltipTrigger
 +            key={key}
++            side="right"
 +            label={[s.title, s.project.displayName, s.workflow, s.step].join(" · ")}
 +            render={
 +              <button
@@ -4790,6 +4835,7 @@ index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864
 +      .flatMap((g) => g.memberProjectRefs.map((ref) => [scopedProjectKey(ref), g] as const)),
 +  );
 +  const sessions: Session[] = [];
++  const lookups: StepLookup[] = [];
 +  for (const t of threads) {
 +    if (!t.workflowRun || t.archivedAt) continue;
 +    // Children can inherit a workflow origin. Linked delegates are roots on their own host.
@@ -4799,20 +4845,35 @@ index 0000000000000000000000000000000000000000..cc84fe3ce78c5f7b37545e941098d864
 +    if (!project) continue;
 +    const { workflow, step } = t.workflowRun;
 +    const ref = scopeThreadRef(t.environmentId, t.id);
++    const state = workflowBadges.has(scopedThreadKey(ref)) ? "waiting" : sessionState(t);
++    if (
++      state === "idle" &&
++      (t.latestRun?.status === "cancelled" || t.latestRun?.status === "interrupted")
++    ) {
++      lookups.push({ owner: t.workflowRun.environmentId, runId: t.workflowRun.runId, step, ref });
++    }
 +    sessions.push({
 +      ref,
 +      project,
 +      workflow,
 +      title: t.title || step,
 +      updatedAt: t.updatedAt,
-+      state: workflowBadges.has(scopedThreadKey(ref)) ? "waiting" : sessionState(t),
++      state,
 +      step,
 +    });
 +  }
++  const outcomes = useAtomValue(stepOutcomes(JSON.stringify(lookups)));
 +  if (!sessions.length) return null;
++  const resolved =
++    outcomes.size === 0
++      ? sessions
++      : sessions.map((s) => {
++          const state = outcomes.get(scopedThreadKey(s.ref));
++          return state ? { ...s, state } : s;
++        });
 +  return (
 +    <div className="@container/sessions mt-auto shrink-0 text-sidebar-foreground">
-+      <WorkflowList sessions={sessions} {...nav} />
++      <WorkflowList sessions={resolved} {...nav} />
 +    </div>
 +  );
 +}
