@@ -3212,7 +3212,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index 0f99901b30a81c72cb09d71708deb3df913a7742..3974a40c9c817275eb01e69db121b0f18a6c790d 100644
+index 0f99901b30a81c72cb09d71708deb3df913a7742..6fed3fadbff42da9fe01d7aa45996ced52e64888 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -15,6 +15,7 @@ import "~/index.css";
@@ -3283,7 +3283,7 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..3974a40c9c817275eb01e69db121b0f1
    const child = screen.getByRole("button", { name: /Idle child/ });
    await expect.element(child).toBeEnabled();
    const panelRef = scopeThreadRef(environmentId, projection.thread.id);
-@@ -280,3 +299,284 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+@@ -280,3 +299,293 @@ it("opens an idle child beside the thread, and in its place with the modifier",
    );
    expect(panel().surfaces).toHaveLength(1);
  });
@@ -3347,6 +3347,15 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..3974a40c9c817275eb01e69db121b0f1
 +  expect(section.textContent).not.toContain("Broken parent");
 +  const history = screen.getByRole("button", { name: "Previous agents · 9 · 2 failed" });
 +  await expect.element(history.getByText("9", { exact: true })).toBeVisible();
++  history.element().style.setProperty("--card", "rgb(24 24 24 / 0.1)");
++  const stack = history.element().querySelectorAll<HTMLElement>(".isolate.rounded-full");
++  expect(stack).toHaveLength(3);
++  for (const layer of stack) {
++    const context = document.createElement("canvas").getContext("2d")!;
++    context.fillStyle = getComputedStyle(layer).backgroundColor;
++    context.fillRect(0, 0, 1, 1);
++    expect([...context.getImageData(0, 0, 1, 1).data]).toEqual([24, 24, 24, 255]);
++  }
 +  expect(history.element().querySelector(".bg-destructive")).not.toBeNull();
 +  expect(section.textContent).not.toContain("Direct 0");
 +  await history.click();
@@ -3569,7 +3578,7 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..3974a40c9c817275eb01e69db121b0f1
 +  },
 +);
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index ae2f3058423652052f72653adecf397382440ebd..f6488e0f56960b8e11e4548ea602cfec8bcb02a3 100644
+index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f6068c06a567 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,14 +1,17 @@
@@ -3751,7 +3760,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f6488e0f56960b8e11e4548ea602cfec
 +            key={row.key}
 +            className={cn(
 +              "relative flex rounded-full",
-+              stacked && "bg-card ring-2 ring-card",
++              stacked && "isolate bg-card-opaque ring-2 ring-card-opaque",
 +              stacked && index < shown.length - 1 && "[&>span>span>span.absolute]:hidden",
 +            )}
 +          >
@@ -13413,7 +13422,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..1b7a0ef3f594b3e529e2c1ef5439bbf1
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab71209bb3377 100644
+index 718164bcafb262454d067f47d7d6b461c5f38489..45224bdf4ade24412d13a868642dc961d0a0269c 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
 @@ -1,6 +1,7 @@
@@ -13424,7 +13433,15 @@ index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab712
  
  /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
  @property --resizable-width {
-@@ -404,7 +405,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -289,6 +290,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   --color-popover: var(--popover);
+   --color-card-foreground: var(--contrast-card-foreground);
+   --color-card: var(--card);
++  --color-card-opaque: rgb(from var(--card) r g b / 1);
+   --color-code: var(--code-background);
+   --color-foreground: var(--contrast-foreground);
+   --color-background: var(--background);
+@@ -404,7 +406,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
  @utility surface-glass {
    background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -13433,7 +13450,7 @@ index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab712
  
    @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
      background: var(--background) !important;
-@@ -420,7 +421,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -420,7 +422,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      ),
      color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -13442,7 +13459,7 @@ index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab712
  
    &[data-variant="error"] {
      --alert-glass-tint: var(--destructive);
-@@ -501,7 +502,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -501,7 +503,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
  @utility dialog-glass {
    background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -13451,7 +13468,7 @@ index 718164bcafb262454d067f47d7d6b461c5f38489..3e4836833a9ce1456963ec52f5bab712
    border-color: color-mix(
      in srgb,
      color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
-@@ -546,7 +547,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -546,7 +548,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      color-mix(in srgb, var(--dropdown-glass-surface) var(--glass-opacity), transparent)
    );
    -webkit-backdrop-filter: blur(var(--glass-blur));
