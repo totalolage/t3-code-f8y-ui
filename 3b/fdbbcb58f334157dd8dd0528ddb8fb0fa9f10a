@@ -1,0 +1,19 @@
+personal.patch
+  s_0aaf06a48a1475::t_f058c869ccc369 250,414,831-909,976,1294-1313,1335-1343,1357-1365,1405,1499,1533-1541
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3bfdbbcb58f334157dd8dd0528ddb8fb0fa9f10a",
+  "prompts": {},
+  "sessions": {
+    "s_0aaf06a48a1475": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "33773830-c6ba-40e9-939f-1b10f8e663b8",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
