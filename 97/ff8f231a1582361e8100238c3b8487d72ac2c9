@@ -1,0 +1,19 @@
+personal.patch
+  s_e88859d3f2afec::t_91696eaac2669e 2493,2496,2593,2596,2602-2609,2618,2628-2640,2642-2655,2662,4723,4726,4729,4743-4745,4747-4749,4761-4764,4766-4769,4771-4775,4777-4785,4787,4917,4920,5202-5204,5209,5319,5322,5373,6062,6176,6179,6196
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "97ff8f231a1582361e8100238c3b8487d72ac2c9",
+  "prompts": {},
+  "sessions": {
+    "s_e88859d3f2afec": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a279c8-90b2-7bb0-9986-76250b751405",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
