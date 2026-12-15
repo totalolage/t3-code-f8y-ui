@@ -2152,10 +2152,10 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..19293e97e3916e745663f20d97228686768d7693
+index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb8d960de6
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,272 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2167,6 +2167,8 @@ index 0000000000000000000000000000000000000000..19293e97e3916e745663f20d97228686
 +import { saveWatchingConfig, watchingConfig } from "../../watching/settings";
 +import { workflowAttentionAtom, type useWorkflowAttention } from "../workflows/workflowAttention";
 +import { ThreadWatchingSection, ThreadWorkflowSection } from "./ThreadActivitySections";
++
++import { StepTimeline } from "./ThreadStepTimeline";
 +
 +const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("sample") };
 +
@@ -2396,12 +2398,42 @@ index 0000000000000000000000000000000000000000..19293e97e3916e745663f20d97228686
 +    detail: "run",
 +  });
 +});
++
++it("orders recorded steps and pairs each label with its state in a narrow timeline", async () => {
++  const steps = ["completed", "failed", "running", "running"].map((status, i) => ({
++    name: "stage-" + i,
++    kind: i === 3 ? "ask" : "step",
++    status,
++    startedAt: "2030-01-01T00:00:0" + i + "Z",
++  }));
++  await using screen = await render(
++    <div className="w-44">
++      <StepTimeline
++        steps={steps.reverse()}
++        labels={
++          new Map([
++            ["stage-0", "Prepare"],
++            ["stage-2", "long-step-without-a-natural-breakpoint"],
++          ])
++        }
++      />
++    </div>,
++  );
++  const list = screen.getByRole("list").element();
++  expect(Array.from(list.children, (row) => row.textContent)).toEqual([
++    "PrepareDone",
++    "stage-1Failed",
++    "long-step-without-a-natural-breakpointRunning",
++    "stage-3Needs you",
++  ]);
++  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
++});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14e903bfdb
+index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b819c239d3
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,253 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { OrchestrationV2WorkflowOrigin, ScopedThreadRef } from "@t3tools/contracts";
@@ -2416,10 +2448,12 @@ index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14
 +import { RenderErrorBoundary } from "../RenderErrorBoundary";
 +import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 +import { useWorkflowAttention } from "../workflows/workflowAttention";
-+import { WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "../workflows/WorkflowRunProgress";
++import { WORKFLOW_TONE_TEXT } from "../workflows/WorkflowRunProgress";
 +import { ThreadDetailsSection } from "./ThreadDetailsSection";
 +import { connectorLabels, workflowStepLabels } from "./threadActivityLabels";
 +import { ownedWorkflows } from "./threadWorkflows";
++
++import { ThreadStepTimeline } from "./ThreadStepTimeline";
 +
 +interface Props {
 +  threadRef: ScopedThreadRef;
@@ -2469,7 +2503,12 @@ index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14
 +          className={rowClass}
 +        >
 +          <span className="font-medium">{origin.workflow}</span>
-+          <span>{origin.step}</span>
++          <ThreadStepTimeline
++            environmentId={origin.environmentId}
++            runId={origin.runId}
++            originStep={origin.step}
++            labels={workflowStepLabels}
++          />
 +        </Link>
 +      )}
 +      {!origin && owner && !owner.snapshot ? (
@@ -2480,11 +2519,6 @@ index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14
 +        rows.map(({ key, search, node }) => {
 +          const { run } = node;
 +          const { word, tone } = workflowRunState(node, m);
-+          const step =
-+            run.progress?.step?.name ??
-+            (origin?.environmentId === search.env && origin.runId === run.runId
-+              ? origin.step
-+              : undefined);
 +          return (
 +            <Link
 +              key={key}
@@ -2495,16 +2529,19 @@ index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14
 +            >
 +              <span className="flex min-w-0 items-center justify-between gap-2">
 +                <span className="min-w-0 font-medium">{run.title || run.workflow}</span>
-+                <WorkflowRunTrack node={node} />
++                <span className={`shrink-0 text-2xs ${WORKFLOW_TONE_TEXT[tone]}`}>{word}</span>
 +              </span>
-+              {step && <span>{workflowStepLabels.get(step) ?? step}</span>}
-+              <span className="flex flex-wrap gap-x-2 text-2xs text-muted-foreground">
-+                <span className={WORKFLOW_TONE_TEXT[tone]}>{word}</span>
-+                {run.progress && <span>{gt`${{ count: run.progress.done }} done`}</span>}
-+                {run.progress && run.progress.failed > 0 && (
-+                  <span className="text-destructive-foreground">{gt`${{ count: run.progress.failed }} failed`}</span>
-+                )}
-+              </span>
++              <ThreadStepTimeline
++                environmentId={search.env}
++                runId={run.runId}
++                progress={run.progress}
++                labels={workflowStepLabels}
++                originStep={
++                  origin?.environmentId === search.env && origin.runId === run.runId
++                    ? origin.step
++                    : undefined
++                }
++              />
 +            </Link>
 +          );
 +        })
@@ -4605,6 +4642,120 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
          </ThreadDetailsSection>
        ) : null}
      </TooltipProvider>
+diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a383337e8434b
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
+@@ -0,0 +1,108 @@
++import type { EnvironmentId, WorkflowRunProgress, WorkflowStep } from "@t3tools/contracts";
++import { useGT } from "gt-react";
++import { CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
++import { useEnvironmentQuery } from "../../state/query";
++import { serverEnvironment } from "../../state/server";
++
++type Step = Pick<WorkflowStep, "name" | "startedAt"> & { status: string; kind: string };
++
++export function ThreadStepTimeline({
++  environmentId,
++  runId,
++  labels,
++  progress,
++  originStep,
++}: {
++  environmentId: EnvironmentId;
++  runId: string;
++  labels: ReadonlyMap<string, string>;
++  progress?: WorkflowRunProgress | null | undefined;
++  originStep?: string | undefined;
++}) {
++  const gt = useGT();
++  const { data } = useEnvironmentQuery(
++    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
++  );
++  const history = data?.steps;
++  if (history?.length) return <StepTimeline steps={history} labels={labels} />;
++  return (
++    <>
++      {progress?.step ? (
++        <StepTimeline steps={[progress.step]} labels={labels} />
++      ) : (
++        originStep && <span>{labels.get(originStep) ?? originStep}</span>
++      )}
++      {progress && (
++        <span className="flex flex-wrap gap-2 text-2xs text-muted-foreground">
++          <span>{gt`${{ count: progress.done }} done`}</span>
++          {progress.failed > 0 && (
++            <span className="text-destructive-foreground">{gt`${{ count: progress.failed }} failed`}</span>
++          )}
++        </span>
++      )}
++    </>
++  );
++}
++
++export function StepTimeline({
++  steps,
++  labels,
++}: {
++  steps: readonly Step[];
++  labels: ReadonlyMap<string, string>;
++}) {
++  const gt = useGT();
++  return (
++    <ol className="grid min-w-0 py-0.5">
++      {steps
++        .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
++        .map((step) => {
++          const done = step.status === "completed";
++          const failed = step.status === "failed";
++          const asking = step.kind === "ask";
++          const waiting = ["wait", "queue", "sleep"].includes(step.kind);
++          const Icon = done ? CheckIcon : failed ? XIcon : waiting ? Clock3Icon : CircleDotIcon;
++          const status = done
++            ? gt`Done`
++            : failed
++              ? gt`Failed`
++              : asking
++                ? gt`Needs you`
++                : waiting
++                  ? gt`Waiting`
++                  : gt`Running`;
++          const color = done
++            ? "text-success"
++            : failed
++              ? "text-destructive-foreground"
++              : asking
++                ? "text-warning-foreground"
++                : "text-info-foreground";
++          return (
++            <li
++              key={step.name}
++              className="group/step grid min-w-0 grid-cols-[0.875rem_minmax(0,1fr)_auto] items-start gap-x-2"
++            >
++              <span aria-hidden className="relative flex h-full flex-col items-center pt-1">
++                <Icon
++                  className={`size-3.5 shrink-0 ${color}`}
++                  strokeWidth={done || failed ? 2.5 : 2}
++                />
++                <span className="mt-0.5 w-px grow bg-border group-last/step:hidden" />
++              </span>
++              <span
++                className={`min-w-0 py-0.5 leading-4.5 ${done ? "text-muted-foreground" : "font-medium"}`}
++              >
++                {labels.get(step.name) ?? step.name}
++              </span>
++              <span
++                className={`max-w-24 py-0.5 text-right text-2xs leading-4.5 ${done ? "text-muted-foreground" : color}`}
++              >
++                {status}
++              </span>
++            </li>
++          );
++        })}
++    </ol>
++  );
++}
 diff --git a/apps/web/src/components/chat/TimelineMinimap.tsx b/apps/web/src/components/chat/TimelineMinimap.tsx
 index 8f57c8380346bb1da80969e9ed3329155260a40c..b197fa2144e30f0bb43725a2eaac5bd93ed1a331 100644
 --- a/apps/web/src/components/chat/TimelineMinimap.tsx
