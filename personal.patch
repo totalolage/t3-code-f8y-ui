@@ -16473,10 +16473,10 @@ index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc93
 +}
 diff --git a/apps/web/src/watching/subscriptionFeed.test.ts b/apps/web/src/watching/subscriptionFeed.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a58a722bdbbcafac2c6ef47dfd65eb21bfb7f2f8
+index 0000000000000000000000000000000000000000..8af44dae316142f08255d37dbfb07a24ed1b5536
 --- /dev/null
 +++ b/apps/web/src/watching/subscriptionFeed.test.ts
-@@ -0,0 +1,285 @@
+@@ -0,0 +1,331 @@
 +import { expect, it, vi } from "vite-plus/test";
 +
 +import { watchingConfig } from "./settings";
@@ -16762,12 +16762,58 @@ index 0000000000000000000000000000000000000000..a58a722bdbbcafac2c6ef47dfd65eb21
 +  listed = [paused];
 +  stop();
 +});
++
++it("keeps a streamed cancellation when an earlier pause refresh arrives late", async () => {
++  const stream = streamOf();
++  const delayed = Promise.withResolvers<Response>();
++  using _net = routed((url) =>
++    url.pathname === "/v1/health"
++      ? health()
++      : url.pathname === "/v1/subscriptions"
++        ? delayed.promise
++        : new Response(stream.body),
++  );
++  const feed = subscriptionFeed(config(), [direct]);
++  const stop = feed.subscribe(() => {});
++  try {
++    stream.push(frame(row()));
++    await until(feed, (s) => s.kind === "ready");
++    feed.supersede("sub_1", "r1");
++    const pending = feed.refresh();
++    const cancelled = row({
++      revision: "r3",
++      state: { _tag: "Cancelled" },
++      health: { status: "cancelled" },
++      actions: [],
++    });
++    stream.push(frame(cancelled, marker));
++    await until(feed, hasMarker);
++    delayed.resolve(
++      new Response(
++        JSON.stringify({
++          subscriptions: [
++            row({
++              revision: "r2",
++              state: { _tag: "Paused" },
++              health: { status: "paused" },
++              actions: ["resume", "cancel"],
++            }),
++          ],
++        }),
++      ),
++    );
++    await pending;
++    expect(feed.getSnapshot()).toMatchObject({ rows: [cancelled, marker] });
++  } finally {
++    stop();
++  }
++});
 diff --git a/apps/web/src/watching/subscriptionFeed.ts b/apps/web/src/watching/subscriptionFeed.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff9b358cafd21b97c586d6924a8190fc88e425b8
+index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773344c22e8
 --- /dev/null
 +++ b/apps/web/src/watching/subscriptionFeed.ts
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,434 @@
 +import * as Schema from "effect/Schema";
 +
 +import type { WatchingConfig } from "./settings";
@@ -17000,6 +17046,7 @@ index 0000000000000000000000000000000000000000..ff9b358cafd21b97c586d6924a8190fc
 +  let delay = 1000;
 +  let retry: ReturnType<typeof setTimeout> | undefined;
 +  let graced = false;
++  let generation = 0;
 +
 +  const entry: Entry = {
 +    state: connecting,
@@ -17023,6 +17070,7 @@ index 0000000000000000000000000000000000000000..ff9b358cafd21b97c586d6924a8190fc
 +
 +  function update(next: FeedState) {
 +    if (signal.aborted) return;
++    generation += 1;
 +    entry.state = next;
 +    for (const notify of entry.listeners) notify();
 +  }
@@ -17102,13 +17150,17 @@ index 0000000000000000000000000000000000000000..ff9b358cafd21b97c586d6924a8190fc
 +  async function refresh() {
 +    if (signal.aborted || api === undefined || readable().length === 0) return false;
 +    try {
++      const started = ++generation;
 +      const response = await fetch(`${config.baseUrl}/v1/subscriptions?${query()}`, {
 +        ...network,
 +        signal,
 +        headers: { ...headers, Accept: "application/json" },
 +      });
 +      if (!response.ok) return false;
-+      apply(await response.text(), true);
++      const json = await response.text();
++      if (signal.aborted) return false;
++      if (started !== generation) return entry.state.kind === "ready" && !entry.state.stale;
++      apply(json, true);
 +      return true;
 +    } catch {
 +      return false;
