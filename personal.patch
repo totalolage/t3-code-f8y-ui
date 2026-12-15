@@ -2490,10 +2490,10 @@ index 0000000000000000000000000000000000000000..b93520aaf709cbb0b86d71d6d5f6f11d
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff52a86b5a67572fdae384a7f801710d5e291610
+index 0000000000000000000000000000000000000000..0777d18c39aef50e0ed7cd58282bbf7b4f6f8cf4
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,196 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { OrchestrationV2WorkflowOrigin, ScopedThreadRef } from "@t3tools/contracts";
@@ -2590,36 +2590,23 @@ index 0000000000000000000000000000000000000000..ff52a86b5a67572fdae384a7f801710d
 +  const gt = useGT();
 +  const m = useMessages();
 +  const heading = useId();
-+  const { owner, rows: owned, monitors } = useActivity({ threadRef, origin });
++  const { owner, rows, monitors } = useActivity({ threadRef, origin });
 +  const missing =
 +    origin &&
-+    !owned.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
-+  const rows = owned.filter(({ search, node }) => {
-+    if (
-+      !showSubscriptions ||
-+      !monitors.some(
-+        (monitor) =>
-+          monitor.environmentId === search.env &&
-+          monitor.runId === search.run &&
-+          monitor.monitorOnly &&
-+          monitor.live,
-+      )
-+    )
-+      return true;
-+    const step = node.run.progress?.step;
-+    return (
-+      workflowRunState(node, m).tone === "input" ||
-+      step?.status === "failed" ||
-+      (step?.status === "running" && (step.kind === "ask" || step.kind === "agent"))
-+    );
-+  });
-+  if (!missing && !rows.length && owned.length) return null;
++    !rows.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
 +  if (!origin && (!owner || owner.status === "loading" || (owner.snapshot && rows.length === 0)))
 +    return null;
 +  return (
 +    <ThreadDetailsSection headingId={heading} title={gt`Workflow`} separated={false}>
 +      {origin && missing && (
-+        <div key={JSON.stringify([origin.environmentId, origin.runId])} className={workflowClass}>
++        <ThreadStepTimeline
++          className={workflowClass}
++          key={JSON.stringify([origin.environmentId, origin.runId])}
++          environmentId={origin.environmentId}
++          runId={origin.runId}
++          originStep={origin.step}
++          labels={workflowStepLabels}
++        >
 +          <Link
 +            to="/workflows"
 +            search={{ env: origin.environmentId, run: origin.runId, detail: "run" }}
@@ -2628,13 +2615,7 @@ index 0000000000000000000000000000000000000000..ff52a86b5a67572fdae384a7f801710d
 +          >
 +            <span className="font-medium">{origin.workflow}</span>
 +          </Link>
-+          <ThreadStepTimeline
-+            environmentId={origin.environmentId}
-+            runId={origin.runId}
-+            originStep={origin.step}
-+            labels={workflowStepLabels}
-+          />
-+        </div>
++        </ThreadStepTimeline>
 +      )}
 +      {!origin && owner && !owner.snapshot ? (
 +        <p className={noteClass}>
@@ -2644,26 +2625,41 @@ index 0000000000000000000000000000000000000000..ff52a86b5a67572fdae384a7f801710d
 +        rows.map(({ key, search, node }) => {
 +          const { run } = node;
 +          const { word, tone } = workflowRunState(node, m);
++          const step = run.progress?.step;
++          const hideIfEmpty =
++            showSubscriptions &&
++            tone !== "input" &&
++            step?.status !== "failed" &&
++            !(step?.status === "running" && (step.kind === "ask" || step.kind === "agent")) &&
++            monitors.some(
++              (monitor) =>
++                monitor.environmentId === search.env &&
++                monitor.runId === search.run &&
++                monitor.monitorOnly &&
++                monitor.live,
++            );
 +          return (
-+            <div key={key} className={workflowClass}>
++            <ThreadStepTimeline
++              key={key}
++              className={workflowClass}
++              hideIfEmpty={hideIfEmpty === true}
++              environmentId={search.env}
++              runId={run.runId}
++              progress={run.progress}
++              labels={workflowStepLabels}
++              originStep={
++                origin?.environmentId === search.env && origin.runId === run.runId
++                  ? origin.step
++                  : undefined
++              }
++            >
 +              <Link to="/workflows" search={search} preload={false} className={workflowLinkClass}>
 +                <span className="flex min-w-0 items-center justify-between gap-2">
 +                  <span className="min-w-0 font-medium">{run.title || run.workflow}</span>
 +                  <span className={`shrink-0 text-2xs ${WORKFLOW_TONE_TEXT[tone]}`}>{word}</span>
 +                </span>
 +              </Link>
-+              <ThreadStepTimeline
-+                environmentId={search.env}
-+                runId={run.runId}
-+                progress={run.progress}
-+                labels={workflowStepLabels}
-+                originStep={
-+                  origin?.environmentId === search.env && origin.runId === run.runId
-+                    ? origin.step
-+                    : undefined
-+                }
-+              />
-+            </div>
++            </ThreadStepTimeline>
 +          );
 +        })
 +      )}
@@ -4724,13 +4720,13 @@ index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2f
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8173e391a5f67e2ce9d8a8393e1c73bbcf650165
+index 0000000000000000000000000000000000000000..ea91ca630012fa5980442e4e84b0cc6a337dff0c
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,188 @@
 +import type { EnvironmentId, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
-+import { useState } from "react";
++import { type ReactNode, useState } from "react";
 +import { ChevronRightIcon, CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
@@ -4744,7 +4740,13 @@ index 0000000000000000000000000000000000000000..8173e391a5f67e2ce9d8a8393e1c73bb
 +  labels,
 +  progress,
 +  originStep,
++  children,
++  className,
++  hideIfEmpty = false,
 +}: {
++  children: ReactNode;
++  className: string;
++  hideIfEmpty?: boolean;
 +  environmentId: EnvironmentId;
 +  runId: string;
 +  labels: ReadonlyMap<string, string>;
@@ -4756,26 +4758,33 @@ index 0000000000000000000000000000000000000000..8173e391a5f67e2ce9d8a8393e1c73bb
 +  const { data } = useEnvironmentQuery(
 +    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
 +  );
-+  if (data?.run.runId === runId && data.steps.length) {
-+    const steps = adapter.project(data.run, data.steps) ?? data.steps;
-+    return steps.length ? <StepTimeline steps={steps} labels={labels} /> : null;
-+  }
++  const detail = data?.run.runId === runId ? data : null;
++  const projected = detail ? adapter.project(detail.run, detail.steps) : undefined;
++  if (hideIfEmpty && projected?.length === 0) return null;
++  const steps = projected ?? (detail?.steps.length ? detail.steps : undefined);
 +  return (
-+    <>
-+      {progress?.step ? (
-+        <StepTimeline steps={[progress.step]} labels={labels} />
++    <div className={className}>
++      {children}
++      {steps ? (
++        steps.length > 0 && <StepTimeline steps={steps} labels={labels} />
 +      ) : (
-+        originStep && <span>{labels.get(originStep) ?? originStep}</span>
-+      )}
-+      {progress && (
-+        <span className="flex flex-wrap gap-2 text-2xs text-muted-foreground">
-+          <span>{gt`${{ count: progress.done }} done`}</span>
-+          {progress.failed > 0 && (
-+            <span className="text-destructive-foreground">{gt`${{ count: progress.failed }} failed`}</span>
++        <>
++          {progress?.step ? (
++            <StepTimeline steps={[progress.step]} labels={labels} />
++          ) : (
++            originStep && <span>{labels.get(originStep) ?? originStep}</span>
 +          )}
-+        </span>
++          {progress && (
++            <span className="flex flex-wrap gap-2 text-2xs text-muted-foreground">
++              <span>{gt`${{ count: progress.done }} done`}</span>
++              {progress.failed > 0 && (
++                <span className="text-destructive-foreground">{gt`${{ count: progress.failed }} failed`}</span>
++              )}
++            </span>
++          )}
++        </>
 +      )}
-+    </>
++    </div>
 +  );
 +}
 +
@@ -4905,10 +4914,10 @@ index 0000000000000000000000000000000000000000..8173e391a5f67e2ce9d8a8393e1c73bb
 +}
 diff --git a/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3667797dbb829bb47262c7b4c242d3e288392140
+index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a216444727
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
-@@ -0,0 +1,394 @@
+@@ -0,0 +1,396 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -5190,12 +5199,14 @@ index 0000000000000000000000000000000000000000..3667797dbb829bb47262c7b4c242d3e2
 +  expect(page.getByRole("menuitem", { name: "Cancel subscription…" }).query()).toBeNull();
 +  await userEvent.keyboard("{Escape}");
 +
-+  await screen.rerender(panel({ monitors: [monitor({ controls: true, monitorOnly: false })] }));
++  await screen.rerender(
++    panel({ monitors: [monitor({ controls: true, monitorOnly: false, cancelStopsRun: true })] }),
++  );
 +  await screen.getByRole("button", { name: "Actions for ITEM-9" }).click();
 +  await page.getByRole("menuitem", { name: "Cancel subscription…" }).click();
 +  await expect.element(page.getByRole("alertdialog")).toBeVisible();
 +  expect(page.getByRole("alertdialog").element().textContent).toContain(
-+    "Sample monitor will show the lost watch as needing attention.",
++    "Sample monitor finishes when this watch is cancelled.",
 +  );
 +});
 +
@@ -5305,10 +5316,10 @@ index 0000000000000000000000000000000000000000..3667797dbb829bb47262c7b4c242d3e2
 +});
 diff --git a/apps/web/src/components/chat/ThreadSubscriptions.tsx b/apps/web/src/components/chat/ThreadSubscriptions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d989b7f66d4d45db64c58aa41795a7e894676a88
+index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b8521bb81f8a
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadSubscriptions.tsx
-@@ -0,0 +1,757 @@
+@@ -0,0 +1,758 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { Link, useNavigate } from "@tanstack/react-router";
@@ -5359,6 +5370,7 @@ index 0000000000000000000000000000000000000000..d989b7f66d4d45db64c58aa41795a7e8
 +  title?: string | undefined;
 +  controls: boolean;
 +  monitorOnly: boolean;
++  cancelStopsRun?: boolean;
 +  live: boolean;
 +  startedAt?: string | undefined;
 +}
@@ -6047,7 +6059,7 @@ index 0000000000000000000000000000000000000000..d989b7f66d4d45db64c58aa41795a7e8
 +            {workflow && (
 +              <>
 +                <br />
-+                {monitor?.monitorOnly
++                {(monitor?.cancelStopsRun ?? monitor?.monitorOnly)
 +                  ? gt`${{ workflow }} finishes when this watch is cancelled.`
 +                  : gt`${{ workflow }} will show the lost watch as needing attention.`}
 +              </>
@@ -6161,10 +6173,10 @@ index 0000000000000000000000000000000000000000..8abdfc205f19312dcef6a5df4e6a1bef
 +}
 diff --git a/apps/web/src/components/chat/threadWorkflowTypes.ts b/apps/web/src/components/chat/threadWorkflowTypes.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d78dda4a3dfefa3d294fb021206a79b6732a17c7
+index 0000000000000000000000000000000000000000..1ef42ad81b805020eb733f2e5cf238f631ccab16
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflowTypes.ts
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts";
 +
 +export interface Milestone {
@@ -6181,6 +6193,7 @@ index 0000000000000000000000000000000000000000..d78dda4a3dfefa3d294fb021206a79b6
 +  channel: string;
 +  controls: boolean;
 +  monitorOnly: boolean;
++  cancelStopsRun?: boolean;
 +}
 +
 +export interface WorkflowAdapter {
