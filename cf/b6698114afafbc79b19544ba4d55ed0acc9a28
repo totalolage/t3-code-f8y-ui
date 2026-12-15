@@ -1,0 +1,14 @@
+personal.patch
+  h_7a529c697c9be7 2155,2158,2309-2311,2374,2377,2549-2553,2569-2578
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cfb6698114afafbc79b19544ba4d55ed0acc9a28",
+  "prompts": {},
+  "humans": {
+    "h_7a529c697c9be7": {
+      "author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
