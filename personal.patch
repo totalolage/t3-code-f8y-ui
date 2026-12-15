@@ -2192,7 +2192,7 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b93520aaf709cbb0b86d71d6d5f6f11d5e4de0d3
+index 0000000000000000000000000000000000000000..c613cc3c402348a8abef0ce52dbdb5b00c2de924
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 @@ -0,0 +1,332 @@
@@ -2492,9 +2492,9 @@ index 0000000000000000000000000000000000000000..b93520aaf709cbb0b86d71d6d5f6f11d
 +  await expect.element(button).toHaveAttribute("aria-expanded", "false");
 +  expect(button.element().textContent).toContain("4");
 +  expect(button.element().textContent).toContain("1 failed");
-+  const stack = button.element().querySelectorAll(".bg-card-opaque");
++  const stack = button.element().querySelectorAll("span[aria-hidden] > svg");
 +  expect(stack).toHaveLength(3);
-+  expect(stack[2]?.querySelector(".text-destructive-foreground")).toBeTruthy();
++  expect(stack[2]).toHaveClass("text-destructive-foreground");
 +  const names = () =>
 +    Array.from(screen.container.querySelectorAll("li"), (row) => row.children[1]?.textContent);
 +  expect(names()).toEqual(["stage-1", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]);
@@ -4760,10 +4760,10 @@ index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2f
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea91ca630012fa5980442e4e84b0cc6a337dff0c
+index 0000000000000000000000000000000000000000..5cd3b33bd91c33eaf36741bb95ca25b6109da05b
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,184 @@
 +import type { EnvironmentId, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
 +import { type ReactNode, useState } from "react";
@@ -4867,20 +4867,16 @@ index 0000000000000000000000000000000000000000..ea91ca630012fa5980442e4e84b0cc6a
 +            aria-hidden
 +            className={`size-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`}
 +          />
-+          <span aria-hidden className="flex shrink-0 -space-x-1.5">
++          <span aria-hidden className="flex shrink-0 -space-x-1">
 +            {stack.map((step) => {
 +              const failed = step.status === "failed";
 +              const Icon = failed ? XIcon : CheckIcon;
 +              return (
-+                <span
++                <Icon
 +                  key={step.name}
-+                  className="relative isolate grid size-4 place-items-center rounded-full bg-card-opaque ring-1 ring-card-opaque"
-+                >
-+                  <Icon
-+                    strokeWidth={2.5}
-+                    className={`size-3.5 ${failed ? "text-destructive-foreground" : "text-success"}`}
-+                  />
-+                </span>
++                  strokeWidth={2.5}
++                  className={`size-3.5 ${failed ? "text-destructive-foreground" : "text-success"}`}
++                />
 +              );
 +            })}
 +          </span>
