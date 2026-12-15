@@ -6826,7 +6826,7 @@ index 34d98d8a9a3e9b59b554597913b6cffd84e4a175..322b079785a727489779e766c9bb5477
                    <ProjectEnvironmentBadge
                      group={project}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..160e48f2e57f5ac54cf0a143b8e6dd61a9f6b26a 100644
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..4ecf498a6676a3fc2a3a5ff6aff69d263c5cb7a3 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,5 @@
@@ -6835,15 +6835,6 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..160e48f2e57f5ac54cf0a143b8e6dd61
  import { formatModelSlugName } from "@t3tools/shared/model";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -196,7 +198,7 @@ function PendingSyncLabel() {
- 
- // Subscribes to the minute tick itself, so only the label re-renders each
- // minute. The minute is passed as the clock so it is the formatter's input.
--function RelativeTimeLabel(props: { timestamp: string | null }) {
-+export function RelativeTimeLabel(props: { timestamp: string | null }) {
-   const nowMinute = useNowMinute();
-   const m = useMessages();
-   return props.timestamp === null
 @@ -608,6 +610,10 @@ export function SortableThreadRow(
      transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
      isDragging: isDragging && !contextDrag,
@@ -7907,16 +7898,12 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8dd672126d
+index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a736822e00f82
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,369 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-+import {
-+  formatSubagentEffort,
-+  readSelectedEffortValue,
-+} from "@t3tools/client-runtime/state/thread-execution";
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -7924,7 +7911,7 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +  type ServerProvider,
 +  type WorkflowStep,
 +} from "@t3tools/contracts";
-+import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
++import { formatModelSlugName } from "@t3tools/shared/model";
 +import { T, useGT, Var } from "gt-react";
 +import {
 +  BotIcon,
@@ -7948,7 +7935,9 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 +import {
 +  buildStepTranscript,
++  findSelectionModel,
 +  pageTranscript,
++  resolveSelectionEffort,
 +  selectStepRuns,
 +  stepFallbackText,
 +  stepModelSelections,
@@ -8066,12 +8055,13 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +/** The transcript drawn from a thread already in hand. */
 +export function WorkflowAgentTranscriptView(props: WorkflowAgentTranscriptViewProps) {
 +  const [limit, setLimit] = useState(TRANSCRIPT_PAGE);
++  const providers = useProviders(props.threadEnvironmentId);
 +  const { projection, step } = props;
 +  if (projection === null) {
 +    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
 +  }
 +  const runs = selectStepRuns(step, props.steps, projection.runs, props.environmentId);
-+  const entries = buildStepTranscript(projection, runs);
++  const entries = buildStepTranscript(projection, runs, providers);
 +  if (entries.length === 0) {
 +    // A running step's turn may not have reached the thread yet.
 +    if (step.status === "running" && !props.partial) return <TranscriptLoading />;
@@ -8080,15 +8070,17 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +  const page = pageTranscript(entries, limit);
 +  return (
 +    <div className="flex flex-col gap-3 text-sm" data-workflow-transcript>
-+      <StepModels
-+        selections={stepModelSelections(runs)}
-+        environmentId={props.threadEnvironmentId}
-+      />
++      <StepModels selections={stepModelSelections(runs, providers)} providers={providers} />
 +      {page.hidden > 0 ? (
 +        <ShowEarlier hidden={page.hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
 +      ) : null}
 +      {page.shown.map((entry) => (
-+        <TranscriptRow key={entry.id} entry={entry} environmentId={props.threadEnvironmentId} />
++        <TranscriptRow
++          key={entry.id}
++          entry={entry}
++          environmentId={props.threadEnvironmentId}
++          providers={providers}
++        />
 +      ))}
 +    </div>
 +  );
@@ -8111,6 +8103,7 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +function TranscriptRow(props: {
 +  readonly entry: TranscriptEntry;
 +  readonly environmentId: EnvironmentId;
++  readonly providers: ReadonlyArray<ServerProvider>;
 +}) {
 +  const { entry } = props;
 +  switch (entry.kind) {
@@ -8120,7 +8113,7 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +          index={entry.index}
 +          requestedAt={entry.requestedAt}
 +          switchedTo={entry.switchedTo}
-+          environmentId={props.environmentId}
++          providers={props.providers}
 +        />
 +      );
 +    case "user":
@@ -8164,26 +8157,17 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +  }
 +}
 +
-+/** Named as the composer names them; the raw slug and stated effort when the catalog lacks the model. */
++/** Named as the composer names them, with the effort the chat's switch row shows. */
 +function describeModel(
 +  selection: ModelSelection,
 +  providers: ReadonlyArray<ServerProvider>,
 +): string {
-+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-+  const slug =
-+    provider === undefined
-+      ? selection.model
-+      : (resolveSelectableModel(provider.driver, selection.model, provider.models) ??
-+        selection.model);
-+  const model = provider?.models.find((candidate) => candidate.slug === slug);
++  const { provider, model } = findSelectionModel(selection, providers);
 +  const name = model
 +    ? getTriggerDisplayModelName(model, provider?.driver)
 +    : formatModelSlugName(selection.model);
-+  const effort =
-+    provider === undefined
-+      ? readSelectedEffortValue(selection)
-+      : formatSubagentEffort({ modelSlug: slug, modelSelection: selection, provider });
-+  return effort === null ? name : `${name} ${effort}`;
++  const effort = resolveSelectionEffort(selection, providers)?.label;
++  return effort === undefined ? name : `${name} ${effort}`;
 +}
 +
 +function useProviders(environmentId: EnvironmentId) {
@@ -8194,9 +8178,9 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +
 +function StepModels(props: {
 +  readonly selections: ReadonlyArray<ModelSelection>;
-+  readonly environmentId: EnvironmentId;
++  readonly providers: ReadonlyArray<ServerProvider>;
 +}) {
-+  const providers = useProviders(props.environmentId);
++  const { providers } = props;
 +  if (props.selections.length === 0) return null;
 +  return (
 +    <p className="truncate text-xs text-muted-foreground" data-workflow-transcript-models>
@@ -8209,9 +8193,8 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +  readonly index: number;
 +  readonly requestedAt: string;
 +  readonly switchedTo: ModelSelection | null;
-+  readonly environmentId: EnvironmentId;
++  readonly providers: ReadonlyArray<ServerProvider>;
 +}) {
-+  const providers = useProviders(props.environmentId);
 +  const index = props.index;
 +  const time = formatShortTimestamp(props.requestedAt, "locale");
 +  return (
@@ -8223,7 +8206,7 @@ index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8d
 +        </T>
 +      </time>
 +      {props.switchedTo === null ? null : (
-+        <span data-workflow-turn-model>→ {describeModel(props.switchedTo, providers)}</span>
++        <span data-workflow-turn-model>→ {describeModel(props.switchedTo, props.providers)}</span>
 +      )}
 +      <span className="h-px flex-1 bg-border/60" />
 +    </div>
@@ -8374,10 +8357,10 @@ index 0000000000000000000000000000000000000000..bfb0491e0ab79906adcd24e226676d83
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ca1c29ae0f2899a141bf6dfca1f958feba0d164
+index 0000000000000000000000000000000000000000..657ef2faf8482a15a35ebf5d85738d0765fdad6c
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,119 @@
 +import "../../index.css";
 +import { EnvironmentId, type WorkflowRunDetail, type WorkflowStep } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
@@ -8470,8 +8453,14 @@ index 0000000000000000000000000000000000000000..3ca1c29ae0f2899a141bf6dfca1f958f
 +  await expect.poll(gap).toBeLessThan(2);
 +  await screen.rerender(view(1300));
 +  await expect.poll(gap).toBeLessThan(2);
-+  port.scrollTop = 120;
++  port.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
++  port.scrollTop -= 30;
++  const reading = port.scrollTop;
++  await screen.rerender(view(1500));
 +  const jump = screen.getByRole("button", { name: "Scroll to end" });
++  await expect.element(jump).toBeVisible();
++  expect(port.scrollTop).toBe(reading);
++  port.scrollTop = 120;
 +  await expect.element(jump).toBeVisible();
 +  await screen.rerender(view(1700));
 +  await new Promise<void>((resolve) => {
@@ -8482,7 +8471,6 @@ index 0000000000000000000000000000000000000000..3ca1c29ae0f2899a141bf6dfca1f958f
 +  });
 +  expect(port.scrollTop).toBe(120);
 +  await jump.click();
-+  await expect.poll(gap).toBeLessThan(2);
 +  await screen.rerender(view(2100));
 +  await expect.poll(gap).toBeLessThan(2);
 +  port.scrollTop = 0;
@@ -8494,10 +8482,10 @@ index 0000000000000000000000000000000000000000..3ca1c29ae0f2899a141bf6dfca1f958f
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b089b9514
+index 0000000000000000000000000000000000000000..1a2b1d264160952a20218422226852da2008006a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,420 @@
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import {
 +  EnvironmentId,
@@ -8519,6 +8507,14 @@ index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b
 +} from "lucide-react";
 +import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 +import { resolveTimelineIsAtEnd } from "../chat/MessagesTimeline.logic";
++import {
++  attachTimelineViewport,
++  FOLLOWING,
++  navigationReleasesFollow,
++  transitionTimelineFollow,
++  type TimelineFollow,
++  type TimelineFollowEvent,
++} from "../chat/timelineViewport";
 +import { ScrollToEndButton } from "../chat/TimelineOverlays";
 +import { isElectron } from "../../env";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -8603,21 +8599,58 @@ index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b
 +  const gt = useGT();
 +  const viewport = useRef<HTMLDivElement>(null);
 +  const content = useRef<HTMLDivElement>(null);
-+  const pinnedTop = useRef<number | null>(0);
++  const follow = useRef<TimelineFollow>(FOLLOWING);
 +  const [showJump, setShowJump] = useState(false);
 +
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the scroll node at the live end as deferred transcripts and the viewport resize
 +  useLayoutEffect(() => {
 +    const port = viewport.current!;
 +    const body = content.current!;
++    const timeline = attachTimelineViewport(port);
++    const transition = (event: TimelineFollowEvent) => {
++      follow.current = transitionTimelineFollow(follow.current, event);
++    };
++    const awayFromEnd = () =>
++      resolveTimelineIsAtEnd({
++        contentLength: port.scrollHeight,
++        scroll: port.scrollTop,
++        scrollLength: port.clientHeight,
++      }) === false;
++    timeline.subscribe((navigation) => {
++      if (
++        navigationReleasesFollow(navigation, {
++          contentScrollsUp: () => port.scrollTop > 0,
++          awayFromEnd,
++        })
++      )
++        transition({ type: "navigated" });
++    });
++    let lastTop = port.scrollTop;
++    const syncPosition = () => {
++      const end = port.scrollHeight - port.clientHeight;
++      if (port.scrollTop < lastTop && port.scrollTop < end - 1) {
++        transition({ type: "navigated" });
++      }
++      lastTop = port.scrollTop;
++      transition({ type: port.scrollTop >= end - 1 ? "reachedEnd" : "leftEnd" });
++      setShowJump(follow.current.mode === "released" && awayFromEnd());
++    };
 +    const followEnd = () => {
-+      if (pinnedTop.current !== null) {
++      if (follow.current.mode === "following") {
 +        port.scrollTop = port.scrollHeight;
-+        pinnedTop.current = port.scrollTop;
++        lastTop = port.scrollTop;
++      } else {
++        syncPosition();
 +      }
 +    };
++    port.addEventListener("scroll", syncPosition);
 +    followEnd();
-+    return observeResize([body, port], followEnd);
++    const stop = observeResize([body, port], followEnd);
++    return () => {
++      stop();
++      port.removeEventListener("scroll", syncPosition);
++      timeline.dispose();
++    };
 +  }, []);
 +
 +  return (
@@ -8627,17 +8660,6 @@ index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b
 +        className="scrollbar-gutter-both h-full overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
 +        role="region"
 +        aria-label={gt`Conversation`}
-+        onScroll={({ currentTarget: port }) => {
-+          if (port.scrollTop === pinnedTop.current) return;
-+          const atEnd =
-+            resolveTimelineIsAtEnd({
-+              contentLength: port.scrollHeight,
-+              scroll: port.scrollTop,
-+              scrollLength: port.clientHeight,
-+            }) === true;
-+          pinnedTop.current = atEnd ? port.scrollTop : null;
-+          setShowJump(!atEnd);
-+        }}
 +      >
 +        <div ref={content} className="flow-root">
 +          {children}
@@ -8649,12 +8671,9 @@ index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b
 +          summary={null}
 +          onScrollToEnd={() => {
 +            const port = viewport.current!;
-+            port.scrollTo({
-+              top: port.scrollHeight,
-+              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-+                ? "instant"
-+                : "smooth",
-+            });
++            follow.current = transitionTimelineFollow(follow.current, { type: "followEnd" });
++            setShowJump(false);
++            port.scrollTop = port.scrollHeight;
 +          }}
 +        />
 +      )}
@@ -12719,17 +12738,23 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..c9b66744ebfd7cf9474d27284c06af4b
        </div>
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1df5be6f6f
+index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a6a7731ac
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
-@@ -0,0 +1,228 @@
-+import type { WorkflowStep } from "@t3tools/contracts";
+@@ -0,0 +1,357 @@
++import {
++  ProviderInstanceId,
++  type ModelSelection,
++  type ServerProvider,
++  type WorkflowStep,
++} from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
 +  buildStepTranscript,
 +  pageTranscript,
++  resolveSelectionEffort,
 +  selectStepRuns,
 +  stepFallbackText,
 +  stepModelSelections,
@@ -12861,6 +12886,7 @@ index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1d
 +        [{ id: "m2", text: "**Found** two issues" }],
 +      ),
 +      runs,
++      [],
 +    );
 +    expect(entries.map((entry) => entry.kind)).toEqual([
 +      "turn",
@@ -12882,8 +12908,10 @@ index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1d
 +      projection(
 +        [run("r1", 1)],
 +        [item(0, "r1", { type: "user_message", text: "script", workflowScript: true })],
++        [],
 +      ),
 +      [run("r1", 1)],
++      [],
 +    );
 +    expect(entries).toEqual([{ kind: "user", id: "item-0", text: "", script: true }]);
 +  });
@@ -12913,14 +12941,14 @@ index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1d
 +      run("r4", 4, { modelSelection: sonnet } as never),
 +      run("r5", 5),
 +    ];
-+    expect(stepModelSelections(runs)).toEqual([opusHigh, opusLow, sonnet, opusHigh]);
-+    expect(stepModelSelections([])).toEqual([]);
++    expect(stepModelSelections(runs, [])).toEqual([opusHigh, opusLow, sonnet, opusHigh]);
++    expect(stepModelSelections([], [])).toEqual([]);
 +  });
 +
 +  it("ignores options other than effort", () => {
 +    const fast = { ...opusHigh, options: [...opusHigh.options, { id: "fastMode", value: true }] };
 +    expect(
-+      stepModelSelections([run("r1", 1), run("r2", 2, { modelSelection: fast } as never)]),
++      stepModelSelections([run("r1", 1), run("r2", 2, { modelSelection: fast } as never)], []),
 +    ).toEqual([opusHigh]);
 +  });
 +
@@ -12934,12 +12962,132 @@ index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1d
 +        ),
 +      ),
 +      runs,
++      [],
 +    );
 +    expect(entries.flatMap((entry) => (entry.kind === "turn" ? [entry.switchedTo] : []))).toEqual([
 +      null,
 +      null,
 +      sonnet,
 +    ]);
++  });
++});
++
++describe("the effort the step's turns recorded", () => {
++  const piUnset: ModelSelection = {
++    instanceId: ProviderInstanceId.make("pi"),
++    model: "anthropic/claude-opus-5-5",
++  };
++  const piHigh: ModelSelection = { ...piUnset, options: [{ id: "thinking", value: "high" }] };
++  const piLow: ModelSelection = { ...piUnset, options: [{ id: "thinking", value: "low" }] };
++  const opus: ModelSelection = { ...opusHigh, instanceId: ProviderInstanceId.make("claude") };
++  const piProvider = {
++    instanceId: "pi",
++    driver: "pi",
++    models: [
++      {
++        slug: "anthropic/claude-opus-5-5",
++        name: "Claude Opus 5.5",
++        isCustom: false,
++        capabilities: {
++          optionDescriptors: [
++            {
++              id: "thinking",
++              label: "Thinking",
++              type: "select",
++              options: [
++                { id: "low", label: "Low" },
++                { id: "high", label: "High", isDefault: true },
++              ],
++            },
++          ],
++        },
++      },
++    ],
++  } as unknown as ServerProvider;
++  const claudeProvider = {
++    instanceId: "claude",
++    driver: "claudeAgent",
++    models: [
++      {
++        slug: "claude-opus-5-5",
++        name: "Claude Opus 5.5",
++        isCustom: false,
++        capabilities: {
++          optionDescriptors: [
++            {
++              id: "effort",
++              label: "Effort",
++              type: "select",
++              options: [
++                { id: "low", label: "Low" },
++                { id: "high", label: "High", isDefault: true },
++                { id: "xhigh", label: "Extra High" },
++              ],
++            },
++            { id: "fastMode", label: "Fast", type: "boolean" },
++          ],
++        },
++      },
++    ],
++  } as unknown as ServerProvider;
++  const turns = (selections: ReadonlyArray<object>, providers: ReadonlyArray<ServerProvider>) => {
++    const runs = selections.map((modelSelection, index) =>
++      run(`r${index}`, index + 1, { modelSelection } as never),
++    );
++    const entries = buildStepTranscript(
++      projection(
++        runs,
++        runs.map((r, index) =>
++          item(index, r.id, { type: "user_message", text: "go", messageId: `m${index}` }),
++        ),
++      ),
++      runs,
++      providers,
++    );
++    return {
++      selections: stepModelSelections(runs, providers),
++      switchedTo: entries.flatMap((entry) => (entry.kind === "turn" ? [entry.switchedTo] : [])),
++    };
++  };
++
++  it("counts Pi's thinking level as the effort, with the catalog and without it", () => {
++    for (const providers of [[piProvider], []]) {
++      expect(turns([piHigh, piLow], providers)).toEqual({
++        selections: [piHigh, piLow],
++        switchedTo: [null, piLow],
++      });
++    }
++    expect(resolveSelectionEffort(piLow, [piProvider])).toEqual({ value: "low", label: "Low" });
++    expect(resolveSelectionEffort(piLow, [])).toEqual({ value: "low", label: "low" });
++  });
++
++  it("keeps an unset effort unset rather than reading the catalog's default", () => {
++    expect(resolveSelectionEffort(piUnset, [piProvider])).toBeNull();
++    expect(turns([piHigh, piUnset], [piProvider])).toEqual({
++      selections: [piHigh, piUnset],
++      switchedTo: [null, piUnset],
++    });
++  });
++
++  it("states a recorded effort the catalog model has no control for", () => {
++    const bare = {
++      ...piProvider,
++      models: [{ ...piProvider.models[0]!, capabilities: { optionDescriptors: [] } }],
++    } as unknown as ServerProvider;
++    expect(resolveSelectionEffort(piLow, [bare])).toEqual({ value: "low", label: "low" });
++    expect(turns([piHigh, piLow], [bare]).switchedTo).toEqual([null, piLow]);
++    expect(resolveSelectionEffort(opus, [bare])?.label).toBe("high");
++  });
++
++  it("labels a standard effort as the catalog names it", () => {
++    const xhigh: ModelSelection = { ...opus, options: [{ id: "effort", value: "xhigh" }] };
++    expect(resolveSelectionEffort(xhigh, [claudeProvider])).toEqual({
++      value: "xhigh",
++      label: "Extra High",
++    });
++    expect(resolveSelectionEffort(opus, [claudeProvider])?.label).toBe("High");
++    expect(resolveSelectionEffort(xhigh, [])?.label).toBe("xhigh");
++    expect(turns([opus, xhigh], [claudeProvider]).switchedTo).toEqual([null, xhigh]);
 +  });
 +});
 +
@@ -12953,16 +13101,23 @@ index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1d
 +});
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..56c4c7aa7ebb3c012f4e7feaedeec2127a02a1b5
+index 0000000000000000000000000000000000000000..3d5f7cecce54d6c3d210821fd9e8727906f1e84e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
-@@ -0,0 +1,253 @@
-+import { readSelectedEffortValue } from "@t3tools/client-runtime/state/thread-execution";
+@@ -0,0 +1,310 @@
++import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
++import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 +import type {
 +  ModelSelection,
 +  OrchestrationV2ThreadProjection,
++  ServerProvider,
 +  WorkflowStep,
 +} from "@t3tools/contracts";
++import {
++  DEFAULT_VARIANT_CHOICE_ID,
++  getModelSelectionStringOptionValue,
++  resolveSelectableModel,
++} from "@t3tools/shared/model";
 +import * as DateTime from "effect/DateTime";
 +
 +/** Clocks of the workflow's server and the thread's can disagree by this much. */
@@ -13061,18 +13216,66 @@ index 0000000000000000000000000000000000000000..56c4c7aa7ebb3c012f4e7feaedeec212
 +  return sorted.filter((run) => owned.has(run.id));
 +}
 +
-+const selectionKey = (selection: ModelSelection) =>
-+  `${selection.instanceId}\u0000${selection.model}\u0000${readSelectedEffortValue(selection) ?? ""}`;
++/** Where the catalog lists the selection's model: its provider and the model's catalog slug. */
++export function findSelectionModel(
++  selection: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++) {
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  if (provider === undefined) return { provider, model: undefined, slug: selection.model };
++  const slug =
++    resolveSelectableModel(provider.driver, selection.model, provider.models) ?? selection.model;
++  return { provider, model: provider.models.find((candidate) => candidate.slug === slug), slug };
++}
++
++/**
++ * The effort the selection recorded, labelled as the catalog names it. Pi records it as
++ * `thinking`. An unset effort stays unset: the catalog's current default may not be what ran.
++ */
++export function resolveSelectionEffort(
++  selection: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++): { readonly value: string; readonly label: string } | null {
++  const descriptor = findSelectionModel(
++    selection,
++    providers,
++  ).model?.capabilities?.optionDescriptors?.find(isReasoningSelect);
++  const value = [
++    ...(descriptor === undefined ? [] : [descriptor.id]),
++    ...REASONING_EFFORT_OPTION_IDS,
++    "thinking",
++  ]
++    .map((id) => getModelSelectionStringOptionValue(selection, id))
++    .find((candidate) => candidate !== undefined);
++  if (value === undefined) return null;
++  return {
++    value,
++    label:
++      descriptor?.options.find((option) => option.id === value)?.label ?? statedEffortLabel(value),
++  };
++}
++
++const statedEffortLabel = (value: string) =>
++  value === DEFAULT_VARIANT_CHOICE_ID ? "Default" : value;
++
++const selectionKey = (selection: ModelSelection, providers: ReadonlyArray<ServerProvider>) =>
++  `${selection.instanceId}\u0000${selection.model}\u0000${resolveSelectionEffort(selection, providers)?.value ?? ""}`;
 +
 +/**
 + * The models and efforts the step's turns ran with, in order, each once per stretch of turns that
 + * kept it. Each run records its own selection, so a later change to the thread does not relabel it.
 + */
-+export function stepModelSelections(runs: ReadonlyArray<Run>): ReadonlyArray<ModelSelection> {
++export function stepModelSelections(
++  runs: ReadonlyArray<Run>,
++  providers: ReadonlyArray<ServerProvider>,
++): ReadonlyArray<ModelSelection> {
 +  const selections: Array<ModelSelection> = [];
 +  for (const run of runs) {
 +    const previous = selections.at(-1);
-+    if (previous === undefined || selectionKey(previous) !== selectionKey(run.modelSelection)) {
++    if (
++      previous === undefined ||
++      selectionKey(previous, providers) !== selectionKey(run.modelSelection, providers)
++    ) {
 +      selections.push(run.modelSelection);
 +    }
 +  }
@@ -13145,6 +13348,7 @@ index 0000000000000000000000000000000000000000..56c4c7aa7ebb3c012f4e7feaedeec212
 +export function buildStepTranscript(
 +  projection: TranscriptProjection,
 +  runs: ReadonlyArray<Run>,
++  providers: ReadonlyArray<ServerProvider>,
 +): ReadonlyArray<TranscriptEntry> {
 +  if (runs.length === 0) return [];
 +  const runIds = new Map(runs.map((run, index) => [run.id as string, index]));
@@ -13161,7 +13365,8 @@ index 0000000000000000000000000000000000000000..56c4c7aa7ebb3c012f4e7feaedeec212
 +      const previous = runIndex === 0 ? null : runs[runIndex - 1]!;
 +      const switched =
 +        previous !== null &&
-+        selectionKey(previous.modelSelection) !== selectionKey(run.modelSelection);
++        selectionKey(previous.modelSelection, providers) !==
++          selectionKey(run.modelSelection, providers);
 +      entries.push({
 +        kind: "turn",
 +        id: `turn:${run.id}`,
