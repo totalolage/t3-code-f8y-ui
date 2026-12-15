@@ -1,0 +1,19 @@
+personal.patch
+  s_3cd876be01c430::t_497eafc27f6944 2155,2158,2171-2172,2401-2430,2433,2436,2451,2456-2457,2506-2511,2532,2534-2544,4645-4758
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2a564c03f0efc9ec266988b068d66ab41c7cecb1",
+  "prompts": {},
+  "sessions": {
+    "s_3cd876be01c430": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2791e-ee77-7780-b265-0478e67171a8",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
