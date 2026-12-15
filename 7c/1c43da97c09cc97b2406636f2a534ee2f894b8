@@ -1,0 +1,19 @@
+personal.patch
+  s_22f84a037084e5::t_7883b53834021d 3215,3286,3350-3358,3581,3763,13425,13436-13444,13453,13462,13471
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7c1c43da97c09cc97b2406636f2a534ee2f894b8",
+  "prompts": {},
+  "sessions": {
+    "s_22f84a037084e5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2741a-f810-7351-822b-ff00447e670b",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
