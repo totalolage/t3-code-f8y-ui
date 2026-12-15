@@ -3164,12 +3164,13 @@ index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..d14f2aace7a99d52bfc66d598b04c27d
  
                {/* Shown only when no section above has content, so an emptied card can be refilled. */}
 diff --git a/apps/web/src/components/chat/ThreadDetailsSection.tsx b/apps/web/src/components/chat/ThreadDetailsSection.tsx
-index de5ce6c63825d48c26006491f2503116e1520ea5..dcf4d952b5b883244784bc805fcee206a2b505a7 100644
+index de5ce6c63825d48c26006491f2503116e1520ea5..17baf01962caba878b0db1d9275d7ef6b0a56d1a 100644
 --- a/apps/web/src/components/chat/ThreadDetailsSection.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsSection.tsx
-@@ -1,10 +1,13 @@
+@@ -1,10 +1,15 @@
 -import type { ComponentProps, ReactNode } from "react";
-+import { useLayoutEffect, useRef, type ComponentProps, type ReactNode } from "react";
++import { useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
++import { ChevronDownIcon } from "lucide-react";
 +import { observeResize } from "../../lib/observeResize";
  
  import { cn } from "../../lib/utils";
@@ -3179,19 +3180,23 @@ index de5ce6c63825d48c26006491f2503116e1520ea5..dcf4d952b5b883244784bc805fcee206
    title,
 +  titleIcon,
 +  summary,
++  collapsible = false,
    actions,
    separated = true,
    showHeading = true,
-@@ -13,37 +16,70 @@ export function ThreadDetailsSection({
+@@ -13,37 +18,92 @@ export function ThreadDetailsSection({
  }: Omit<ComponentProps<"section">, "className" | "style" | "title" | "aria-labelledby"> & {
    headingId: string;
    title: string;
 +  titleIcon?: ReactNode;
 +  summary?: ReactNode;
++  collapsible?: boolean;
    actions?: ReactNode;
    separated?: boolean;
    showHeading?: boolean;
  }) {
++  const [collapsed, setCollapsed] = useState(false);
++  const folded = collapsible && collapsed;
 +  const section = useRef<HTMLElement>(null);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the heading scroll mode in sync with the section’s measured height
 +  useLayoutEffect(() => {
@@ -3238,15 +3243,35 @@ index de5ce6c63825d48c26006491f2503116e1520ea5..dcf4d952b5b883244784bc805fcee206
 +            titleIcon ? "flex shrink-0 items-center gap-2 text-sm" : "text-2xs",
 +          )}
          >
-+          {titleIcon}
-           {title}
+-          {title}
++          {collapsible ? (
++            <button
++              type="button"
++              aria-expanded={!folded}
++              onClick={() => setCollapsed(!folded)}
++              className="flex min-w-0 items-center gap-2 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++            >
++              {titleIcon}
++              <span className="truncate">{title}</span>
++              <ChevronDownIcon
++                aria-hidden
++                className={cn("size-3.5 shrink-0", folded && "-rotate-90")}
++              />
++            </button>
++          ) : (
++            <>
++              {titleIcon}
++              {title}
++            </>
++          )}
          </h3>
-+        {summary}
++        {!collapsible || folded ? summary : null}
          {actions ? <div className="flex shrink-0 items-center gap-1">{actions}</div> : null}
        </div>
 -      {children}
 +      <div
 +        data-thread-details-body
++        hidden={folded}
 +        className={cn(
 +          "min-h-0 overflow-y-auto overscroll-contain px-2 pb-2.5",
 +          !showHeading && "pt-2",
@@ -3365,7 +3390,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index 0f99901b30a81c72cb09d71708deb3df913a7742..6fed3fadbff42da9fe01d7aa45996ced52e64888 100644
+index 0f99901b30a81c72cb09d71708deb3df913a7742..74ca62021be5b67e85fbb0ff285db517eaa431b4 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -15,6 +15,7 @@ import "~/index.css";
@@ -3436,7 +3461,7 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..6fed3fadbff42da9fe01d7aa45996ced
    const child = screen.getByRole("button", { name: /Idle child/ });
    await expect.element(child).toBeEnabled();
    const panelRef = scopeThreadRef(environmentId, projection.thread.id);
-@@ -280,3 +299,293 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+@@ -280,3 +299,309 @@ it("opens an idle child beside the thread, and in its place with the modifier",
    );
    expect(panel().surfaces).toHaveLength(1);
  });
@@ -3648,12 +3673,28 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..6fed3fadbff42da9fe01d7aa45996ced
 +      for (const sibling of siblings) {
 +        await expect.element(screen.getByText(sibling.title, { exact: true })).toBeVisible();
 +      }
++    }
++    const agents = screen.getByRole("button", { name: "Agents", exact: true });
++    await expect.element(agents).toHaveAttribute("aria-expanded", "true");
++    expect(header.querySelectorAll(".bg-info")).toHaveLength(0);
++    expect(header.querySelector(".tabular-nums")).toBeNull();
++    await agents.click();
++    await expect.element(agents).toHaveAttribute("aria-expanded", "false");
++    await expect.element(screen.getByText("Workflow member", { exact: true })).not.toBeVisible();
++    await expect
++      .element(screen.getByRole("button", { name: "Open subagents in panel" }))
++      .toBeVisible();
++    if (coordinatorStatus === "completed") {
 +      expect(header.querySelector(".tabular-nums")?.textContent).toBe("6");
 +      expect(header.querySelectorAll(".bg-info")).toHaveLength(3);
 +    } else {
 +      expect(header.querySelectorAll(".bg-info")).toHaveLength(2);
 +      expect(header.querySelector(".tabular-nums")).toBeNull();
 +    }
++    await agents.click();
++    await expect.element(agents).toHaveAttribute("aria-expanded", "true");
++    await expect.element(screen.getByText("Workflow member", { exact: true })).toBeVisible();
++    expect(header.querySelectorAll(".bg-info")).toHaveLength(0);
 +    await toggle.click();
 +    expect(screen.container.textContent).not.toContain("Workflow member");
 +  },
@@ -3731,7 +3772,7 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..6fed3fadbff42da9fe01d7aa45996ced
 +  },
 +);
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f6068c06a567 100644
+index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2fc2e04879 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,14 +1,17 @@
@@ -4350,7 +4391,7 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
      return (
        <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
          {isMergeTarget ? (
-@@ -1128,32 +1192,238 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1128,32 +1192,240 @@ export function ThreadRelationshipsPanel(props: {
      );
    };
  
@@ -4577,6 +4618,8 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
      <TooltipProvider>
        {lineageVisible ? (
          <ThreadDetailsSection
++          key={threadScopeKey}
++          collapsible={hasSubagents}
            headingId="thread-details-lineage-heading"
 -          title={
 -            runningCount > 0
@@ -4609,7 +4652,7 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
            }
            data-thread-relationships-panel
            actions={
-@@ -1212,36 +1482,20 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1212,36 +1484,20 @@ export function ThreadRelationshipsPanel(props: {
                />
              </ThreadLineageRowList>
            )}
@@ -4660,7 +4703,7 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
          </ThreadDetailsSection>
        ) : null}
        {sideChatsVisible ? (
-@@ -1252,14 +1506,11 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1252,14 +1508,11 @@ export function ThreadRelationshipsPanel(props: {
            }
            data-thread-side-chats-panel
          >
