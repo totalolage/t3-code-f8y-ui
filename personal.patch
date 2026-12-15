@@ -2152,10 +2152,10 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb8d960de6
+index 0000000000000000000000000000000000000000..b93520aaf709cbb0b86d71d6d5f6f11d5e4de0d3
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,332 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2277,7 +2277,7 @@ index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb
 +    start(controller) {
 +      controller.enqueue(
 +        new TextEncoder().encode(
-+          `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: [row, { ...row, id: "done", state: { _tag: "Ended" } }, { ...row, id: "old", state: { _tag: "Cancelled" } }, { ...row, id: "late", expiresAt: "2000-01-01T00:00:00Z" }] })}\n\n`,
++          `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: [row, { ...row, id: "done", state: { _tag: "Ended" } }, { ...row, id: "old", state: { _tag: "Cancelled" } }] })}\n\n`,
 +        ),
 +      );
 +    },
@@ -2286,6 +2286,8 @@ index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb
 +  const requests: RequestInit[] = [];
 +  using _fetch = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
 +    if (!String(input).startsWith("http://127.0.0.1:8123/")) return original(input, init);
++    if (String(input).endsWith("/v1/health"))
++      return Promise.resolve(new Response(null, { status: 404 }));
 +    requests.push(init ?? {});
 +    return Promise.resolve(
 +      requests.length === 1 ? new Response(body) : new Response(null, { status: 401 }),
@@ -2310,18 +2312,18 @@ index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb
 +    );
 +    screen.container.querySelector("img")!.dispatchEvent(new Event("error"));
 +    await expect.element(screen.getByText("sample", { exact: true })).toBeVisible();
-+    expect(screen.container.querySelector("img")?.hidden).toBe(true);
++    expect(screen.container.querySelector("img")).toBeNull();
 +    expect(screen.container.textContent).not.toContain(row.subject);
 +    await expect.element(screen.getByRole("heading", { name: "Subscriptions" })).toBeVisible();
 +    await screen.rerender(panel({ ...thread }));
 +    expect(requests).toHaveLength(1);
 +    await expect.element(item).toBeVisible();
 +    await userEvent.tab();
-+    await expect.element(item).toHaveFocus();
++    await expect.element(screen.getByRole("button", { name: /Actions for/ })).toHaveFocus();
 +    expect(item.element().scrollWidth).toBeLessThanOrEqual(item.element().clientWidth);
 +    await screen.rerender(panel({ ...thread, threadId: ThreadId.make("next") }));
 +    expect(requests[0]?.signal?.aborted).toBe(true);
-+    expect(screen.container.textContent).not.toContain(row.label);
++    expect(screen.container.textContent).not.toContain(row.displayName);
 +    await expect.element(screen.getByText("Rejected auth")).toBeVisible();
 +    await screen.rerender(panel({ ...thread, environmentId: EnvironmentId.make("remote") }));
 +    expect(screen.container.textContent).toBe("");
@@ -2338,6 +2340,8 @@ index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb
 +  let calls = 0;
 +  using _fetch = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
 +    if (!String(input).startsWith("http://127.0.0.1:8123/")) return original(input, init);
++    if (String(input).endsWith("/v1/health"))
++      return Promise.resolve(new Response(null, { status: 404 }));
 +    const reply = replies[calls++];
 +    return reply ? reply.promise : new Promise<Response>(() => {});
 +  });
@@ -2428,31 +2432,86 @@ index 0000000000000000000000000000000000000000..da072274af337e2d8de92d48a49371fb
 +  ]);
 +  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
 +});
++
++it("folds older finished steps with failures in front and keeps live steps visible", async () => {
++  const steps = Array.from({ length: 10 }, (_, i) => ({
++    name: "stage-" + i,
++    kind: "step",
++    status: i === 0 ? "failed" : i === 1 ? "running" : "completed",
++    startedAt: "2030-01-01T00:00:0" + i + "Z",
++  }));
++  const panel = (count: number) => (
++    <div className="w-44">
++      <StepTimeline labels={new Map()} steps={steps.slice(0, count)} />
++    </div>
++  );
++  await using screen = await render(panel(5));
++  expect(screen.container.querySelector("button")).toBeNull();
++  await screen.rerender(panel(10));
++  const button = screen.getByRole("button", { name: /Show more/ });
++  await expect.element(button).toHaveAttribute("aria-expanded", "false");
++  expect(button.element().textContent).toContain("4");
++  expect(button.element().textContent).toContain("1 failed");
++  const stack = button.element().querySelectorAll(".bg-card-opaque");
++  expect(stack).toHaveLength(3);
++  expect(stack[2]?.querySelector(".text-destructive-foreground")).toBeTruthy();
++  const names = () =>
++    Array.from(screen.container.querySelectorAll("li"), (row) => row.children[1]?.textContent);
++  expect(names()).toEqual(["stage-1", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]);
++  await button.click();
++  expect(names()).toEqual(steps.map((step) => step.name));
++  await userEvent.keyboard("{Enter}");
++  await expect.element(button).toHaveAttribute("aria-expanded", "false");
++  expect(names()).toHaveLength(6);
++});
++
++it("keeps blocked milestones visible and puts the repeat badge beside its title", async () => {
++  const steps = Array.from({ length: 8 }, (_, i) => ({
++    name: "event-" + i,
++    kind: "step",
++    status: i === 0 ? "failed" : "completed",
++    pinned: i === 0,
++    title: i === 7 ? "Updated draft" : "Milestone " + i,
++    count: i === 7 ? 3 : 1,
++    startedAt: "2030-01-01T00:00:0" + i + "Z",
++  }));
++  await using screen = await render(
++    <div className="w-44">
++      <StepTimeline labels={new Map()} steps={steps} />
++    </div>,
++  );
++  await expect.element(screen.getByText("Milestone 0")).toBeVisible();
++  expect(screen.container.querySelectorAll("li")).toHaveLength(6);
++  const title = screen.getByText("Updated draft", { exact: false }).element();
++  expect(title.textContent).toContain("3×");
++  expect(title.textContent).toContain("3 times");
++  expect(screen.container.textContent).not.toContain("1×");
++  expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth);
++});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b819c239d3
+index 0000000000000000000000000000000000000000..ff52a86b5a67572fdae384a7f801710d5e291610
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,200 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { OrchestrationV2WorkflowOrigin, ScopedThreadRef } from "@t3tools/contracts";
 +import { Link } from "@tanstack/react-router";
-+import { useGT, useLocale, useMessages } from "gt-react";
-+import { useId, useSyncExternalStore } from "react";
++import { useGT, useMessages } from "gt-react";
++import { useId } from "react";
 +
-+import { useNowMinute } from "../../hooks/useNowMinute";
 +import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
-+import { isLocalClient, useWatchingConfig } from "../../watching/settings";
-+import { subscriptionStatus, watchingStore, type Subscription } from "../../watching/stream";
++import { isLocalClient } from "../../watching/settings";
 +import { RenderErrorBoundary } from "../RenderErrorBoundary";
-+import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 +import { useWorkflowAttention } from "../workflows/workflowAttention";
 +import { WORKFLOW_TONE_TEXT } from "../workflows/WorkflowRunProgress";
 +import { ThreadDetailsSection } from "./ThreadDetailsSection";
-+import { connectorLabels, workflowStepLabels } from "./threadActivityLabels";
++import { workflowStepLabels } from "./threadActivityLabels";
 +import { ownedWorkflows } from "./threadWorkflows";
 +
++import { useWorkflowAdapter } from "./threadWorkflowAdapter";
++import { ThreadSubscriptions, type SubscriptionMonitor } from "./ThreadSubscriptions";
 +import { ThreadStepTimeline } from "./ThreadStepTimeline";
 +
 +interface Props {
@@ -2461,26 +2520,41 @@ index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b8
 +
 +const rowClass =
 +  "grid min-w-0 gap-1 rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none";
++const workflowClass = `${rowClass} relative isolate hover:bg-accent/50`;
++const workflowLinkClass =
++  "min-w-0 after:absolute after:inset-0 after:rounded-lg focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-ring";
 +const noteClass = "px-2.5 py-1 text-xs text-muted-foreground";
 +
-+type WorkflowProps = Props & { origin?: OrchestrationV2WorkflowOrigin | null | undefined };
++type WorkflowProps = Props & {
++  onLastRowRemoved?: (() => void) | undefined;
++  showSubscriptions?: boolean;
++  origin?: OrchestrationV2WorkflowOrigin | null | undefined;
++};
 +
-+export function ThreadWorkflowSection({ threadRef, origin }: WorkflowProps) {
++export function ThreadWorkflowSection({
++  threadRef,
++  origin,
++  showSubscriptions = true,
++}: WorkflowProps) {
 +  const gt = useGT();
 +  return (
 +    <RenderErrorBoundary
 +      resetKeys={[threadRef.environmentId, threadRef.threadId]}
 +      fallback={<p className={noteClass}>{gt`Workflow unavailable`}</p>}
 +    >
-+      <WorkflowRuns threadRef={threadRef} origin={origin} />
++      <WorkflowRuns
++        key={JSON.stringify([threadRef.environmentId, threadRef.threadId])}
++        threadRef={threadRef}
++        origin={origin}
++        showSubscriptions={showSubscriptions}
++      />
 +    </RenderErrorBoundary>
 +  );
 +}
 +
-+function WorkflowRuns({ threadRef, origin }: WorkflowProps) {
-+  const gt = useGT();
-+  const m = useMessages();
-+  const heading = useId();
++function useActivity({ threadRef, origin }: WorkflowProps) {
++  const local = useAtomValue(localEnvironmentIdAtom);
++  const adapter = useWorkflowAdapter();
 +  const { owners } = useWorkflowAttention();
 +  const owner = owners.find((entry) => entry.id === threadRef.environmentId);
 +  const rows = owners.flatMap((entry) =>
@@ -2488,28 +2562,79 @@ index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b8
 +      ? ownedWorkflows(threadRef, entry.snapshot, origin, entry.id)
 +      : [],
 +  );
++  const monitors: SubscriptionMonitor[] = [];
++  if (local === threadRef.environmentId && isLocalClient(window.location)) {
++    for (const row of rows) {
++      const {
++        search,
++        node: { run },
++      } = row;
++      if (search.env !== local || run.endedAt !== null) continue;
++      const binding = adapter.watch(run);
++      if (!binding) continue;
++      monitors.push({
++        ...binding,
++        environmentId: search.env,
++        runId: run.runId,
++        workflow: run.workflow,
++        title: run.title || run.workflow,
++        startedAt: run.startedAt,
++        live: run.status === "running" || run.status === "waiting",
++      });
++    }
++  }
++  return { owner, rows, monitors };
++}
++
++function WorkflowRuns({ threadRef, origin, showSubscriptions }: WorkflowProps) {
++  const gt = useGT();
++  const m = useMessages();
++  const heading = useId();
++  const { owner, rows: owned, monitors } = useActivity({ threadRef, origin });
 +  const missing =
 +    origin &&
-+    !rows.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
++    !owned.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
++  const rows = owned.filter(({ search, node }) => {
++    if (
++      !showSubscriptions ||
++      !monitors.some(
++        (monitor) =>
++          monitor.environmentId === search.env &&
++          monitor.runId === search.run &&
++          monitor.monitorOnly &&
++          monitor.live,
++      )
++    )
++      return true;
++    const step = node.run.progress?.step;
++    return (
++      workflowRunState(node, m).tone === "input" ||
++      step?.status === "failed" ||
++      (step?.status === "running" && (step.kind === "ask" || step.kind === "agent"))
++    );
++  });
++  if (!missing && !rows.length && owned.length) return null;
 +  if (!origin && (!owner || owner.status === "loading" || (owner.snapshot && rows.length === 0)))
 +    return null;
 +  return (
 +    <ThreadDetailsSection headingId={heading} title={gt`Workflow`} separated={false}>
 +      {origin && missing && (
-+        <Link
-+          to="/workflows"
-+          search={{ env: origin.environmentId, run: origin.runId, detail: "run" }}
-+          preload={false}
-+          className={rowClass}
-+        >
-+          <span className="font-medium">{origin.workflow}</span>
++        <div key={JSON.stringify([origin.environmentId, origin.runId])} className={workflowClass}>
++          <Link
++            to="/workflows"
++            search={{ env: origin.environmentId, run: origin.runId, detail: "run" }}
++            preload={false}
++            className={workflowLinkClass}
++          >
++            <span className="font-medium">{origin.workflow}</span>
++          </Link>
 +          <ThreadStepTimeline
 +            environmentId={origin.environmentId}
 +            runId={origin.runId}
 +            originStep={origin.step}
 +            labels={workflowStepLabels}
 +          />
-+        </Link>
++        </div>
 +      )}
 +      {!origin && owner && !owner.snapshot ? (
 +        <p className={noteClass}>
@@ -2520,17 +2645,13 @@ index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b8
 +          const { run } = node;
 +          const { word, tone } = workflowRunState(node, m);
 +          return (
-+            <Link
-+              key={key}
-+              to="/workflows"
-+              search={search}
-+              preload={false}
-+              className={`${rowClass} hover:bg-accent/50`}
-+            >
-+              <span className="flex min-w-0 items-center justify-between gap-2">
-+                <span className="min-w-0 font-medium">{run.title || run.workflow}</span>
-+                <span className={`shrink-0 text-2xs ${WORKFLOW_TONE_TEXT[tone]}`}>{word}</span>
-+              </span>
++            <div key={key} className={workflowClass}>
++              <Link to="/workflows" search={search} preload={false} className={workflowLinkClass}>
++                <span className="flex min-w-0 items-center justify-between gap-2">
++                  <span className="min-w-0 font-medium">{run.title || run.workflow}</span>
++                  <span className={`shrink-0 text-2xs ${WORKFLOW_TONE_TEXT[tone]}`}>{word}</span>
++                </span>
++              </Link>
 +              <ThreadStepTimeline
 +                environmentId={search.env}
 +                runId={run.runId}
@@ -2542,7 +2663,7 @@ index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b8
 +                    : undefined
 +                }
 +              />
-+            </Link>
++            </div>
 +          );
 +        })
 +      )}
@@ -2550,141 +2671,27 @@ index 0000000000000000000000000000000000000000..11e256583fc0f45bd80120e4e02011b8
 +  );
 +}
 +
-+export function ThreadWatchingSection({ threadRef }: Props) {
++export function ThreadWatchingSection(props: WorkflowProps) {
 +  const gt = useGT();
-+  const local = useAtomValue(localEnvironmentIdAtom);
-+  if (local !== threadRef.environmentId || !isLocalClient(window.location)) return null;
 +  return (
 +    <RenderErrorBoundary
-+      resetKeys={[local, threadRef.threadId]}
++      resetKeys={[props.threadRef.environmentId, props.threadRef.threadId]}
 +      fallback={<p className={noteClass}>{gt`Subscriptions unavailable`}</p>}
 +    >
-+      <LocalSubscriptions threadRef={threadRef} />
++      <SubscriptionsForThread {...props} />
 +    </RenderErrorBoundary>
 +  );
 +}
 +
-+function LocalSubscriptions({ threadRef: { environmentId, threadId } }: Props) {
-+  const gt = useGT();
-+  const heading = useId();
-+  const local = useAtomValue(localEnvironmentIdAtom);
-+  const config = useWatchingConfig();
-+  const baseUrl = config?.baseUrl;
-+  const token = config?.token;
-+  // The config decodes to a fresh object on every render, so key the connection by its fields.
-+  const store = watchingStore(
-+    { environmentId, threadId },
-+    local,
-+    baseUrl === undefined || token === undefined ? null : { baseUrl, token },
-+  );
-+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
-+  const now = Date.parse(`${useNowMinute()}Z`);
-+  const current =
-+    state.kind === "list"
-+      ? state.rows.filter((row) => {
-+          const status = subscriptionStatus(row, now);
-+          return status === "Active" || status === "Paused";
-+        })
-+      : [];
-+  if (state.kind === "list" && current.length === 0) return null;
-+  if (state.kind === "unconfigured" || state.kind === "connecting" || state.kind === "empty") {
-+    return null;
-+  }
++function SubscriptionsForThread(props: WorkflowProps) {
++  const { monitors } = useActivity(props);
 +  return (
-+    <ThreadDetailsSection headingId={heading} title={gt`Subscriptions`} separated={false}>
-+      {state.kind === "list" ? (
-+        <Subscriptions rows={current} />
-+      ) : (
-+        <p role="status" className={noteClass}>
-+          {state.kind === "offline" ? gt`Offline` : gt`Rejected auth`}
-+        </p>
-+      )}
-+    </ThreadDetailsSection>
-+  );
-+}
-+
-+function readable(value?: string) {
-+  const text = value?.trim().replace(/^issue:/, "");
-+  return text && !/^(?:[\w-]+:|scope-)?[a-f\d]{32,}$/i.test(text) ? text : undefined;
-+}
-+
-+function Subscriptions({ rows }: { rows: readonly Subscription[] }) {
-+  const gt = useGT();
-+  const locale = useLocale();
-+  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-+  return (
-+    <ul className="space-y-0.5">
-+      {rows.map((row) => {
-+        const connector = connectorLabels.get(row.connector) ?? row.connector;
-+        const subject = readable(row.renamed) ?? readable(row.subject);
-+        const title = readable(row.label) ?? readable(row.displayName) ?? subject ?? connector;
-+        const detail = [
-+          subject,
-+          readable(row.displayName),
-+          readable(row.intent),
-+          row.eventTypes?.join(", "),
-+          connector,
-+        ].find((value) => value && value !== title);
-+        const expiry = gt`Expiry ${{ time: date.format(Date.parse(row.expiresAt)) }}`;
-+        const icon = row.icon;
-+        return (
-+          <Tooltip key={row.id}>
-+            <TooltipTrigger render={<li tabIndex={0} className={rowClass} />}>
-+              <span className="flex min-w-0 items-start gap-2">
-+                {icon && icon.data.length <= 43692 && /^[A-Za-z0-9+/]+=*$/.test(icon.data) ? (
-+                  <img
-+                    className="mt-0.5 size-4 shrink-0 object-contain"
-+                    src={`data:${icon.mediaType};base64,${icon.data}`}
-+                    alt=""
-+                    onError={(event) => {
-+                      event.currentTarget.hidden = true;
-+                    }}
-+                    key={icon.data}
-+                  />
-+                ) : null}
-+                <span className="min-w-0 flex-1">
-+                  <span className="flex items-center gap-1.5">
-+                    <span className="line-clamp-2 min-w-0 flex-1 font-medium">{title}</span>
-+                    {row.state._tag === "Paused" ? (
-+                      <span className="text-2xs text-warning-foreground">{gt`Paused`}</span>
-+                    ) : (
-+                      <span
-+                        role="img"
-+                        aria-label={gt`Active`}
-+                        className="size-1.5 shrink-0 rounded-full bg-success"
-+                      />
-+                    )}
-+                  </span>
-+                  {(detail || connector !== title) && (
-+                    <span className="line-clamp-2 text-2xs text-muted-foreground">
-+                      {connector !== title && <span>{connector}</span>}
-+                      {detail && detail !== connector && (
-+                        <>
-+                          {connector !== title && " · "}
-+                          <span>{detail}</span>
-+                        </>
-+                      )}
-+                    </span>
-+                  )}
-+                  <time className="sr-only" dateTime={row.expiresAt}>
-+                    {expiry}
-+                  </time>
-+                </span>
-+              </span>
-+            </TooltipTrigger>
-+            <TooltipPopup className="max-w-72 whitespace-pre-line [overflow-wrap:anywhere]">
-+              {Array.from(
-+                new Set(
-+                  [title, detail, readable(row.intent), row.eventTypes?.join(", "), expiry].filter(
-+                    Boolean,
-+                  ),
-+                ),
-+              ).join("\n")}
-+            </TooltipPopup>
-+          </Tooltip>
-+        );
-+      })}
-+    </ul>
++    <ThreadSubscriptions
++      key={JSON.stringify([props.threadRef.environmentId, props.threadRef.threadId])}
++      threadRef={props.threadRef}
++      monitors={monitors}
++      onLastRowRemoved={props.onLastRowRemoved}
++    />
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadAutomationsPanel.tsx b/apps/web/src/components/chat/ThreadAutomationsPanel.tsx
@@ -3079,9 +3086,18 @@ index 7d0beb78f8979a052f1f879af906dbb98a9d2f27..cd43722328577dfbb154ce341433c002
    );
    return (
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..624c029695e1b5f8fadb84df8a5d7f325818bc3b 100644
+index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..d14f2aace7a99d52bfc66d598b04c27da5bf6fbc 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
+@@ -17,7 +17,7 @@ import { BranchToolbar } from "../BranchToolbar";
+ import GitActionsControl from "../GitActionsControl";
+ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../ProjectScriptsControl";
+ import { T } from "gt-react";
+-import { useState, type ComponentProps, type ReactNode } from "react";
++import { useRef, useState, type ComponentProps, type ReactNode } from "react";
+ import { ThreadDetailsCard } from "./ThreadDetailsCard";
+ import { OpenInPicker } from "./OpenInPicker";
+ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 @@ -41,9 +41,10 @@ import {
  } from "./threadDetailsItems";
  import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
@@ -3094,7 +3110,14 @@ index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..624c029695e1b5f8fadb84df8a5d7f32
  import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
  import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
  import { cn } from "../../lib/utils";
-@@ -110,6 +111,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -104,12 +105,14 @@ interface ThreadDetailsPanelProps extends Pick<
+ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+   const visible = useClientSettings(resolveThreadDetailsVisibility);
+   const order = useClientSettings(resolveThreadDetailsOrder);
++  const panelItems = useRef<HTMLDivElement>(null);
+   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+   const t3File = useT3ProjectFileState(
+     props.environmentId,
      props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
    );
    const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
@@ -3102,27 +3125,41 @@ index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..624c029695e1b5f8fadb84df8a5d7f32
    const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
    const serverConfig = useServerConfigs().get(props.environmentId);
    const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
-@@ -263,6 +265,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -263,6 +266,28 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                  ) : null}
                </>
              ) : null,
 +          workflow:
 +            props.isServerThread && visible.workflow ? (
-+              <ThreadWorkflowSection threadRef={activeThreadRef} origin={origin} />
++              <ThreadWorkflowSection
++                threadRef={activeThreadRef}
++                origin={origin}
++                showSubscriptions={visible.watching}
++              />
 +            ) : null,
 +          watching:
 +            props.isServerThread && visible.watching ? (
-+              <ThreadWatchingSection threadRef={activeThreadRef} />
++              <ThreadWatchingSection
++                threadRef={activeThreadRef}
++                origin={origin}
++                onLastRowRemoved={() => {
++                  const controls =
++                    panelItems.current?.querySelectorAll<HTMLElement>("button:enabled, a[href]");
++                  Array.from(controls ?? [])
++                    .find((control) => control.getClientRects().length > 0)
++                    ?.focus();
++                }}
++              />
 +            ) : null,
            git:
              show.git && props.gitCwd ? (
                <GitActionsControl
-@@ -328,7 +338,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -328,7 +353,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
          };
          return (
            <>
 -            <div className="group/details-items">
-+            <div className="group/details-items contents">
++            <div ref={panelItems} className="group/details-items contents">
                <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
  
                {/* Shown only when no section above has content, so an emptied card can be refilled. */}
@@ -4644,17 +4681,19 @@ index ae2f3058423652052f72653adecf397382440ebd..2fced0742f3e2f01ae92c3055291f606
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a383337e8434b
+index 0000000000000000000000000000000000000000..8173e391a5f67e2ce9d8a8393e1c73bbcf650165
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,108 @@
-+import type { EnvironmentId, WorkflowRunProgress, WorkflowStep } from "@t3tools/contracts";
+@@ -0,0 +1,175 @@
++import type { EnvironmentId, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
-+import { CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
++import { useState } from "react";
++import { ChevronRightIcon, CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
 +
-+type Step = Pick<WorkflowStep, "name" | "startedAt"> & { status: string; kind: string };
++import type { Milestone } from "./threadWorkflowTypes";
++import { useWorkflowAdapter } from "./threadWorkflowAdapter";
 +
 +export function ThreadStepTimeline({
 +  environmentId,
@@ -4670,11 +4709,14 @@ index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a3833
 +  originStep?: string | undefined;
 +}) {
 +  const gt = useGT();
++  const adapter = useWorkflowAdapter();
 +  const { data } = useEnvironmentQuery(
 +    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
 +  );
-+  const history = data?.steps;
-+  if (history?.length) return <StepTimeline steps={history} labels={labels} />;
++  if (data?.run.runId === runId && data.steps.length) {
++    const steps = adapter.project(data.run, data.steps) ?? data.steps;
++    return steps.length ? <StepTimeline steps={steps} labels={labels} /> : null;
++  }
 +  return (
 +    <>
 +      {progress?.step ? (
@@ -4694,19 +4736,71 @@ index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a3833
 +  );
 +}
 +
++const RECENT_STEPS = 5;
++
 +export function StepTimeline({
 +  steps,
 +  labels,
 +}: {
-+  steps: readonly Step[];
++  steps: readonly Milestone[];
 +  labels: ReadonlyMap<string, string>;
 +}) {
 +  const gt = useGT();
++  const [expanded, setExpanded] = useState(false);
++  const ordered = steps.toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
++  const folded = ordered
++    .slice(0, -RECENT_STEPS)
++    .filter((step) => step.status !== "running" && !step.pinned);
++  const failedSteps = folded.filter((step) => step.status === "failed");
++  const failures = failedSteps.length;
++  const front = failedSteps.at(-1) ?? folded.at(-1);
++  const stack = front ? [...folded.filter((step) => step !== front).slice(-2), front] : [];
++  const visible =
++    expanded || !folded.length
++      ? ordered
++      : ordered.filter(
++          (step, index) =>
++            index >= ordered.length - RECENT_STEPS || step.status === "running" || step.pinned,
++        );
 +  return (
-+    <ol className="grid min-w-0 py-0.5">
-+      {steps
-+        .toSorted((a, b) => a.startedAt.localeCompare(b.startedAt))
-+        .map((step) => {
++    <>
++      {folded.length > 0 && (
++        <button
++          type="button"
++          aria-expanded={expanded}
++          className="relative z-10 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
++          onClick={() => setExpanded((value) => !value)}
++        >
++          <ChevronRightIcon
++            aria-hidden
++            className={`size-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`}
++          />
++          <span aria-hidden className="flex shrink-0 -space-x-1.5">
++            {stack.map((step) => {
++              const failed = step.status === "failed";
++              const Icon = failed ? XIcon : CheckIcon;
++              return (
++                <span
++                  key={step.name}
++                  className="relative isolate grid size-4 place-items-center rounded-full bg-card-opaque ring-1 ring-card-opaque"
++                >
++                  <Icon
++                    strokeWidth={2.5}
++                    className={`size-3.5 ${failed ? "text-destructive-foreground" : "text-success"}`}
++                  />
++                </span>
++              );
++            })}
++          </span>
++          <span className="tabular-nums">{folded.length}</span>
++          <span className="sr-only">{expanded ? gt`Show less` : gt`Show more`}</span>
++          {failures > 0 && (
++            <span className="ml-auto text-2xs text-destructive-foreground">{gt`${{ count: failures }} failed`}</span>
++          )}
++        </button>
++      )}
++      <ol className="grid min-w-0 py-0.5">
++        {visible.map((step) => {
 +          const done = step.status === "completed";
 +          const failed = step.status === "failed";
 +          const asking = step.kind === "ask";
@@ -4743,7 +4837,16 @@ index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a3833
 +              <span
 +                className={`min-w-0 py-0.5 leading-4.5 ${done ? "text-muted-foreground" : "font-medium"}`}
 +              >
-+                {labels.get(step.name) ?? step.name}
++                {step.title ?? labels.get(step.name) ?? step.name}
++                {step.count !== undefined && step.count > 1 && (
++                  <>
++                    {"\u00a0"}
++                    <span className="inline-flex min-w-5 items-center justify-center rounded border border-border bg-card-opaque px-1 align-middle text-3xs leading-3.5 font-medium text-foreground tabular-nums">
++                      <span aria-hidden>{step.count}×</span>
++                      <span className="sr-only">{gt`${{ count: step.count }} times`}</span>
++                    </span>
++                  </>
++                )}
 +              </span>
 +              <span
 +                className={`max-w-24 py-0.5 text-right text-2xs leading-4.5 ${done ? "text-muted-foreground" : color}`}
@@ -4753,7 +4856,1171 @@ index 0000000000000000000000000000000000000000..45050299b1a77649d169f882c65a3833
 +            </li>
 +          );
 +        })}
-+    </ol>
++      </ol>
++    </>
++  );
++}
+diff --git a/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3667797dbb829bb47262c7b4c242d3e288392140
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
+@@ -0,0 +1,394 @@
++import { RegistryProvider } from "@effect/atom-react";
++import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
++import { saveWatchingConfig, watchingConfig } from "../../watching/settings";
++import { ThreadSubscriptions, type SubscriptionMonitor } from "./ThreadSubscriptions";
++
++const bridge = {
++  available: vi.fn(() => true),
++  control: vi.fn(async (_input: unknown): Promise<{ ok: boolean; error?: string }> => ({
++    ok: true,
++  })),
++};
++const control = { available: () => bridge.available(), run: bridge.control };
++
++const thread = { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("sample") };
++const direct = { harness: "t3", sessionId: thread.threadId };
++const flowTarget = { harness: "t3-workflow", sessionId: "run_a/sample-flow/wake-run_a" };
++const svg = btoa('<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>');
++const row = (patch: Record<string, unknown> = {}) => ({
++  id: "sub_1",
++  connector: "sample",
++  subject: "issue:ITEM-1",
++  displayName: "ITEM-1",
++  intent: "Follow the sample item",
++  icon: { mediaType: "image/svg+xml", data: svg },
++  expiresAt: "2099-01-01T00:00:00Z",
++  state: { _tag: "Active" },
++  wakeTarget: direct,
++  health: { status: "watching" },
++  revision: "r1",
++  actions: ["pause", "cancel"],
++  ...patch,
++});
++const paused = (patch: Record<string, unknown> = {}) =>
++  row({
++    state: { _tag: "Paused" },
++    health: { status: "paused", by: "human" },
++    revision: "r2",
++    actions: ["resume", "cancel"],
++    ...patch,
++  });
++const monitor = (patch: Partial<SubscriptionMonitor> = {}): SubscriptionMonitor => ({
++  environmentId: thread.environmentId,
++  runId: "run_a",
++  workflow: "sample-flow",
++  channel: "wake-run_a",
++  title: "Sample monitor",
++  controls: false,
++  monitorOnly: true,
++  live: true,
++  startedAt: "2000-01-01T00:00:00Z",
++  ...patch,
++});
++
++interface Daemon {
++  api: 1 | 2;
++  capabilities: string[];
++  listed: unknown[];
++  push: (rows: unknown[]) => void;
++  streamUrls: URL[];
++  listUrls: URL[];
++}
++
++/** A synthetic local daemon plus the saved config, local environment and bridge it needs. */
++function daemon(initial: unknown[], api: 1 | 2 = 2): Daemon & Disposable {
++  saveWatchingConfig(watchingConfig("http://127.0.0.1:8123", "synthetic"));
++  const local = vi.spyOn(localEnvironmentIdAtom, "read").mockReturnValue(thread.environmentId);
++  bridge.available.mockReset().mockReturnValue(true);
++  bridge.control.mockReset().mockResolvedValue({ ok: true });
++  const original = window.fetch.bind(window);
++  const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
++  const state: Daemon = {
++    api,
++    capabilities: ["subscriptions.read", "subscriptions.targets", "subscriptions.control"],
++    listed: initial,
++    streamUrls: [],
++    listUrls: [],
++    push(rows) {
++      const text = `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: rows })}\n\n`;
++      for (const controller of controllers) controller.enqueue(new TextEncoder().encode(text));
++    },
++  };
++  const spy = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
++    if (!String(input).startsWith("http://127.0.0.1:8123/")) return original(input, init);
++    const url = new URL(String(input));
++    if (url.pathname === "/v1/health") {
++      return state.api === 1
++        ? new Response('{"error":"not_found"}', { status: 404 })
++        : Response.json({ api: 2, capabilities: state.capabilities });
++    }
++    if (url.pathname === "/v1/subscriptions") {
++      state.listUrls.push(url);
++      return Response.json({ subscriptions: state.listed });
++    }
++    state.streamUrls.push(url);
++    const first = state.listed;
++    return new Response(
++      new ReadableStream<Uint8Array>({
++        start(controller) {
++          controllers.push(controller);
++          controller.enqueue(
++            new TextEncoder().encode(
++              `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: first })}\n\n`,
++            ),
++          );
++        },
++      }),
++    );
++  });
++  return Object.assign(state, {
++    [Symbol.dispose]: () => {
++      spy.mockRestore();
++      local.mockRestore();
++      saveWatchingConfig(null);
++    },
++  });
++}
++
++const panel = (props: Partial<Parameters<typeof ThreadSubscriptions>[0]> = {}) => (
++  <RegistryProvider>
++    <div className="w-56">
++      <ThreadSubscriptions threadRef={thread} control={control} {...props} />
++    </div>
++  </RegistryProvider>
++);
++
++it("shows a healthy direct watch once with artwork, a green indicator and a keyboard menu", async () => {
++  using net = daemon([row(), row(), row({ id: "gone", state: { _tag: "Cancelled" } })]);
++  await using screen = await render(panel());
++  await expect.element(screen.getByRole("heading", { name: "Subscriptions" })).toBeVisible();
++  await expect.element(screen.getByRole("img", { name: "Watching" })).toBeVisible();
++  expect(screen.container.querySelectorAll("li")).toHaveLength(1);
++  expect(screen.getByRole("img", { name: "sample" }).element().getAttribute("src")).toContain(svg);
++  expect(screen.container.textContent).not.toContain("issue:");
++  await expect.element(screen.getByText("Follow the sample item")).toBeVisible();
++  expect(net.streamUrls[0]!.searchParams.getAll("target")).toEqual(["t3:sample"]);
++
++  const trigger = screen.getByRole("button", { name: "Actions for ITEM-1" });
++  trigger.element().focus();
++  await userEvent.keyboard("{Enter}");
++  await expect.element(page.getByRole("menuitem", { name: "Pause" })).toBeVisible();
++  await expect.element(page.getByRole("menuitem", { name: "Cancel subscription…" })).toBeVisible();
++  await expect.element(screen.getByRole("img", { name: "Watching" })).toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(page.getByRole("menuitem", { name: "Pause" })).not.toBeInTheDocument();
++  await expect.element(trigger).toHaveFocus();
++});
++
++it("pauses through the bridge, re-reads, and keeps the row with Resume", async () => {
++  using net = daemon([row()]);
++  await using screen = await render(panel());
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  const answer = Promise.withResolvers<{ ok: boolean }>();
++  bridge.control.mockReturnValueOnce(answer.promise);
++  await page.getByRole("menuitem", { name: "Pause" }).click();
++  expect(bridge.control).toHaveBeenCalledExactlyOnceWith({
++    id: "sub_1",
++    action: "pause",
++    expectedTarget: direct,
++    expectedRevision: "r1",
++  });
++  await expect.element(screen.getByText("Updating…")).toBeVisible();
++  expect(screen.container.querySelector('[aria-label="Watching"]')).toBeNull();
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await expect
++    .element(page.getByRole("menuitem", { name: "Updating this subscription…" }))
++    .toBeVisible();
++  expect(page.getByRole("menuitem", { name: "Pause" }).query()).toBeNull();
++  await userEvent.keyboard("{Escape}");
++  net.listed = [paused()];
++  answer.resolve({ ok: true });
++  await expect.element(screen.getByText("Paused", { exact: true })).toBeVisible();
++  expect(net.listUrls).toHaveLength(1);
++  expect(bridge.control).toHaveBeenCalledTimes(1);
++  // A late frame from before the pause cannot bring back the active row.
++  // The marker row shows the late frame has been read.
++  net.push([row(), row({ id: "sub_m", displayName: "MARKER", revision: "m1" })]);
++  await expect.element(screen.getByText("MARKER")).toBeVisible();
++  await expect.element(screen.getByText("Paused", { exact: true })).toBeVisible();
++  expect(screen.container.querySelectorAll('[aria-label="Watching"]')).toHaveLength(1);
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await expect.element(page.getByRole("menuitem", { name: "Resume" })).toBeVisible();
++  await expect.element(page.getByRole("status")).toHaveTextContent("Subscription paused");
++});
++
++it("confirms a cancel with Keep as the default and removes only that row", async () => {
++  using net = daemon([row(), row({ id: "sub_2", displayName: "ITEM-2", revision: "q1" })]);
++  const onLastRowRemoved = vi.fn();
++  await using screen = await render(panel({ onLastRowRemoved }));
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await page.getByRole("menuitem", { name: "Cancel subscription…" }).click();
++  const dialog = page.getByRole("alertdialog");
++  await expect.element(dialog).toBeVisible();
++  const text = dialog.element().textContent;
++  expect(text).toContain("Cancel the subscription to ITEM-1?");
++  expect(text).toContain("Intent: Follow the sample item");
++  expect(text).toContain(
++    "This permanently stops this subscription. To watch again, create a new subscription.",
++  );
++  await expect.element(page.getByRole("button", { name: "Keep subscription" })).toHaveFocus();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(dialog).not.toBeInTheDocument();
++  expect(bridge.control).not.toHaveBeenCalled();
++
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await page.getByRole("menuitem", { name: "Cancel subscription…" }).click();
++  net.listed = [row({ id: "sub_2", displayName: "ITEM-2", revision: "q1" })];
++  await page.getByRole("button", { name: "Cancel subscription", exact: true }).click();
++  expect(bridge.control).toHaveBeenCalledWith(
++    expect.objectContaining({ id: "sub_1", action: "cancel", expectedRevision: "r1" }),
++  );
++  await expect.element(screen.getByText("ITEM-1")).not.toBeInTheDocument();
++  await expect.element(screen.getByText("ITEM-2")).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: "Actions for ITEM-2" })).toHaveFocus();
++  expect(onLastRowRemoved).not.toHaveBeenCalled();
++
++  await screen.getByRole("button", { name: "Actions for ITEM-2" }).click();
++  await page.getByRole("menuitem", { name: "Cancel subscription…" }).click();
++  net.listed = [];
++  await page.getByRole("button", { name: "Cancel subscription", exact: true }).click();
++  await expect
++    .element(screen.getByRole("heading", { name: "Subscriptions" }))
++    .not.toBeInTheDocument();
++  await vi.waitFor(() => expect(onLastRowRemoved).toHaveBeenCalledTimes(1));
++  await expect.element(page.getByRole("status")).toHaveTextContent("Subscription cancelled");
++});
++
++it("explains a refused resume and re-reads before offering it again", async () => {
++  using net = daemon([paused({ health: { status: "paused", by: "backlog" } })]);
++  bridge.control.mockResolvedValueOnce({ ok: false, error: "backlog_over_limit" });
++  await using screen = await render(panel());
++  await expect.element(screen.getByText("Paused while events are pending")).toBeVisible();
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await page.getByRole("menuitem", { name: "Resume" }).click();
++  await expect
++    .element(screen.getByRole("alert"))
++    .toHaveTextContent("Resume refused: its owner must acknowledge pending events first.");
++  expect(net.listUrls).toHaveLength(1);
++  bridge.control.mockResolvedValueOnce({ ok: false, error: "unavailable" });
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await page.getByRole("menuitem", { name: "Resume" }).click();
++  await expect
++    .element(screen.getByRole("alert"))
++    .toHaveTextContent("Could not confirm the change. The list is up to date.");
++  expect(net.listUrls).toHaveLength(2);
++});
++
++it("keeps workflow-owned rows read-only until the owner is certified", async () => {
++  using net = daemon([row({ id: "sub_w", wakeTarget: flowTarget, displayName: "ITEM-9" })]);
++  await using screen = await render(panel({ monitors: [monitor()] }));
++  await expect.element(screen.getByRole("img", { name: "Watching" })).toBeVisible();
++  const link = screen.getByRole("link", { name: "ITEM-9" });
++  expect(
++    Object.fromEntries(new URL(link.element().getAttribute("href")!, location.href).searchParams),
++  ).toMatchObject({
++    env: "local",
++    run: "run_a",
++    detail: "run",
++  });
++  expect(net.streamUrls[0]!.searchParams.getAll("target")).toEqual([
++    "t3-workflow:run_a/sample-flow/wake-run_a",
++    "t3:sample",
++  ]);
++  await screen.getByRole("button", { name: "Actions for ITEM-9" }).click();
++  await expect.element(page.getByRole("menuitem", { name: "Open workflow" })).toBeVisible();
++  await expect
++    .element(
++      page.getByRole("menuitem", {
++        name: "Its workflow manages this watch. Open the workflow to change it.",
++      }),
++    )
++    .toBeVisible();
++  expect(page.getByRole("menuitem", { name: "Pause" }).query()).toBeNull();
++  expect(page.getByRole("menuitem", { name: "Cancel subscription…" }).query()).toBeNull();
++  await userEvent.keyboard("{Escape}");
++
++  await screen.rerender(panel({ monitors: [monitor({ controls: true, monitorOnly: false })] }));
++  await screen.getByRole("button", { name: "Actions for ITEM-9" }).click();
++  await page.getByRole("menuitem", { name: "Cancel subscription…" }).click();
++  await expect.element(page.getByRole("alertdialog")).toBeVisible();
++  expect(page.getByRole("alertdialog").element().textContent).toContain(
++    "Sample monitor will show the lost watch as needing attention.",
++  );
++});
++
++it("flags a live monitor without a subscription, allows setup time and marks unchecked ones", async () => {
++  using _net = daemon([]);
++  await using screen = await render(
++    panel({
++      monitors: [
++        monitor(),
++        monitor({
++          runId: "run_b",
++          channel: "wake-run_b",
++          title: "Fresh monitor",
++          startedAt: "2999-01-01T00:00:00Z",
++        }),
++        monitor({ runId: "run_c", title: "Remote monitor", environmentId: "remote" }),
++        monitor({ runId: "run_d", title: "Finished monitor", live: false, channel: "wake-run_d" }),
++      ],
++    }),
++  );
++  await expect.element(screen.getByText("Not watching")).toBeVisible();
++  await expect.element(screen.getByText("No open subscription wakes this workflow.")).toBeVisible();
++  await expect.element(screen.getByText("Setting up")).toBeVisible();
++  await expect.element(screen.getByText("Unavailable")).toBeVisible();
++  await expect.element(screen.getByText("Checked only on the device that runs it.")).toBeVisible();
++  expect(screen.container.textContent).not.toContain("Finished monitor");
++  expect(
++    screen.getByRole("link", { name: "Sample monitor" }).element().getAttribute("href"),
++  ).toContain("run=run_a");
++});
++
++it("marks monitors past the target limit unavailable while the direct watch stays checked", async () => {
++  using net = daemon([row({ expiresAt: "not a date" })]);
++  const monitors = Array.from({ length: 32 }, (_, i) =>
++    monitor({ runId: `run_${i}`, channel: `wake-run_${i}`, title: `Monitor ${i}` }),
++  );
++  await using screen = await render(panel({ monitors }));
++  await expect
++    .element(screen.getByText("Too many watches in this thread to check this one."))
++    .toBeVisible();
++  const targets = net.streamUrls[0]!.searchParams.getAll("target");
++  expect(targets).toHaveLength(32);
++  expect(targets).toContain("t3:sample");
++  expect(targets).not.toContain("t3-workflow:run_31/sample-flow/wake-run_31");
++  const skipped = screen.getByRole("listitem").filter({ hasText: "Monitor 31" });
++  await expect.element(skipped).toBeVisible();
++  expect(skipped.element().textContent).toContain("Unavailable");
++  expect(skipped.element().textContent).not.toContain("Not watching");
++  // An unreadable expiry never shows the green indicator.
++  await expect.element(screen.getByText("Active", { exact: true })).toBeVisible();
++  expect(screen.container.querySelector('[aria-label="Watching"]')).toBeNull();
++});
++
++it("never shows green or controls from a v1 daemon and keeps workflow checks unavailable", async () => {
++  using net = daemon([row({ health: undefined, revision: undefined, actions: undefined })], 1);
++  await using screen = await render(panel({ monitors: [monitor()] }));
++  await expect.element(screen.getByText("Active", { exact: true })).toBeVisible();
++  expect(screen.container.querySelector('[aria-label="Watching"]')).toBeNull();
++  await expect
++    .element(screen.getByText("Update Exangelos to check workflow watches."))
++    .toBeVisible();
++  expect(Object.fromEntries(net.streamUrls[0]!.searchParams)).toEqual({
++    harness: "t3",
++    session: "sample",
++  });
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await expect
++    .element(page.getByRole("menuitem", { name: "Update Exangelos to use subscription controls." }))
++    .toBeVisible();
++});
++
++it("explains missing daemon control or bridge setup instead of offering writes", async () => {
++  using net = daemon([row()]);
++  net.capabilities = ["subscriptions.read", "subscriptions.targets"];
++  await using screen = await render(panel());
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await expect
++    .element(
++      page.getByRole("menuitem", {
++        name: "Turn on local API control in Exangelos to use controls.",
++      }),
++    )
++    .toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  net.capabilities.push("subscriptions.control");
++  bridge.available.mockReturnValue(false);
++  await screen.rerender(panel({ threadRef: { ...thread, threadId: ThreadId.make("other") } }));
++  net.push([]);
++  await screen.rerender(panel());
++  await screen.getByRole("button", { name: "Actions for ITEM-1" }).click();
++  await expect
++    .element(page.getByRole("menuitem", { name: "Set up subscription controls in Labs settings." }))
++    .toBeVisible();
++  expect(page.getByRole("menuitem", { name: "Pause" }).query()).toBeNull();
++});
++
++it("stays hidden for remote threads and unconfigured clients without monitors", async () => {
++  using net = daemon([row()]);
++  await using screen = await render(
++    panel({ threadRef: { ...thread, environmentId: EnvironmentId.make("remote") } }),
++  );
++  expect(screen.container.querySelector("section")).toBeNull();
++  saveWatchingConfig(null);
++  await screen.rerender(panel());
++  expect(screen.container.querySelector("section")).toBeNull();
++  expect(net.streamUrls).toHaveLength(0);
++});
+diff --git a/apps/web/src/components/chat/ThreadSubscriptions.tsx b/apps/web/src/components/chat/ThreadSubscriptions.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..d989b7f66d4d45db64c58aa41795a7e894676a88
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadSubscriptions.tsx
+@@ -0,0 +1,757 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { Link, useNavigate } from "@tanstack/react-router";
++import { useGT, useLocale } from "gt-react";
++import { EllipsisIcon } from "lucide-react";
++import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
++
++import { useNowMinute } from "../../hooks/useNowMinute";
++import { cn } from "../../lib/utils";
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
++import { controlAvailable, controlSubscription } from "../../watching/controlBridge";
++import { isLocalClient, useWatchingConfig } from "../../watching/settings";
++import {
++  rowActions,
++  rowStatus,
++  scopeTargets,
++  sessionTarget,
++  subscriptionFeed,
++  targetKey,
++  workflowTarget,
++  type FeedState,
++  type RowStatus,
++  type SubscriptionAction,
++  type SubscriptionRow,
++  type WatchTarget,
++} from "../../watching/subscriptionFeed";
++import { RenderErrorBoundary } from "../RenderErrorBoundary";
++import {
++  AlertDialog,
++  AlertDialogClose,
++  AlertDialogDescription,
++  AlertDialogFooter,
++  AlertDialogHeader,
++  AlertDialogPopup,
++  AlertDialogTitle,
++} from "../ui/alert-dialog";
++import { Button } from "../ui/button";
++import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { ThreadDetailsSection } from "./ThreadDetailsSection";
++import { connectorLabels } from "./threadActivityLabels";
++
++export interface SubscriptionMonitor {
++  environmentId: string;
++  runId: string;
++  workflow: string;
++  channel: string;
++  title?: string | undefined;
++  controls: boolean;
++  monitorOnly: boolean;
++  live: boolean;
++  startedAt?: string | undefined;
++}
++
++export interface SubscriptionControl {
++  available: () => boolean;
++  run: typeof controlSubscription;
++}
++
++const bridgeControl: SubscriptionControl = {
++  available: controlAvailable,
++  run: controlSubscription,
++};
++
++export interface ThreadSubscriptionsProps {
++  threadRef: ScopedThreadRef;
++  /** Defaults to the desktop control bridge. */
++  control?: SubscriptionControl | undefined;
++  monitors?: readonly SubscriptionMonitor[] | undefined;
++  separated?: boolean | undefined;
++  onLastRowRemoved?: (() => void) | undefined;
++}
++
++const setupGraceMs = 2 * 60 * 1000;
++const noMonitors: readonly SubscriptionMonitor[] = [];
++
++type Blocked = "reconnecting" | "legacy" | "controlOff" | "bridge" | "owner" | "busy" | "terminal";
++
++type Unavailable =
++  | "remote"
++  | "target"
++  | "limit"
++  | "unconfigured"
++  | "offline"
++  | "rejected"
++  | "legacy";
++
++type Item =
++  | {
++      kind: "row";
++      key: string;
++      row: SubscriptionRow;
++      status: RowStatus;
++      monitor: SubscriptionMonitor | undefined;
++      actions: readonly SubscriptionAction[];
++      blocked: Blocked | undefined;
++    }
++  | {
++      kind: "monitor";
++      key: string;
++      monitor: SubscriptionMonitor;
++      status: "gap" | "setup" | "unavailable";
++      why: Unavailable | undefined;
++    };
++
++const monitorKey = (monitor: SubscriptionMonitor) =>
++  JSON.stringify([monitor.environmentId, monitor.runId, monitor.workflow, monitor.channel]);
++
++function useFeed(threadRef: ScopedThreadRef, monitors: readonly SubscriptionMonitor[]) {
++  const local = useAtomValue(localEnvironmentIdAtom);
++  const onDevice = isLocalClient(window.location);
++  const config = useWatchingConfig();
++  const baseUrl = config?.baseUrl;
++  const token = config?.token;
++  const direct = onDevice && local === threadRef.environmentId;
++  const targets: WatchTarget[] = [];
++  const session = direct ? sessionTarget(threadRef.threadId) : null;
++  if (session) targets.push(session);
++  const monitorTargets = new Map<string, WatchTarget | null>();
++  for (const monitor of monitors) {
++    const target =
++      onDevice && monitor.environmentId === local
++        ? workflowTarget(monitor.runId, monitor.workflow, monitor.channel)
++        : null;
++    monitorTargets.set(monitorKey(monitor), target);
++    if (target) targets.push(target);
++  }
++  // The feed returns one handle per config and target set, so its subscribe stays stable.
++  const feed = subscriptionFeed(
++    baseUrl === undefined || token === undefined ? null : { baseUrl, token },
++    targets,
++  );
++  const state = useSyncExternalStore(feed.subscribe, feed.getSnapshot);
++  const included = new Set(scopeTargets(targets).map(targetKey));
++  return {
++    included,
++    feed,
++    state,
++    local,
++    onDevice,
++    session,
++    configured: config !== null,
++    monitorTargets,
++  };
++}
++
++function buildItems(
++  state: FeedState,
++  context: ReturnType<typeof useFeed>,
++  monitors: readonly SubscriptionMonitor[],
++  now: number,
++  pending: ReadonlyMap<string, SubscriptionAction>,
++  canControl: boolean,
++) {
++  const items: Item[] = [];
++  const ready = state.kind === "ready" ? state : undefined;
++  const byTarget = new Map<string, SubscriptionMonitor>();
++  for (const monitor of monitors) {
++    const target = context.monitorTargets.get(monitorKey(monitor));
++    if (target) byTarget.set(targetKey(target), monitor);
++  }
++  const covered = new Set<string>();
++  for (const row of ready?.rows ?? []) {
++    const status = rowStatus(row, now, ready!.stale);
++    const target = row.wakeTarget ? targetKey(row.wakeTarget) : "";
++    const monitor = byTarget.get(target);
++    if (status === "closed") continue;
++    if (monitor) covered.add(monitorKey(monitor));
++    else if (!context.session || target !== targetKey(context.session)) continue;
++    const blocked: Blocked | undefined =
++      pending.has(row.id) || row.settling
++        ? "busy"
++        : ready!.stale
++          ? "reconnecting"
++          : ready!.api < 2 || row.revision === undefined
++            ? "legacy"
++            : !ready!.control
++              ? "controlOff"
++              : !canControl
++                ? "bridge"
++                : monitor && !monitor.controls
++                  ? "owner"
++                  : rowActions(row).length === 0
++                    ? "terminal"
++                    : undefined;
++    items.push({
++      kind: "row",
++      key: row.id,
++      row,
++      status: pending.has(row.id) ? "updating" : status,
++      monitor,
++      actions: rowActions(row),
++      blocked,
++    });
++  }
++  for (const monitor of monitors) {
++    const key = monitorKey(monitor);
++    if (covered.has(key)) continue;
++    const target = context.monitorTargets.get(key);
++    const why: Unavailable | undefined =
++      !context.onDevice || monitor.environmentId !== context.local
++        ? "remote"
++        : !target
++          ? "target"
++          : !context.included.has(targetKey(target))
++            ? "limit"
++            : !context.configured
++              ? "unconfigured"
++              : state.kind === "offline"
++                ? "offline"
++                : state.kind === "rejected"
++                  ? "rejected"
++                  : ready && !ready.targets.includes(targetKey(target))
++                    ? "legacy"
++                    : undefined;
++    if (why) {
++      items.push({ kind: "monitor", key, monitor, status: "unavailable", why });
++      continue;
++    }
++    if (!ready || !monitor.live) continue;
++    const started = monitor.startedAt ? Date.parse(monitor.startedAt) : Number.NaN;
++    const young = Number.isFinite(started) && now - started < setupGraceMs;
++    items.push({ kind: "monitor", key, monitor, status: young ? "setup" : "gap", why: undefined });
++  }
++  return items;
++}
++
++function useNow() {
++  return Date.parse(`${useNowMinute()}Z`);
++}
++
++export function ThreadSubscriptions(props: ThreadSubscriptionsProps) {
++  const gt = useGT();
++  return (
++    <RenderErrorBoundary
++      resetKeys={[props.threadRef.environmentId, props.threadRef.threadId]}
++      fallback={<p className={noteClass}>{gt`Subscriptions unavailable`}</p>}
++    >
++      <Subscriptions {...props} />
++    </RenderErrorBoundary>
++  );
++}
++
++const noteClass = "px-2.5 py-1 text-xs text-muted-foreground";
++const rowClass =
++  "relative flex min-w-0 items-start gap-2 rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere]";
++const linkClass =
++  "min-w-0 rounded-sm font-medium hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none";
++
++function readable(value?: string) {
++  const text = value?.trim().replace(/^issue:/, "");
++  return text && !/^(?:[\w-]+:|scope-)?[a-f\d]{32,}$/i.test(text) ? text : undefined;
++}
++
++function rowTitle(row: SubscriptionRow) {
++  const connector = connectorLabels.get(row.connector) ?? row.connector;
++  return (
++    readable(row.displayName) ??
++    readable(row.renamed) ??
++    readable(row.subject) ??
++    readable(row.label) ??
++    connector
++  );
++}
++
++function Subscriptions({
++  threadRef,
++  monitors = noMonitors,
++  separated = false,
++  onLastRowRemoved,
++  control = bridgeControl,
++}: ThreadSubscriptionsProps) {
++  const gt = useGT();
++  const heading = useId();
++  const context = useFeed(threadRef, monitors);
++  const { state, feed } = context;
++  const now = useNow();
++  const [pending, setPending] = useState<ReadonlyMap<string, SubscriptionAction>>(new Map());
++  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
++  // The row stays while the dialog closes, so its text does not vanish mid-animation.
++  const [confirming, setConfirming] = useState<{ row: SubscriptionRow; open: boolean } | null>(
++    null,
++  );
++  const [announcement, setAnnouncement] = useState("");
++  const triggers = useRef(new Map<string, HTMLButtonElement>());
++  const inflight = useRef(new Set<string>());
++  const focusAfter = useRef<{ id: string; index: number } | null>(null);
++  const canControl = control.available();
++  const items = buildItems(state, context, monitors, now, pending, canControl);
++  const ids = items.map((item) => item.key);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus to a surviving row trigger once the confirmed snapshot has removed the acted-on row
++  useEffect(() => {
++    const after = focusAfter.current;
++    if (!after || pending.has(after.id)) return;
++    focusAfter.current = null;
++    if (ids.includes(after.id)) return;
++    const next = ids[Math.min(after.index, ids.length - 1)];
++    const target = next === undefined ? undefined : triggers.current.get(next);
++    if (target) target.focus();
++    else onLastRowRemoved?.();
++  });
++
++  const messages: Record<string, string> = {
++    revision_mismatch: gt`It changed since it was shown. Review it and try again.`,
++    target_mismatch: gt`It now wakes a different target. Review it and try again.`,
++    not_allowed: gt`Exangelos refused this in its current state.`,
++    backlog_over_limit: gt`Resume refused: its owner must acknowledge pending events first.`,
++    not_found: gt`This subscription no longer exists.`,
++    unauthorized: gt`Subscription controls are not authorized.`,
++    origin_required: gt`Subscription controls are not authorized.`,
++    origin_not_allowed: gt`Subscription controls are not authorized.`,
++    method_not_allowed: gt`Controls are turned off in Exangelos.`,
++  };
++  const done: Record<SubscriptionAction, string> = {
++    pause: gt`Subscription paused`,
++    resume: gt`Subscription resumed`,
++    cancel: gt`Subscription cancelled`,
++  };
++
++  const act = async (row: SubscriptionRow, action: SubscriptionAction) => {
++    if (inflight.current.has(row.id) || !row.wakeTarget || row.revision === undefined) return;
++    inflight.current.add(row.id);
++    const index = ids.indexOf(row.id);
++    setPending((current) => new Map(current).set(row.id, action));
++    setErrors((current) => {
++      const next = new Map(current);
++      next.delete(row.id);
++      return next;
++    });
++    setAnnouncement("");
++    const result = await control
++      .run({
++        id: row.id,
++        action,
++        expectedTarget: { harness: row.wakeTarget.harness, sessionId: row.wakeTarget.sessionId },
++        expectedRevision: row.revision,
++      })
++      .catch(() => ({ ok: false, error: "unavailable" }));
++    if (result.ok) feed.supersede(row.id, row.revision);
++    // Re-read before showing the outcome or offering a retry, whatever the answer was.
++    const confirmed = await feed.refresh();
++    inflight.current.delete(row.id);
++    setPending((current) => {
++      const next = new Map(current);
++      next.delete(row.id);
++      return next;
++    });
++    if (result.ok) setAnnouncement(done[action]);
++    else
++      setErrors((current) =>
++        new Map(current).set(
++          row.id,
++          (result.error && messages[result.error]) ??
++            (confirmed
++              ? gt`Could not confirm the change. The list is up to date.`
++              : gt`Could not confirm the change. Check again when Exangelos is reachable.`),
++        ),
++      );
++    focusAfter.current = { id: row.id, index: Math.max(index, 0) };
++  };
++
++  const direct = context.session !== null;
++  const note =
++    direct && context.configured && (state.kind === "offline" || state.kind === "rejected")
++      ? state.kind === "offline"
++        ? gt`Offline`
++        : gt`Rejected auth`
++      : null;
++  const live = (
++    <div role="status" aria-live="polite" className="sr-only">
++      {announcement}
++    </div>
++  );
++  if (items.length === 0 && note === null) return live;
++  return (
++    <>
++      {live}
++      <ThreadDetailsSection headingId={heading} title={gt`Subscriptions`} separated={separated}>
++        <div className="grid gap-0.5">
++          {note !== null && <p className={noteClass}>{note}</p>}
++          {items.length > 0 && (
++            <ul className="grid gap-0.5">
++              {items.map((item) =>
++                item.kind === "row" ? (
++                  <SubscriptionItem
++                    key={item.key}
++                    item={item}
++                    error={errors.get(item.row.id)}
++                    onAction={(action) =>
++                      action === "cancel"
++                        ? setConfirming({ row: item.row, open: true })
++                        : void act(item.row, action)
++                    }
++                    triggerRef={(node) => {
++                      if (node) triggers.current.set(item.key, node);
++                      else triggers.current.delete(item.key);
++                    }}
++                  />
++                ) : (
++                  <MonitorItem
++                    key={item.key}
++                    item={item}
++                    triggerRef={(node) => {
++                      if (node) triggers.current.set(item.key, node);
++                      else triggers.current.delete(item.key);
++                    }}
++                  />
++                ),
++              )}
++            </ul>
++          )}
++        </div>
++      </ThreadDetailsSection>
++      <CancelDialog
++        row={confirming?.row ?? null}
++        open={confirming?.open === true}
++        monitor={
++          confirming
++            ? items.find(
++                (item): item is Extract<Item, { kind: "row" }> =>
++                  item.kind === "row" && item.row.id === confirming.row.id,
++              )?.monitor
++            : undefined
++        }
++        onClose={() => setConfirming((current) => current && { ...current, open: false })}
++        onConfirm={(row) => {
++          setConfirming((current) => current && { ...current, open: false });
++          void act(row, "cancel");
++        }}
++      />
++    </>
++  );
++}
++
++function runSearch(monitor: SubscriptionMonitor) {
++  return { env: monitor.environmentId, run: monitor.runId, detail: "run" as const };
++}
++
++function ConnectorMark({ row }: { row: SubscriptionRow }) {
++  const [broken, setBroken] = useState<string | null>(null);
++  const label = connectorLabels.get(row.connector) ?? row.connector;
++  const icon = row.icon;
++  const valid =
++    icon &&
++    icon.data.length <= 43692 &&
++    /^[A-Za-z0-9+/]+=*$/.test(icon.data) &&
++    broken !== icon.data;
++  if (valid) {
++    return (
++      <img
++        className="mt-0.5 size-4 shrink-0 object-contain"
++        src={`data:${icon.mediaType};base64,${icon.data}`}
++        alt={label}
++        onError={() => setBroken(icon.data)}
++      />
++    );
++  }
++  return (
++    <span className="mt-px shrink-0 rounded-sm border border-border/70 bg-muted px-1 text-2xs leading-4 text-muted-foreground">
++      {label}
++    </span>
++  );
++}
++
++function StatusMark({ status, expiresAt }: { status: RowStatus; expiresAt: string }) {
++  const gt = useGT();
++  const locale = useLocale();
++  if (status === "watching") {
++    const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
++    return (
++      <Tooltip>
++        <TooltipTrigger
++          render={
++            <span
++              role="img"
++              aria-label={gt`Watching`}
++              className="mt-1 size-1.5 shrink-0 rounded-full bg-success"
++            />
++          }
++        />
++        <TooltipPopup>
++          {gt`Watching`}
++          {" · "}
++          {gt`Expiry ${{ time: date.format(Date.parse(expiresAt)) }}`}
++        </TooltipPopup>
++      </Tooltip>
++    );
++  }
++  const words: Record<Exclude<RowStatus, "watching" | "closed">, string> = {
++    active: gt`Active`,
++    reconnecting: gt`Reconnecting`,
++    suspended: gt`Suspended`,
++    paused: gt`Paused`,
++    expired: gt`Expired`,
++    updating: gt`Updating…`,
++  };
++  const warn = status === "paused" || status === "suspended" || status === "reconnecting";
++  return (
++    <span
++      className={cn(
++        "shrink-0 text-2xs",
++        warn ? "text-warning-foreground" : "text-muted-foreground",
++      )}
++    >
++      {status === "closed" ? null : words[status]}
++    </span>
++  );
++}
++
++function SubscriptionItem({
++  item,
++  error,
++  onAction,
++  triggerRef,
++}: {
++  item: Extract<Item, { kind: "row" }>;
++  error: string | undefined;
++  onAction: (action: SubscriptionAction) => void;
++  triggerRef: (node: HTMLButtonElement | null) => void;
++}) {
++  const gt = useGT();
++  const navigate = useNavigate();
++  const { row, status, monitor, blocked } = item;
++  const title = rowTitle(row);
++  const intent = readable(row.intent);
++  const detail = [
++    row.health?.status === "paused" && row.health.by === "backlog"
++      ? gt`Paused while events are pending`
++      : undefined,
++    intent !== title ? intent : undefined,
++  ].filter((text): text is string => Boolean(text));
++  const reasons: Record<Blocked, string> = {
++    busy: gt`Updating this subscription…`,
++    reconnecting: gt`Controls wait for a live connection.`,
++    legacy: gt`Update Exangelos to use subscription controls.`,
++    controlOff: gt`Turn on local API control in Exangelos to use controls.`,
++    bridge: gt`Set up subscription controls in Labs settings.`,
++    owner: gt`Its workflow manages this watch. Open the workflow to change it.`,
++    terminal: gt`This subscription has no available actions.`,
++  };
++  const can = (action: SubscriptionAction) =>
++    blocked === undefined && item.actions.includes(action);
++  const lifecycle = can("pause") ? "pause" : can("resume") ? "resume" : undefined;
++  return (
++    <li className={rowClass}>
++      <ConnectorMark row={row} />
++      <div className="grid min-w-0 flex-1 gap-0.5">
++        <span className="flex min-w-0 items-start gap-1.5">
++          <span className="line-clamp-2 min-w-0 flex-1">
++            {monitor ? (
++              <Link
++                to="/workflows"
++                search={runSearch(monitor)}
++                preload={false}
++                className={linkClass}
++              >
++                {title}
++              </Link>
++            ) : (
++              <span className="font-medium">{title}</span>
++            )}
++          </span>
++          <StatusMark status={status} expiresAt={row.expiresAt} />
++        </span>
++        {detail.length > 0 && (
++          <span className="line-clamp-2 text-2xs text-muted-foreground">
++            {detail.map((text, index) => (
++              <span key={text}>
++                {index > 0 && " · "}
++                <span>{text}</span>
++              </span>
++            ))}
++          </span>
++        )}
++        {error && (
++          <span role="alert" className="text-2xs text-destructive-foreground">
++            {error}
++          </span>
++        )}
++      </div>
++      <Menu>
++        <MenuTrigger
++          ref={triggerRef}
++          render={
++            <Button
++              size="icon-xs"
++              variant="ghost"
++              className="-my-0.5 shrink-0"
++              aria-label={gt`Actions for ${{ target: title }}`}
++            />
++          }
++        >
++          <EllipsisIcon aria-hidden />
++        </MenuTrigger>
++        <MenuPopup align="end">
++          {lifecycle === "pause" && (
++            <MenuItem onClick={() => onAction("pause")}>{gt`Pause`}</MenuItem>
++          )}
++          {lifecycle === "resume" && (
++            <MenuItem onClick={() => onAction("resume")}>{gt`Resume`}</MenuItem>
++          )}
++          {blocked !== undefined && (
++            <MenuItem disabled className="whitespace-normal">
++              {reasons[blocked]}
++            </MenuItem>
++          )}
++          {monitor && (
++            <MenuItem
++              onClick={() => void navigate({ to: "/workflows", search: runSearch(monitor) })}
++            >
++              {gt`Open workflow`}
++            </MenuItem>
++          )}
++          {can("cancel") && (
++            <>
++              <MenuSeparator />
++              <MenuItem variant="destructive" onClick={() => onAction("cancel")}>
++                {gt`Cancel subscription…`}
++              </MenuItem>
++            </>
++          )}
++        </MenuPopup>
++      </Menu>
++    </li>
++  );
++}
++
++function MonitorItem({
++  item,
++  triggerRef,
++}: {
++  item: Extract<Item, { kind: "monitor" }>;
++  triggerRef: (node: HTMLButtonElement | null) => void;
++}) {
++  const gt = useGT();
++  const navigate = useNavigate();
++  const { monitor, status, why } = item;
++  const title = monitor.title?.trim() || monitor.workflow;
++  const word =
++    status === "gap" ? gt`Not watching` : status === "setup" ? gt`Setting up` : gt`Unavailable`;
++  const reasons: Record<Unavailable, string> = {
++    remote: gt`Checked only on the device that runs it.`,
++    target: gt`Its watch target is not supported.`,
++    limit: gt`Too many watches in this thread to check this one.`,
++    unconfigured: gt`Connect Exangelos in Labs settings to check this watch.`,
++    offline: gt`Exangelos is offline.`,
++    rejected: gt`Exangelos rejected the saved token.`,
++    legacy: gt`Update Exangelos to check workflow watches.`,
++  };
++  const detail =
++    status === "gap"
++      ? gt`No open subscription wakes this workflow.`
++      : status === "setup"
++        ? gt`Waiting for its subscription.`
++        : reasons[why ?? "offline"];
++  return (
++    <li className={rowClass}>
++      <span className="mt-px shrink-0 rounded-sm border border-border/70 bg-muted px-1 text-2xs leading-4 text-muted-foreground">
++        {gt`Workflow`}
++      </span>
++      <div className="grid min-w-0 flex-1 gap-0.5">
++        <span className="flex min-w-0 items-start gap-1.5">
++          <span className="line-clamp-2 min-w-0 flex-1">
++            <Link to="/workflows" search={runSearch(monitor)} preload={false} className={linkClass}>
++              {title}
++            </Link>
++          </span>
++          <span
++            className={cn(
++              "shrink-0 text-2xs",
++              status === "gap" ? "text-destructive-foreground" : "text-muted-foreground",
++            )}
++          >
++            {word}
++          </span>
++        </span>
++        <span className="line-clamp-2 text-2xs text-muted-foreground">{detail}</span>
++      </div>
++      <Menu>
++        <MenuTrigger
++          ref={triggerRef}
++          render={
++            <Button
++              size="icon-xs"
++              variant="ghost"
++              className="-my-0.5 shrink-0"
++              aria-label={gt`Actions for ${{ target: title }}`}
++            />
++          }
++        >
++          <EllipsisIcon aria-hidden />
++        </MenuTrigger>
++        <MenuPopup align="end">
++          <MenuItem onClick={() => void navigate({ to: "/workflows", search: runSearch(monitor) })}>
++            {gt`Open workflow`}
++          </MenuItem>
++        </MenuPopup>
++      </Menu>
++    </li>
++  );
++}
++
++function CancelDialog({
++  row,
++  open,
++  monitor,
++  onClose,
++  onConfirm,
++}: {
++  row: SubscriptionRow | null;
++  open: boolean;
++  monitor: SubscriptionMonitor | undefined;
++  onClose: () => void;
++  onConfirm: (row: SubscriptionRow) => void;
++}) {
++  const gt = useGT();
++  const keep = useRef<HTMLButtonElement>(null);
++  const current = row;
++  const title = current ? rowTitle(current) : "";
++  const intent = current ? readable(current.intent) : undefined;
++  const workflow = monitor ? monitor.title?.trim() || monitor.workflow : undefined;
++  return (
++    <AlertDialog open={open} onOpenChange={(next) => !next && onClose()}>
++      <AlertDialogPopup initialFocus={keep}>
++        <AlertDialogHeader>
++          <AlertDialogTitle>{gt`Cancel the subscription to ${{ target: title }}?`}</AlertDialogTitle>
++          <AlertDialogDescription>
++            {intent && (
++              <>
++                {gt`Intent: ${{ intent }}`}
++                <br />
++              </>
++            )}
++            {gt`This permanently stops this subscription. To watch again, create a new subscription.`}
++            {workflow && (
++              <>
++                <br />
++                {monitor?.monitorOnly
++                  ? gt`${{ workflow }} finishes when this watch is cancelled.`
++                  : gt`${{ workflow }} will show the lost watch as needing attention.`}
++              </>
++            )}
++          </AlertDialogDescription>
++        </AlertDialogHeader>
++        <AlertDialogFooter>
++          <AlertDialogClose ref={keep} render={<Button variant="outline" />}>
++            {gt`Keep subscription`}
++          </AlertDialogClose>
++          <Button variant="destructive" onClick={() => current && onConfirm(current)}>
++            {gt`Cancel subscription`}
++          </Button>
++        </AlertDialogFooter>
++      </AlertDialogPopup>
++    </AlertDialog>
 +  );
 +}
 diff --git a/apps/web/src/components/chat/TimelineMinimap.tsx b/apps/web/src/components/chat/TimelineMinimap.tsx
@@ -4832,6 +6099,51 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..648e4d6f78ed11f4891011603d310514
    { id: "tasks", group: null, label: msg("Agent tasks") },
    { id: "usage", group: null, label: msg("Usage limits") },
    { id: "context", group: null, label: msg("Context window") },
+diff --git a/apps/web/src/components/chat/threadWorkflowAdapter.ts b/apps/web/src/components/chat/threadWorkflowAdapter.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8abdfc205f19312dcef6a5df4e6a1bef0e5c31bf
+--- /dev/null
++++ b/apps/web/src/components/chat/threadWorkflowAdapter.ts
+@@ -0,0 +1,11 @@
++import { createContext, useContext } from "react";
++import type { WorkflowAdapter } from "./threadWorkflowTypes";
++
++const WorkflowAdapterContext = createContext<WorkflowAdapter>({
++  watch: () => undefined,
++  project: () => undefined,
++});
++
++export function useWorkflowAdapter(): WorkflowAdapter {
++  return useContext(WorkflowAdapterContext);
++}
+diff --git a/apps/web/src/components/chat/threadWorkflowTypes.ts b/apps/web/src/components/chat/threadWorkflowTypes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d78dda4a3dfefa3d294fb021206a79b6732a17c7
+--- /dev/null
++++ b/apps/web/src/components/chat/threadWorkflowTypes.ts
+@@ -0,0 +1,22 @@
++import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts";
++
++export interface Milestone {
++  name: string;
++  startedAt: string;
++  status: string;
++  kind: string;
++  title?: string;
++  count?: number;
++  pinned?: boolean;
++}
++
++export interface WatchBinding {
++  channel: string;
++  controls: boolean;
++  monitorOnly: boolean;
++}
++
++export interface WorkflowAdapter {
++  watch: (run: WorkflowRun) => WatchBinding | undefined;
++  project: (run: WorkflowRun, steps: readonly WorkflowStep[]) => readonly Milestone[] | undefined;
++}
 diff --git a/apps/web/src/components/chat/threadWorkflows.test.ts b/apps/web/src/components/chat/threadWorkflows.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..e7ae2c82fae86fd82c55beb08359706ad7ea65b5
@@ -5041,10 +6353,10 @@ index c2db4b4e94f6a5fc8c964dbf485b425df3019a99..62daaa9677f6b8ca6ce9645982abd905
          <SimlockHostsRow />
 diff --git a/apps/web/src/components/settings/WatchingSettings.tsx b/apps/web/src/components/settings/WatchingSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3001b019139e7c12cf700b40586b80b8aab4bdfa
+index 0000000000000000000000000000000000000000..83cf819cede068440da846ad99fcf1fa923e6300
 --- /dev/null
 +++ b/apps/web/src/components/settings/WatchingSettings.tsx
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,162 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { useGT } from "gt-react";
 +import { useState } from "react";
@@ -5056,6 +6368,7 @@ index 0000000000000000000000000000000000000000..3001b019139e7c12cf700b40586b80b8
 +  useWatchingConfig,
 +  watchingConfig,
 +} from "../../watching/settings";
++import { controlAvailable, saveControlHook } from "../../watching/controlBridge";
 +import { Button } from "../ui/button";
 +import { Input } from "../ui/input";
 +import { SecretInput } from "./SecretInput";
@@ -5093,6 +6406,7 @@ index 0000000000000000000000000000000000000000..3001b019139e7c12cf700b40586b80b8
 +      setError(gt`Could not update local storage.`);
 +      return;
 +    }
++    if (clear || next?.baseUrl !== saved?.baseUrl) saveControlHook(null);
 +    setToken("");
 +    setUrl(null);
 +    setError(null);
@@ -5147,7 +6461,62 @@ index 0000000000000000000000000000000000000000..3001b019139e7c12cf700b40586b80b8
 +          )}
 +        </div>
 +      </form>
++      {saved && window.location.protocol === "t3code:" && window.desktopBridge && (
++        <ControlSettings key={saved.baseUrl} />
++      )}
 +    </SettingsRow>
++  );
++}
++
++function ControlSettings() {
++  const gt = useGT();
++  const [configured, setConfigured] = useState(controlAvailable);
++  const [path, setPath] = useState("");
++  const [invalid, setInvalid] = useState(false);
++  const save = (next: string | null) => {
++    const ok = saveControlHook(next);
++    setInvalid(!ok);
++    if (ok) {
++      setConfigured(controlAvailable());
++      setPath("");
++    }
++  };
++  return (
++    <form
++      className="mt-3 grid gap-2 text-xs"
++      onSubmit={(event) => {
++        event.preventDefault();
++        save(path);
++      }}
++    >
++      <label className="grid gap-1">
++        {gt`Subscription control hook`}
++        <SecretInput
++          required
++          configured={configured}
++          value={path}
++          onChange={(event) => setPath(event.target.value)}
++        />
++      </label>
++      <p className="text-muted-foreground">{gt`Paste the subscription-control.apply path from t3 workflow hooks. This desktop stores it locally to pause, resume or cancel subscriptions.`}</p>
++      {invalid && (
++        <p
++          role="alert"
++          className="text-destructive-foreground"
++        >{gt`Could not save the subscription control hook. Check the path and local storage.`}</p>
++      )}
++      <div className="flex flex-wrap gap-2">
++        <Button size="sm" type="submit">{gt`Save`}</Button>
++        {configured && (
++          <Button
++            size="sm"
++            variant="outline"
++            type="button"
++            onClick={() => save(null)}
++          >{gt`Disable controls`}</Button>
++        )}
++      </div>
++    </form>
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -10929,7 +12298,7 @@ index c7766b8ef6f039fc5dea1723d29fb563808f8bf1..39e0f081c38d77a334c5e83e8004e3e9
      const wasPoppedOut = isThreadPoppedOut(threadRef);
      const items = buildThreadActionMenuItems({
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..97cafcbb3371fb7d5a07b1f83c41b8bf4cc7af8c 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..68a58062547bb642e2aeb2c5486a0ffde89285a7 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -11085,7 +12454,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..97cafcbb3371fb7d5a07b1f83c41b8bf
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23424,91 @@
+@@ -23491,5 +23424,138 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -11176,10 +12545,57 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..97cafcbb3371fb7d5a07b1f83c41b8bf
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " Mal"],
++  "35e9ab4d544de95f": "Es hat sich seit der Anzeige geändert. Prüfe es und versuche es erneut.",
++  "815fbf07e75c179f": "Es weckt jetzt ein anderes Ziel. Prüfe es und versuche es erneut.",
++  "be9bdce7b1cf502a": "Exangelos hat dies im aktuellen Zustand abgelehnt.",
++  "ee93f38c34c21daf": "Fortsetzen abgelehnt: Der Besitzer muss zuerst ausstehende Ereignisse bestätigen.",
++  "80ffc53fbe014d88": "Dieses Abonnement existiert nicht mehr.",
++  "f4b1bb4c8192af58": "Abonnementsteuerung ist nicht autorisiert.",
++  "fb2c68df4fd8eede": "Die Steuerung ist in Exangelos ausgeschaltet.",
++  "86b2f7c7d0bf374a": "Abonnement pausiert",
++  "24192421a0336c55": "Abonnement fortgesetzt",
++  "008e35cec9f06333": "Abonnement gekündigt",
++  "1b8a1bb3358f6f70": "Die Änderung konnte nicht bestätigt werden. Die Liste ist aktuell.",
++  "db1ec376eca01368": "Die Änderung konnte nicht bestätigt werden. Prüfe es erneut, sobald Exangelos erreichbar ist.",
++  "aae4242f53ab6e30": "Pausiert, solange Ereignisse ausstehen",
++  "0b58a62c07a826a8": "Abonnement wird aktualisiert…",
++  "e04b6a2638171331": "Die Steuerung wartet auf eine aktive Verbindung.",
++  "8cc7cb2e1c06d3e0": "Aktualisiere Exangelos, um die Abonnementsteuerung zu nutzen.",
++  "7dd51178a30f5c0e": "Schalte in Exangelos die lokale API-Steuerung ein, um die Steuerung zu nutzen.",
++  "d753414719fa5cbd": "Richte die Abonnementsteuerung in den Labs-Einstellungen ein.",
++  "433e42a3e22a443b": "Der Workflow verwaltet diese Beobachtung. Öffne den Workflow, um sie zu ändern.",
++  "65588790c3138294": "Für dieses Abonnement sind keine Aktionen verfügbar.",
++  "dfd885188d1b9be8": ["Aktionen für ", ["target"]],
++  "434e56cd74e98446": "Pausieren",
++  "201d23b39a70d0df": "Fortsetzen",
++  "6f95cfff914a50a5": "Workflow öffnen",
++  "554267ef9e692631": "Abonnement kündigen…",
++  "4717577d02e70e4f": "Keine Beobachtung",
++  "de6296246bf3b41e": "Wird nur auf dem Gerät geprüft, auf dem es läuft.",
++  "41c6611e409cb086": "Das Beobachtungsziel wird nicht unterstützt.",
++  "d7dd7ccd732e9302": "Verbinde Exangelos in den Labs-Einstellungen, um diese Beobachtung zu prüfen.",
++  "7e97ec7dd6772802": "Exangelos ist offline.",
++  "a7c78626aeb4b8ef": "Exangelos hat das gespeicherte Token abgelehnt.",
++  "f46b8439d3b33729": "Aktualisiere Exangelos, um Workflow-Beobachtungen zu prüfen.",
++  "b41087a4467ad836": "Kein offenes Abonnement weckt diesen Workflow.",
++  "84c1a70b92e21032": "Wartet auf das Abonnement.",
++  "04235d6e557c577a": ["Abonnement für ", ["target"], " kündigen?"],
++  "dbd53002a2c6f8dd": ["Absicht: ", ["intent"]],
++  "5256f238c5e47410": "Dadurch wird dieses Abonnement dauerhaft beendet. Um wieder zu beobachten, erstelle ein neues Abonnement.",
++  "447705544e120e4b": [["workflow"], " wird beendet, wenn diese Beobachtung gekündigt wird."],
++  "0b69bf00af5a3397": [["workflow"], " zeigt die verlorene Beobachtung als handlungsbedürftig an."],
++  "8fb0fb0b2036b099": "Abonnement behalten",
++  "1c0a4b2cc4332c52": "Abonnement kündigen",
++  "f3145295bc34ea19": "Hook für die Abonnementsteuerung",
++  "a8f5a3c389c3f116": "Füge den Pfad zu subscription-control.apply aus t3 workflow hooks ein. Dieser Desktop speichert ihn lokal, um Abonnements zu pausieren, fortzusetzen oder zu kündigen.",
++  "f00c0ab0d5d2b43d": "Der Hook für die Abonnementsteuerung konnte nicht gespeichert werden. Prüfe den Pfad und den lokalen Speicher.",
++  "3bf73c6d9852c7a8": "Steuerung deaktivieren",
++  "7956bca9d8fcdc2c": "Dieser Thread enthält zu viele Beobachtungen, um diese hier zu prüfen."
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..66aab7ca28483fc33906adaf0e024a1013e68736 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..041f367cd4ea6c2e94e2b6eb4fbd71a980f77cde 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -11335,7 +12751,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..66aab7ca28483fc33906adaf0e024a10
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23054,91 @@
+@@ -23121,5 +23054,138 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -11426,10 +12842,57 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..66aab7ca28483fc33906adaf0e024a10
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " times"],
++  "35e9ab4d544de95f": "It changed since it was shown. Review it and try again.",
++  "815fbf07e75c179f": "It now wakes a different target. Review it and try again.",
++  "be9bdce7b1cf502a": "Exangelos refused this in its current state.",
++  "ee93f38c34c21daf": "Resume refused: its owner must acknowledge pending events first.",
++  "80ffc53fbe014d88": "This subscription no longer exists.",
++  "f4b1bb4c8192af58": "Subscription controls are not authorized.",
++  "fb2c68df4fd8eede": "Controls are turned off in Exangelos.",
++  "86b2f7c7d0bf374a": "Subscription paused",
++  "24192421a0336c55": "Subscription resumed",
++  "008e35cec9f06333": "Subscription cancelled",
++  "1b8a1bb3358f6f70": "Could not confirm the change. The list is up to date.",
++  "db1ec376eca01368": "Could not confirm the change. Check again when Exangelos is reachable.",
++  "aae4242f53ab6e30": "Paused while events are pending",
++  "0b58a62c07a826a8": "Updating this subscription…",
++  "e04b6a2638171331": "Controls wait for a live connection.",
++  "8cc7cb2e1c06d3e0": "Update Exangelos to use subscription controls.",
++  "7dd51178a30f5c0e": "Turn on local API control in Exangelos to use controls.",
++  "d753414719fa5cbd": "Set up subscription controls in Labs settings.",
++  "433e42a3e22a443b": "Its workflow manages this watch. Open the workflow to change it.",
++  "65588790c3138294": "This subscription has no available actions.",
++  "dfd885188d1b9be8": ["Actions for ", ["target"]],
++  "434e56cd74e98446": "Pause",
++  "201d23b39a70d0df": "Resume",
++  "6f95cfff914a50a5": "Open workflow",
++  "554267ef9e692631": "Cancel subscription…",
++  "4717577d02e70e4f": "Not watching",
++  "de6296246bf3b41e": "Checked only on the device that runs it.",
++  "41c6611e409cb086": "Its watch target is not supported.",
++  "d7dd7ccd732e9302": "Connect Exangelos in Labs settings to check this watch.",
++  "7e97ec7dd6772802": "Exangelos is offline.",
++  "a7c78626aeb4b8ef": "Exangelos rejected the saved token.",
++  "f46b8439d3b33729": "Update Exangelos to check workflow watches.",
++  "b41087a4467ad836": "No open subscription wakes this workflow.",
++  "84c1a70b92e21032": "Waiting for its subscription.",
++  "04235d6e557c577a": ["Cancel the subscription to ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Intent: ", ["intent"]],
++  "5256f238c5e47410": "This permanently stops this subscription. To watch again, create a new subscription.",
++  "447705544e120e4b": [["workflow"], " finishes when this watch is cancelled."],
++  "0b69bf00af5a3397": [["workflow"], " will show the lost watch as needing attention."],
++  "8fb0fb0b2036b099": "Keep subscription",
++  "1c0a4b2cc4332c52": "Cancel subscription",
++  "f3145295bc34ea19": "Subscription control hook",
++  "a8f5a3c389c3f116": "Paste the subscription-control.apply path from t3 workflow hooks. This desktop stores it locally to pause, resume or cancel subscriptions.",
++  "f00c0ab0d5d2b43d": "Could not save the subscription control hook. Check the path and local storage.",
++  "3bf73c6d9852c7a8": "Disable controls",
++  "7956bca9d8fcdc2c": "Too many watches in this thread to check this one."
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..fdfbc43f9ef043a43af6d30892865eca993a4810 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..62cf8e45fa9ee295f067511faa2cce0063249dff 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -11585,7 +13048,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..fdfbc43f9ef043a43af6d30892865eca
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23354,91 @@
+@@ -23421,5 +23354,141 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -11676,10 +13139,60 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..fdfbc43f9ef043a43af6d30892865eca
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " veces"],
++  "35e9ab4d544de95f": "Cambió desde que se mostró. Revísalo e inténtalo de nuevo.",
++  "815fbf07e75c179f": "Ahora reactiva otro destino. Revísalo e inténtalo de nuevo.",
++  "be9bdce7b1cf502a": "Exangelos rechazó esta acción en su estado actual.",
++  "ee93f38c34c21daf": "Reanudación rechazada: su propietario debe confirmar primero los eventos pendientes.",
++  "80ffc53fbe014d88": "Esta suscripción ya no existe.",
++  "f4b1bb4c8192af58": "Los controles de suscripción no están autorizados.",
++  "fb2c68df4fd8eede": "Los controles están desactivados en Exangelos.",
++  "86b2f7c7d0bf374a": "Suscripción pausada",
++  "24192421a0336c55": "Suscripción reanudada",
++  "008e35cec9f06333": "Suscripción cancelada",
++  "1b8a1bb3358f6f70": "No se pudo confirmar el cambio. La lista está actualizada.",
++  "db1ec376eca01368": "No se pudo confirmar el cambio. Vuelve a comprobarlo cuando Exangelos esté accesible.",
++  "aae4242f53ab6e30": "En pausa mientras haya eventos pendientes",
++  "0b58a62c07a826a8": "Actualizando esta suscripción…",
++  "e04b6a2638171331": "Los controles esperan una conexión activa.",
++  "8cc7cb2e1c06d3e0": "Actualiza Exangelos para usar los controles de suscripción.",
++  "7dd51178a30f5c0e": "Activa el control por API local en Exangelos para usar los controles.",
++  "d753414719fa5cbd": "Configura los controles de suscripción en los ajustes de Experimentos.",
++  "433e42a3e22a443b": "Su flujo de trabajo gestiona este seguimiento. Abre el flujo de trabajo para cambiarlo.",
++  "65588790c3138294": "Esta suscripción no tiene acciones disponibles.",
++  "dfd885188d1b9be8": ["Acciones para ", ["target"]],
++  "434e56cd74e98446": "Pausar",
++  "201d23b39a70d0df": "Reanudar",
++  "6f95cfff914a50a5": "Abrir flujo de trabajo",
++  "554267ef9e692631": "Cancelar suscripción…",
++  "4717577d02e70e4f": "Sin seguimiento",
++  "de6296246bf3b41e": "Solo se comprueba en el dispositivo que lo ejecuta.",
++  "41c6611e409cb086": "Su destino de seguimiento no es compatible.",
++  "d7dd7ccd732e9302": "Conecta Exangelos en los ajustes de Experimentos para comprobar este seguimiento.",
++  "7e97ec7dd6772802": "Exangelos está sin conexión.",
++  "a7c78626aeb4b8ef": "Exangelos rechazó el token guardado.",
++  "f46b8439d3b33729": "Actualiza Exangelos para comprobar los seguimientos de flujos de trabajo.",
++  "b41087a4467ad836": "Ninguna suscripción abierta reactiva este flujo de trabajo.",
++  "84c1a70b92e21032": "Esperando su suscripción.",
++  "04235d6e557c577a": ["¿Cancelar la suscripción a ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Intención: ", ["intent"]],
++  "5256f238c5e47410": "Esto detiene esta suscripción de forma permanente. Para volver a seguirlo, crea una suscripción nueva.",
++  "447705544e120e4b": [["workflow"], " termina cuando se cancela este seguimiento."],
++  "0b69bf00af5a3397": [
++    ["workflow"],
++    " mostrará el seguimiento perdido como pendiente de atención."
++  ],
++  "8fb0fb0b2036b099": "Mantener suscripción",
++  "1c0a4b2cc4332c52": "Cancelar suscripción",
++  "f3145295bc34ea19": "Hook de control de suscripciones",
++  "a8f5a3c389c3f116": "Pega la ruta de subscription-control.apply de t3 workflow hooks. Este escritorio la guarda localmente para pausar, reanudar o cancelar suscripciones.",
++  "f00c0ab0d5d2b43d": "No se pudo guardar el hook de control de suscripciones. Comprueba la ruta y el almacenamiento local.",
++  "3bf73c6d9852c7a8": "Desactivar controles",
++  "7956bca9d8fcdc2c": "Hay demasiados seguimientos en este hilo para comprobar este."
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..bcb6bab7a8d66de0352da349b85e00bf963f58f8 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..0cc8cdd13d49b43c83e00f6162b0b6ef08b1e0c2 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -11835,7 +13348,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..bcb6bab7a8d66de0352da349b85e00bf
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23461,91 @@
+@@ -23528,5 +23461,141 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -11926,10 +13439,60 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..bcb6bab7a8d66de0352da349b85e00bf
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " fois"],
++  "35e9ab4d544de95f": "Cet élément a changé depuis son affichage. Vérifiez-le et réessayez.",
++  "815fbf07e75c179f": "Il réveille désormais une autre cible. Vérifiez-le et réessayez.",
++  "be9bdce7b1cf502a": "Exangelos a refusé cette action dans son état actuel.",
++  "ee93f38c34c21daf": "Reprise refusée : son propriétaire doit d’abord accuser réception des événements en attente.",
++  "80ffc53fbe014d88": "Cet abonnement n’existe plus.",
++  "f4b1bb4c8192af58": "Les contrôles d’abonnement ne sont pas autorisés.",
++  "fb2c68df4fd8eede": "Les contrôles sont désactivés dans Exangelos.",
++  "86b2f7c7d0bf374a": "Abonnement mis en pause",
++  "24192421a0336c55": "Abonnement repris",
++  "008e35cec9f06333": "Abonnement annulé",
++  "1b8a1bb3358f6f70": "Impossible de confirmer la modification. La liste est à jour.",
++  "db1ec376eca01368": "Impossible de confirmer la modification. Vérifiez à nouveau quand Exangelos sera joignable.",
++  "aae4242f53ab6e30": "En pause tant que des événements sont en attente",
++  "0b58a62c07a826a8": "Mise à jour de cet abonnement…",
++  "e04b6a2638171331": "Les contrôles attendent une connexion active.",
++  "8cc7cb2e1c06d3e0": "Mettez à jour Exangelos pour utiliser les contrôles d’abonnement.",
++  "7dd51178a30f5c0e": "Activez le contrôle par API locale dans Exangelos pour utiliser les contrôles.",
++  "d753414719fa5cbd": "Configurez les contrôles d’abonnement dans les réglages Labs.",
++  "433e42a3e22a443b": "Son workflow gère cette surveillance. Ouvrez le workflow pour la modifier.",
++  "65588790c3138294": "Aucune action n’est disponible pour cet abonnement.",
++  "dfd885188d1b9be8": ["Actions pour ", ["target"]],
++  "434e56cd74e98446": "Mettre en pause",
++  "201d23b39a70d0df": "Reprendre",
++  "6f95cfff914a50a5": "Ouvrir le workflow",
++  "554267ef9e692631": "Annuler l’abonnement…",
++  "4717577d02e70e4f": "Non surveillé",
++  "de6296246bf3b41e": "Vérifié uniquement sur l’appareil qui l’exécute.",
++  "41c6611e409cb086": "Sa cible de surveillance n’est pas prise en charge.",
++  "d7dd7ccd732e9302": "Connectez Exangelos dans les réglages Labs pour vérifier cette surveillance.",
++  "7e97ec7dd6772802": "Exangelos est hors ligne.",
++  "a7c78626aeb4b8ef": "Exangelos a refusé le jeton enregistré.",
++  "f46b8439d3b33729": "Mettez à jour Exangelos pour vérifier les surveillances de workflow.",
++  "b41087a4467ad836": "Aucun abonnement ouvert ne réveille ce workflow.",
++  "84c1a70b92e21032": "En attente de son abonnement.",
++  "04235d6e557c577a": ["Annuler l’abonnement à ", ["target"], " ?"],
++  "dbd53002a2c6f8dd": ["Intention : ", ["intent"]],
++  "5256f238c5e47410": "Cela arrête définitivement cet abonnement. Pour surveiller à nouveau, créez un nouvel abonnement.",
++  "447705544e120e4b": [["workflow"], " se termine quand cette surveillance est annulée."],
++  "0b69bf00af5a3397": [
++    ["workflow"],
++    " signalera la surveillance perdue comme nécessitant une attention."
++  ],
++  "8fb0fb0b2036b099": "Conserver l’abonnement",
++  "1c0a4b2cc4332c52": "Annuler l’abonnement",
++  "f3145295bc34ea19": "Hook de contrôle des abonnements",
++  "a8f5a3c389c3f116": "Collez le chemin de subscription-control.apply indiqué par t3 workflow hooks. Ce poste le stocke localement pour mettre en pause, reprendre ou annuler des abonnements.",
++  "f00c0ab0d5d2b43d": "Impossible d’enregistrer le hook de contrôle des abonnements. Vérifiez le chemin et le stockage local.",
++  "3bf73c6d9852c7a8": "Désactiver les contrôles",
++  "7956bca9d8fcdc2c": "Trop de suivis dans ce fil pour vérifier celui-ci."
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..0743c6073edbf5f214bd5f4f54c79a72d590a163 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d76075a0a0572f1e77825bd86c2163f33d16fcef 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -12095,7 +13658,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..0743c6073edbf5f214bd5f4f54c79a72
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22324,91 @@
+@@ -22382,5 +22324,138 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -12186,10 +13749,57 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..0743c6073edbf5f214bd5f4f54c79a72
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " 回"],
++  "35e9ab4d544de95f": "表示後に変更されました。内容を確認してもう一度お試しください。",
++  "815fbf07e75c179f": "別のターゲットを起動するようになりました。内容を確認してもう一度お試しください。",
++  "be9bdce7b1cf502a": "Exangelos は現在の状態ではこの操作を拒否しました。",
++  "ee93f38c34c21daf": "再開が拒否されました: 所有者が先に保留中のイベントを確認する必要があります。",
++  "80ffc53fbe014d88": "このサブスクリプションはもう存在しません。",
++  "f4b1bb4c8192af58": "サブスクリプションの操作が許可されていません。",
++  "fb2c68df4fd8eede": "Exangelos で操作がオフになっています。",
++  "86b2f7c7d0bf374a": "サブスクリプションを一時停止しました",
++  "24192421a0336c55": "サブスクリプションを再開しました",
++  "008e35cec9f06333": "サブスクリプションをキャンセルしました",
++  "1b8a1bb3358f6f70": "変更を確認できませんでした。リストは最新です。",
++  "db1ec376eca01368": "変更を確認できませんでした。Exangelos に接続できるようになったら再度確認してください。",
++  "aae4242f53ab6e30": "保留中のイベントがあるため一時停止中",
++  "0b58a62c07a826a8": "このサブスクリプションを更新しています…",
++  "e04b6a2638171331": "操作はライブ接続を待っています。",
++  "8cc7cb2e1c06d3e0": "サブスクリプションの操作を使うには Exangelos をアップデートしてください。",
++  "7dd51178a30f5c0e": "操作を使うには Exangelos でローカル API 操作をオンにしてください。",
++  "d753414719fa5cbd": "「試験的機能」設定でサブスクリプションの操作を設定してください。",
++  "433e42a3e22a443b": "この監視はワークフローが管理しています。変更するにはワークフローを開いてください。",
++  "65588790c3138294": "このサブスクリプションで使える操作はありません。",
++  "dfd885188d1b9be8": [["target"], " の操作"],
++  "434e56cd74e98446": "一時停止",
++  "201d23b39a70d0df": "再開",
++  "6f95cfff914a50a5": "ワークフローを開く",
++  "554267ef9e692631": "サブスクリプションをキャンセル…",
++  "4717577d02e70e4f": "監視していません",
++  "de6296246bf3b41e": "実行しているデバイス上でのみ確認されます。",
++  "41c6611e409cb086": "この監視ターゲットはサポートされていません。",
++  "d7dd7ccd732e9302": "この監視を確認するには「試験的機能」設定で Exangelos を接続してください。",
++  "7e97ec7dd6772802": "Exangelos はオフラインです。",
++  "a7c78626aeb4b8ef": "Exangelos が保存済みのトークンを拒否しました。",
++  "f46b8439d3b33729": "ワークフローの監視を確認するには Exangelos をアップデートしてください。",
++  "b41087a4467ad836": "このワークフローを起動する有効なサブスクリプションはありません。",
++  "84c1a70b92e21032": "サブスクリプションを待っています。",
++  "04235d6e557c577a": [["target"], " へのサブスクリプションをキャンセルしますか？"],
++  "dbd53002a2c6f8dd": ["目的: ", ["intent"]],
++  "5256f238c5e47410": "このサブスクリプションは完全に停止されます。再度監視するには、新しいサブスクリプションを作成してください。",
++  "447705544e120e4b": ["この監視をキャンセルすると ", ["workflow"], " は終了します。"],
++  "0b69bf00af5a3397": [["workflow"], " では、失われた監視が要対応として表示されます。"],
++  "8fb0fb0b2036b099": "サブスクリプションを維持",
++  "1c0a4b2cc4332c52": "サブスクリプションをキャンセル",
++  "f3145295bc34ea19": "サブスクリプション操作フック",
++  "a8f5a3c389c3f116": "t3 workflow hooks に表示される subscription-control.apply のパスを貼り付けてください。このデスクトップはサブスクリプションの一時停止・再開・キャンセルのため、パスをローカルに保存します。",
++  "f00c0ab0d5d2b43d": "サブスクリプション操作フックを保存できませんでした。パスとローカルストレージを確認してください。",
++  "3bf73c6d9852c7a8": "操作を無効にする",
++  "7956bca9d8fcdc2c": "このスレッドの監視対象が多すぎるため、確認できません。"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..3946736f665435b5a56b691f964d7e3acf5333a0 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..ec6be12c149062e11a6eeeaa95aa99adac7433b0 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -12356,7 +13966,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..3946736f665435b5a56b691f964d7e3a
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22156,91 @@
+@@ -22215,5 +22156,138 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -12447,10 +14057,57 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..3946736f665435b5a56b691f964d7e3a
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], "회"],
++  "35e9ab4d544de95f": "표시된 후 변경되었습니다. 확인한 후 다시 시도하세요.",
++  "815fbf07e75c179f": "이제 다른 대상을 깨웁니다. 확인한 후 다시 시도하세요.",
++  "be9bdce7b1cf502a": "Exangelos가 현재 상태에서 이 작업을 거부했습니다.",
++  "ee93f38c34c21daf": "재개가 거부되었습니다: 소유자가 먼저 대기 중인 이벤트를 확인해야 합니다.",
++  "80ffc53fbe014d88": "이 구독은 더 이상 존재하지 않습니다.",
++  "f4b1bb4c8192af58": "구독 제어 권한이 없습니다.",
++  "fb2c68df4fd8eede": "Exangelos에서 제어 기능이 꺼져 있습니다.",
++  "86b2f7c7d0bf374a": "구독 일시 중지됨",
++  "24192421a0336c55": "구독 재개됨",
++  "008e35cec9f06333": "구독 취소됨",
++  "1b8a1bb3358f6f70": "변경 사항을 확인할 수 없습니다. 목록은 최신 상태입니다.",
++  "db1ec376eca01368": "변경 사항을 확인할 수 없습니다. Exangelos에 연결할 수 있을 때 다시 확인하세요.",
++  "aae4242f53ab6e30": "대기 중인 이벤트가 있어 일시 중지됨",
++  "0b58a62c07a826a8": "이 구독을 업데이트하는 중…",
++  "e04b6a2638171331": "제어 기능은 실시간 연결을 기다리는 중입니다.",
++  "8cc7cb2e1c06d3e0": "구독 제어를 사용하려면 Exangelos를 업데이트하세요.",
++  "7dd51178a30f5c0e": "제어 기능을 사용하려면 Exangelos에서 로컬 API 제어를 켜세요.",
++  "d753414719fa5cbd": "실험 기능 설정에서 구독 제어를 설정하세요.",
++  "433e42a3e22a443b": "이 지켜보기는 워크플로가 관리합니다. 변경하려면 워크플로를 여세요.",
++  "65588790c3138294": "이 구독에는 사용할 수 있는 작업이 없습니다.",
++  "dfd885188d1b9be8": [["target"], " 작업"],
++  "434e56cd74e98446": "일시 중지",
++  "201d23b39a70d0df": "재개",
++  "6f95cfff914a50a5": "워크플로 열기",
++  "554267ef9e692631": "구독 취소…",
++  "4717577d02e70e4f": "지켜보지 않음",
++  "de6296246bf3b41e": "실행 중인 기기에서만 확인됩니다.",
++  "41c6611e409cb086": "지켜보기 대상이 지원되지 않습니다.",
++  "d7dd7ccd732e9302": "이 지켜보기를 확인하려면 실험 기능 설정에서 Exangelos를 연결하세요.",
++  "7e97ec7dd6772802": "Exangelos가 오프라인입니다.",
++  "a7c78626aeb4b8ef": "Exangelos가 저장된 토큰을 거부했습니다.",
++  "f46b8439d3b33729": "워크플로 지켜보기를 확인하려면 Exangelos를 업데이트하세요.",
++  "b41087a4467ad836": "이 워크플로를 깨우는 열린 구독이 없습니다.",
++  "84c1a70b92e21032": "구독을 기다리는 중입니다.",
++  "04235d6e557c577a": [["target"], " 구독을 취소할까요?"],
++  "dbd53002a2c6f8dd": ["의도: ", ["intent"]],
++  "5256f238c5e47410": "이 구독이 영구적으로 중지됩니다. 다시 지켜보려면 새 구독을 만드세요.",
++  "447705544e120e4b": ["이 지켜보기가 취소되면 ", ["workflow"], "이(가) 종료됩니다."],
++  "0b69bf00af5a3397": [["workflow"], "에서 잃어버린 지켜보기를 확인 필요로 표시합니다."],
++  "8fb0fb0b2036b099": "구독 유지",
++  "1c0a4b2cc4332c52": "구독 취소",
++  "f3145295bc34ea19": "구독 제어 훅",
++  "a8f5a3c389c3f116": "t3 workflow hooks의 subscription-control.apply 경로를 붙여넣으세요. 이 데스크톱은 구독을 일시 중지, 재개 또는 취소하기 위해 이 경로를 로컬에 저장합니다.",
++  "f00c0ab0d5d2b43d": "구독 제어 훅을 저장할 수 없습니다. 경로와 로컬 저장소를 확인하세요.",
++  "3bf73c6d9852c7a8": "제어 끄기",
++  "7956bca9d8fcdc2c": "이 스레드에 감시 항목이 너무 많아 이 항목을 확인할 수 없습니다."
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..f2a4525af4bc24ae49b50d0ff5c2531b48f46202 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..cc039f270aa19e7253424250ae20033f83fef06d 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -12602,7 +14259,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..f2a4525af4bc24ae49b50d0ff5c2531b
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24996,91 @@
+@@ -25067,5 +24996,138 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -12693,10 +14350,57 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..f2a4525af4bc24ae49b50d0ff5c2531b
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " razy"],
++  "35e9ab4d544de95f": "Zmieniło się od czasu wyświetlenia. Sprawdź i spróbuj ponownie.",
++  "815fbf07e75c179f": "Teraz budzi inny cel. Sprawdź i spróbuj ponownie.",
++  "be9bdce7b1cf502a": "Exangelos odrzucił to w obecnym stanie.",
++  "ee93f38c34c21daf": "Wznowienie odrzucone: właściciel musi najpierw potwierdzić oczekujące zdarzenia.",
++  "80ffc53fbe014d88": "Ta subskrypcja już nie istnieje.",
++  "f4b1bb4c8192af58": "Brak uprawnień do sterowania subskrypcjami.",
++  "fb2c68df4fd8eede": "Sterowanie jest wyłączone w Exangelos.",
++  "86b2f7c7d0bf374a": "Subskrypcja wstrzymana",
++  "24192421a0336c55": "Subskrypcja wznowiona",
++  "008e35cec9f06333": "Subskrypcja anulowana",
++  "1b8a1bb3358f6f70": "Nie udało się potwierdzić zmiany. Lista jest aktualna.",
++  "db1ec376eca01368": "Nie udało się potwierdzić zmiany. Sprawdź ponownie, gdy Exangelos będzie osiągalny.",
++  "aae4242f53ab6e30": "Wstrzymana, dopóki są oczekujące zdarzenia",
++  "0b58a62c07a826a8": "Aktualizowanie tej subskrypcji…",
++  "e04b6a2638171331": "Sterowanie czeka na aktywne połączenie.",
++  "8cc7cb2e1c06d3e0": "Zaktualizuj Exangelos, aby korzystać ze sterowania subskrypcjami.",
++  "7dd51178a30f5c0e": "Włącz sterowanie przez lokalne API w Exangelos, aby korzystać ze sterowania.",
++  "d753414719fa5cbd": "Skonfiguruj sterowanie subskrypcjami w ustawieniach Laboratorium.",
++  "433e42a3e22a443b": "Tą obserwacją zarządza jej przepływ pracy. Otwórz przepływ pracy, aby ją zmienić.",
++  "65588790c3138294": "Ta subskrypcja nie ma dostępnych akcji.",
++  "dfd885188d1b9be8": ["Akcje dla ", ["target"]],
++  "434e56cd74e98446": "Wstrzymaj",
++  "201d23b39a70d0df": "Wznów",
++  "6f95cfff914a50a5": "Otwórz przepływ pracy",
++  "554267ef9e692631": "Anuluj subskrypcję…",
++  "4717577d02e70e4f": "Brak obserwacji",
++  "de6296246bf3b41e": "Sprawdzane tylko na urządzeniu, które to uruchamia.",
++  "41c6611e409cb086": "Cel obserwacji nie jest obsługiwany.",
++  "d7dd7ccd732e9302": "Połącz Exangelos w ustawieniach Laboratorium, aby sprawdzić tę obserwację.",
++  "7e97ec7dd6772802": "Exangelos jest offline.",
++  "a7c78626aeb4b8ef": "Exangelos odrzucił zapisany token.",
++  "f46b8439d3b33729": "Zaktualizuj Exangelos, aby sprawdzać obserwacje przepływów pracy.",
++  "b41087a4467ad836": "Żadna otwarta subskrypcja nie budzi tego przepływu pracy.",
++  "84c1a70b92e21032": "Oczekiwanie na subskrypcję.",
++  "04235d6e557c577a": ["Anulować subskrypcję dla ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Zamiar: ", ["intent"]],
++  "5256f238c5e47410": "To trwale zatrzyma tę subskrypcję. Aby znowu obserwować, utwórz nową subskrypcję.",
++  "447705544e120e4b": [["workflow"], " zakończy się po anulowaniu tej obserwacji."],
++  "0b69bf00af5a3397": [["workflow"], " pokaże utraconą obserwację jako wymagającą uwagi."],
++  "8fb0fb0b2036b099": "Zachowaj subskrypcję",
++  "1c0a4b2cc4332c52": "Anuluj subskrypcję",
++  "f3145295bc34ea19": "Hook sterowania subskrypcjami",
++  "a8f5a3c389c3f116": "Wklej ścieżkę subscription-control.apply z t3 workflow hooks. Ten komputer zapisuje ją lokalnie, aby wstrzymywać, wznawiać lub anulować subskrypcje.",
++  "f00c0ab0d5d2b43d": "Nie udało się zapisać hooka sterowania subskrypcjami. Sprawdź ścieżkę i pamięć lokalną.",
++  "3bf73c6d9852c7a8": "Wyłącz sterowanie",
++  "7956bca9d8fcdc2c": "W tym wątku jest za dużo obserwacji, aby sprawdzić tę."
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..9cc6a335c48f3d92ea023d696c08b511d3c6b13f 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..b394ae36a7501e18327075d47c831bcd40b67aaf 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -12852,7 +14556,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..9cc6a335c48f3d92ea023d696c08b511
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23362,91 @@
+@@ -23429,5 +23362,141 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -12943,10 +14647,60 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..9cc6a335c48f3d92ea023d696c08b511
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " vezes"],
++  "35e9ab4d544de95f": "Isso mudou desde que foi exibido. Revise e tente novamente.",
++  "815fbf07e75c179f": "Agora isso ativa outro destino. Revise e tente novamente.",
++  "be9bdce7b1cf502a": "O Exangelos recusou isso no estado atual.",
++  "ee93f38c34c21daf": "Retomada recusada: o proprietário precisa confirmar os eventos pendentes primeiro.",
++  "80ffc53fbe014d88": "Esta assinatura não existe mais.",
++  "f4b1bb4c8192af58": "Os controles de assinatura não estão autorizados.",
++  "fb2c68df4fd8eede": "Os controles estão desativados no Exangelos.",
++  "86b2f7c7d0bf374a": "Assinatura pausada",
++  "24192421a0336c55": "Assinatura retomada",
++  "008e35cec9f06333": "Assinatura cancelada",
++  "1b8a1bb3358f6f70": "Não foi possível confirmar a alteração. A lista está atualizada.",
++  "db1ec376eca01368": "Não foi possível confirmar a alteração. Verifique novamente quando o Exangelos estiver acessível.",
++  "aae4242f53ab6e30": "Pausada enquanto houver eventos pendentes",
++  "0b58a62c07a826a8": "Atualizando esta assinatura…",
++  "e04b6a2638171331": "Os controles aguardam uma conexão ativa.",
++  "8cc7cb2e1c06d3e0": "Atualize o Exangelos para usar os controles de assinatura.",
++  "7dd51178a30f5c0e": "Ative o controle por API local no Exangelos para usar os controles.",
++  "d753414719fa5cbd": "Configure os controles de assinatura nos ajustes de Labs.",
++  "433e42a3e22a443b": "O workflow gerencia este acompanhamento. Abra o workflow para alterá-lo.",
++  "65588790c3138294": "Esta assinatura não tem ações disponíveis.",
++  "dfd885188d1b9be8": ["Ações para ", ["target"]],
++  "434e56cd74e98446": "Pausar",
++  "201d23b39a70d0df": "Retomar",
++  "6f95cfff914a50a5": "Abrir workflow",
++  "554267ef9e692631": "Cancelar assinatura…",
++  "4717577d02e70e4f": "Sem acompanhamento",
++  "de6296246bf3b41e": "Verificado apenas no dispositivo que o executa.",
++  "41c6611e409cb086": "O destino deste acompanhamento não é compatível.",
++  "d7dd7ccd732e9302": "Conecte o Exangelos nos ajustes de Labs para verificar este acompanhamento.",
++  "7e97ec7dd6772802": "O Exangelos está offline.",
++  "a7c78626aeb4b8ef": "O Exangelos rejeitou o token salvo.",
++  "f46b8439d3b33729": "Atualize o Exangelos para verificar acompanhamentos de workflows.",
++  "b41087a4467ad836": "Nenhuma assinatura aberta ativa este workflow.",
++  "84c1a70b92e21032": "Aguardando a assinatura.",
++  "04235d6e557c577a": ["Cancelar a assinatura de ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Intenção: ", ["intent"]],
++  "5256f238c5e47410": "Isso interrompe esta assinatura permanentemente. Para acompanhar novamente, crie uma nova assinatura.",
++  "447705544e120e4b": [["workflow"], " termina quando este acompanhamento é cancelado."],
++  "0b69bf00af5a3397": [
++    ["workflow"],
++    " mostrará o acompanhamento perdido como precisando de atenção."
++  ],
++  "8fb0fb0b2036b099": "Manter assinatura",
++  "1c0a4b2cc4332c52": "Cancelar assinatura",
++  "f3145295bc34ea19": "Hook de controle de assinaturas",
++  "a8f5a3c389c3f116": "Cole o caminho de subscription-control.apply exibido por t3 workflow hooks. Este desktop o armazena localmente para pausar, retomar ou cancelar assinaturas.",
++  "f00c0ab0d5d2b43d": "Não foi possível salvar o hook de controle de assinaturas. Verifique o caminho e o armazenamento local.",
++  "3bf73c6d9852c7a8": "Desativar controles",
++  "7956bca9d8fcdc2c": "Há muitos monitoramentos nesta conversa para verificar este."
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..0196dfd8183a9f2d763d4de65d7f6e07296c0bb7 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..1730dcd0cd27af08179eecf91a654452c58be6ba 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -13100,7 +14854,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..0196dfd8183a9f2d763d4de65d7f6e07
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24840,91 @@
+@@ -24913,5 +24840,138 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -13191,10 +14945,57 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..0196dfd8183a9f2d763d4de65d7f6e07
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": ["Повторений: ", ["count"]],
++  "35e9ab4d544de95f": "С момента показа произошли изменения. Проверьте и повторите попытку.",
++  "815fbf07e75c179f": "Теперь это будит другую цель. Проверьте и повторите попытку.",
++  "be9bdce7b1cf502a": "Exangelos отклонил это действие в текущем состоянии.",
++  "ee93f38c34c21daf": "Возобновление отклонено: владелец должен сначала подтвердить ожидающие события.",
++  "80ffc53fbe014d88": "Эта подписка больше не существует.",
++  "f4b1bb4c8192af58": "Нет прав на управление подписками.",
++  "fb2c68df4fd8eede": "Управление отключено в Exangelos.",
++  "86b2f7c7d0bf374a": "Подписка приостановлена",
++  "24192421a0336c55": "Подписка возобновлена",
++  "008e35cec9f06333": "Подписка отменена",
++  "1b8a1bb3358f6f70": "Не удалось подтвердить изменение. Список актуален.",
++  "db1ec376eca01368": "Не удалось подтвердить изменение. Проверьте снова, когда Exangelos будет доступен.",
++  "aae4242f53ab6e30": "Приостановлена, пока есть ожидающие события",
++  "0b58a62c07a826a8": "Обновление подписки…",
++  "e04b6a2638171331": "Управление ждёт активного подключения.",
++  "8cc7cb2e1c06d3e0": "Обновите Exangelos, чтобы управлять подписками.",
++  "7dd51178a30f5c0e": "Включите управление через локальный API в Exangelos, чтобы пользоваться управлением.",
++  "d753414719fa5cbd": "Настройте управление подписками в настройках, в разделе «Эксперименты».",
++  "433e42a3e22a443b": "Этим отслеживанием управляет его воркфлоу. Откройте воркфлоу, чтобы изменить его.",
++  "65588790c3138294": "Для этой подписки нет доступных действий.",
++  "dfd885188d1b9be8": ["Действия для ", ["target"]],
++  "434e56cd74e98446": "Приостановить",
++  "201d23b39a70d0df": "Возобновить",
++  "6f95cfff914a50a5": "Открыть воркфлоу",
++  "554267ef9e692631": "Отменить подписку…",
++  "4717577d02e70e4f": "Не отслеживается",
++  "de6296246bf3b41e": "Проверяется только на устройстве, где это запущено.",
++  "41c6611e409cb086": "Цель отслеживания не поддерживается.",
++  "d7dd7ccd732e9302": "Подключите Exangelos в настройках, в разделе «Эксперименты», чтобы проверить это отслеживание.",
++  "7e97ec7dd6772802": "Exangelos не в сети.",
++  "a7c78626aeb4b8ef": "Exangelos отклонил сохранённый токен.",
++  "f46b8439d3b33729": "Обновите Exangelos, чтобы проверять отслеживания воркфлоу.",
++  "b41087a4467ad836": "Ни одна открытая подписка не будит этот воркфлоу.",
++  "84c1a70b92e21032": "Ожидание подписки.",
++  "04235d6e557c577a": ["Отменить подписку на ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Цель: ", ["intent"]],
++  "5256f238c5e47410": "Подписка будет остановлена навсегда. Чтобы снова отслеживать, создайте новую подписку.",
++  "447705544e120e4b": [["workflow"], " завершится, когда это отслеживание будет отменено."],
++  "0b69bf00af5a3397": [["workflow"], " покажет потерянное отслеживание как требующее внимания."],
++  "8fb0fb0b2036b099": "Оставить подписку",
++  "1c0a4b2cc4332c52": "Отменить подписку",
++  "f3145295bc34ea19": "Хук управления подписками",
++  "a8f5a3c389c3f116": "Вставьте путь subscription-control.apply из t3 workflow hooks. Этот компьютер хранит его локально, чтобы приостанавливать, возобновлять и отменять подписки.",
++  "f00c0ab0d5d2b43d": "Не удалось сохранить хук управления подписками. Проверьте путь и локальное хранилище.",
++  "3bf73c6d9852c7a8": "Отключить управление",
++  "7956bca9d8fcdc2c": "В этой ветке слишком много подписок, чтобы проверить эту."
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..0aa9272960b92ad1fd2a2d595c2840da03b7c7d9 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..31a8c8e285ea55f9594fd29e6d91fbd460225a80 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -13350,7 +15151,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..0aa9272960b92ad1fd2a2d595c2840da
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23195,91 @@
+@@ -23262,5 +23195,141 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -13441,10 +15242,60 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..0aa9272960b92ad1fd2a2d595c2840da
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " gånger"],
++  "35e9ab4d544de95f": "Det har ändrats sedan det visades. Granska det och försök igen.",
++  "815fbf07e75c179f": "Det väcker nu ett annat mål. Granska det och försök igen.",
++  "be9bdce7b1cf502a": "Exangelos avvisade detta i sitt nuvarande läge.",
++  "ee93f38c34c21daf": "Återupptagning avvisad: ägaren måste först bekräfta väntande händelser.",
++  "80ffc53fbe014d88": "Den här prenumerationen finns inte längre.",
++  "f4b1bb4c8192af58": "Prenumerationsstyrning är inte auktoriserad.",
++  "fb2c68df4fd8eede": "Styrningen är avstängd i Exangelos.",
++  "86b2f7c7d0bf374a": "Prenumerationen pausad",
++  "24192421a0336c55": "Prenumerationen återupptagen",
++  "008e35cec9f06333": "Prenumerationen avbruten",
++  "1b8a1bb3358f6f70": "Kunde inte bekräfta ändringen. Listan är uppdaterad.",
++  "db1ec376eca01368": "Kunde inte bekräfta ändringen. Kontrollera igen när Exangelos går att nå.",
++  "aae4242f53ab6e30": "Pausad medan händelser väntar",
++  "0b58a62c07a826a8": "Uppdaterar prenumerationen…",
++  "e04b6a2638171331": "Styrningen väntar på en aktiv anslutning.",
++  "8cc7cb2e1c06d3e0": "Uppdatera Exangelos för att använda prenumerationsstyrning.",
++  "7dd51178a30f5c0e": "Slå på lokal API-styrning i Exangelos för att använda styrningen.",
++  "d753414719fa5cbd": "Konfigurera prenumerationsstyrning i Labs-inställningarna.",
++  "433e42a3e22a443b": "Dess arbetsflöde hanterar den här bevakningen. Öppna arbetsflödet för att ändra den.",
++  "65588790c3138294": "Den här prenumerationen har inga tillgängliga åtgärder.",
++  "dfd885188d1b9be8": ["Åtgärder för ", ["target"]],
++  "434e56cd74e98446": "Pausa",
++  "201d23b39a70d0df": "Återuppta",
++  "6f95cfff914a50a5": "Öppna arbetsflöde",
++  "554267ef9e692631": "Avbryt prenumeration…",
++  "4717577d02e70e4f": "Ingen bevakning",
++  "de6296246bf3b41e": "Kontrolleras bara på enheten som kör den.",
++  "41c6611e409cb086": "Dess bevakningsmål stöds inte.",
++  "d7dd7ccd732e9302": "Anslut Exangelos i Labs-inställningarna för att kontrollera den här bevakningen.",
++  "7e97ec7dd6772802": "Exangelos är offline.",
++  "a7c78626aeb4b8ef": "Exangelos avvisade den sparade token.",
++  "f46b8439d3b33729": "Uppdatera Exangelos för att kontrollera arbetsflödesbevakningar.",
++  "b41087a4467ad836": "Ingen öppen prenumeration väcker det här arbetsflödet.",
++  "84c1a70b92e21032": "Väntar på prenumerationen.",
++  "04235d6e557c577a": ["Avbryta prenumerationen på ", ["target"], "?"],
++  "dbd53002a2c6f8dd": ["Avsikt: ", ["intent"]],
++  "5256f238c5e47410": "Detta stoppar prenumerationen permanent. Skapa en ny prenumeration för att bevaka igen.",
++  "447705544e120e4b": [["workflow"], " avslutas när den här bevakningen avbryts."],
++  "0b69bf00af5a3397": [
++    ["workflow"],
++    " visar den förlorade bevakningen som att den behöver åtgärdas."
++  ],
++  "8fb0fb0b2036b099": "Behåll prenumerationen",
++  "1c0a4b2cc4332c52": "Avbryt prenumerationen",
++  "f3145295bc34ea19": "Hook för prenumerationsstyrning",
++  "a8f5a3c389c3f116": "Klistra in sökvägen till subscription-control.apply från t3 workflow hooks. Den här datorn sparar den lokalt för att pausa, återuppta eller avbryta prenumerationer.",
++  "f00c0ab0d5d2b43d": "Kunde inte spara hooken för prenumerationsstyrning. Kontrollera sökvägen och den lokala lagringen.",
++  "3bf73c6d9852c7a8": "Stäng av styrning",
++  "7956bca9d8fcdc2c": "Tråden har för många bevakningar för att kontrollera denna."
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..1b7a0ef3f594b3e529e2c1ef5439bbf1e99b62a5 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..0963cd0ae9d876253f5e24a72610b7c4f64b2458 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -13615,7 +15466,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..1b7a0ef3f594b3e529e2c1ef5439bbf1
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21779,87 @@
+@@ -21838,5 +21779,134 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
@@ -13702,7 +15553,54 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..1b7a0ef3f594b3e529e2c1ef5439bbf1
 +  "22f42cc8d3494cd7": "Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.",
 +  "0e76cf2a3826e459": "Local API URL",
 +  "8f6abdaaa0ab6727": "Local API token",
-+  "c692c133fd042255": "Disconnect"
++  "c692c133fd042255": "Disconnect",
++  "6233baebde2e2902": [["count"], " 次"],
++  "35e9ab4d544de95f": "显示后它已发生变化。请检查后重试。",
++  "815fbf07e75c179f": "它现在会唤醒另一个目标。请检查后重试。",
++  "be9bdce7b1cf502a": "Exangelos 在当前状态下拒绝了此操作。",
++  "ee93f38c34c21daf": "恢复被拒绝：所有者必须先确认待处理事件。",
++  "80ffc53fbe014d88": "此订阅已不存在。",
++  "f4b1bb4c8192af58": "未授权订阅控制。",
++  "fb2c68df4fd8eede": "Exangelos 中已关闭控制功能。",
++  "86b2f7c7d0bf374a": "订阅已暂停",
++  "24192421a0336c55": "订阅已恢复",
++  "008e35cec9f06333": "订阅已取消",
++  "1b8a1bb3358f6f70": "无法确认此更改。列表已是最新。",
++  "db1ec376eca01368": "无法确认此更改。请在 Exangelos 可访问时再次检查。",
++  "aae4242f53ab6e30": "有待处理事件，已暂停",
++  "0b58a62c07a826a8": "正在更新此订阅…",
++  "e04b6a2638171331": "控制功能正在等待实时连接。",
++  "8cc7cb2e1c06d3e0": "请更新 Exangelos 以使用订阅控制。",
++  "7dd51178a30f5c0e": "请在 Exangelos 中开启本地 API 控制以使用控制功能。",
++  "d753414719fa5cbd": "请在“实验功能”设置中配置订阅控制。",
++  "433e42a3e22a443b": "此关注由其工作流管理。请打开工作流进行更改。",
++  "65588790c3138294": "此订阅没有可用操作。",
++  "dfd885188d1b9be8": [["target"], " 的操作"],
++  "434e56cd74e98446": "暂停",
++  "201d23b39a70d0df": "继续",
++  "6f95cfff914a50a5": "打开工作流",
++  "554267ef9e692631": "取消订阅…",
++  "4717577d02e70e4f": "未关注",
++  "de6296246bf3b41e": "仅在运行它的设备上检查。",
++  "41c6611e409cb086": "不支持其关注目标。",
++  "d7dd7ccd732e9302": "请在“实验功能”设置中连接 Exangelos 以检查此关注。",
++  "7e97ec7dd6772802": "Exangelos 处于离线状态。",
++  "a7c78626aeb4b8ef": "Exangelos 拒绝了已保存的 token。",
++  "f46b8439d3b33729": "请更新 Exangelos 以检查工作流关注。",
++  "b41087a4467ad836": "没有打开的订阅会唤醒此工作流。",
++  "84c1a70b92e21032": "正在等待其订阅。",
++  "04235d6e557c577a": ["要取消对 ", ["target"], " 的订阅吗？"],
++  "dbd53002a2c6f8dd": ["意图：", ["intent"]],
++  "5256f238c5e47410": "这将永久停止此订阅。如需再次关注，请创建新的订阅。",
++  "447705544e120e4b": ["取消此关注后，", ["workflow"], " 将结束。"],
++  "0b69bf00af5a3397": [["workflow"], " 会将丢失的关注显示为需要处理。"],
++  "8fb0fb0b2036b099": "保留订阅",
++  "1c0a4b2cc4332c52": "取消订阅",
++  "f3145295bc34ea19": "订阅控制钩子",
++  "a8f5a3c389c3f116": "粘贴 t3 workflow hooks 中的 subscription-control.apply 路径。此桌面端会将其保存在本地，用于暂停、恢复或取消订阅。",
++  "f00c0ab0d5d2b43d": "无法保存订阅控制钩子。请检查路径和本地存储。",
++  "3bf73c6d9852c7a8": "停用控制",
++  "7956bca9d8fcdc2c": "此会话中的监视项过多，无法检查此项。"
  }
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
 index 718164bcafb262454d067f47d7d6b461c5f38489..45224bdf4ade24412d13a868642dc961d0a0269c 100644
@@ -14243,6 +16141,266 @@ index 7c4f40a2fdd481f3577eddaf078d9fce1c855d86..29ae29947925a9745628e4c035b2be23
    applyThemeBackground(palette?.id);
  
    if (palette) {
+diff --git a/apps/web/src/watching/controlBridge.test.ts b/apps/web/src/watching/controlBridge.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ef61c8eccf883a6fbe970c7c25e2ad8e78ccd184
+--- /dev/null
++++ b/apps/web/src/watching/controlBridge.test.ts
+@@ -0,0 +1,95 @@
++import { afterEach, expect, it, vi } from "vite-plus/test";
++
++import { controlAvailable, controlSubscription, saveControlHook } from "./controlBridge";
++
++import { appAtomRegistry } from "../rpc/atomRegistry";
++
++const state = { environment: "local", requestId: "", release: vi.fn() };
++const hook = "/api/hooks/wf-subscription-control.apply/synthetic";
++const input = {
++  id: "sub_sample",
++  expectedRevision: "r1-example",
++  action: "pause",
++  expectedTarget: { harness: "t3", sessionId: "example" },
++} as const;
++function setup(origin = "http://127.0.0.1:1234") {
++  vi.spyOn(appAtomRegistry, "get").mockImplementation(() => state.environment);
++  vi.spyOn(appAtomRegistry, "subscribe").mockImplementation((_atom, notify, options) => {
++    if (options?.immediate)
++      notify({
++        _tag: "Success",
++        value: {
++          run: {
++            workflow: "subscription-control",
++            runId: "receipt",
++            version: 1,
++            status: "completed",
++            result: { requestId: state.requestId, ok: true },
++          },
++        },
++      });
++    return state.release;
++  });
++  const values = new Map<string, string>();
++  vi.stubGlobal("localStorage", {
++    setItem: (key: string, value: string) => values.set(key, value),
++    getItem: (key: string) => values.get(key),
++    removeItem: (key: string) => values.delete(key),
++  });
++  vi.stubGlobal("window", {
++    location: new URL("t3code://app/"),
++    desktopBridge: {
++      getLocalEnvironmentBootstraps: () => [{ id: "primary", httpBaseUrl: origin }],
++    },
++  });
++  const send = vi.fn(async (url: string, init: RequestInit) => {
++    if (url.endsWith("/.well-known/t3/environment"))
++      return Response.json({ environmentId: "local" });
++    state.requestId = JSON.parse(String(init.body)).requestId;
++    return Response.json({ runId: "receipt" }, { status: 202 });
++  });
++  vi.stubGlobal("fetch", send);
++  return send;
++}
++afterEach(() => {
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++  state.environment = "local";
++  state.release.mockClear();
++});
++
++it("binds a single control delivery to the primary desktop and checks its receipt", async () => {
++  const send = setup();
++  expect(saveControlHook("/api/hooks/wf-other.apply/synthetic")).toBe(false);
++  expect(saveControlHook(hook)).toBe(true);
++  expect(controlAvailable()).toBe(true);
++  expect(await controlSubscription(input)).toEqual({ ok: true });
++  expect(send).toHaveBeenCalledTimes(2);
++  expect(send).toHaveBeenLastCalledWith(
++    "http://127.0.0.1:1234" + hook,
++    expect.objectContaining({ method: "POST", redirect: "error", credentials: "omit" }),
++  );
++  expect(JSON.parse(String(send.mock.calls[1]?.[1].body))).toMatchObject(input);
++  expect(state.release).toHaveBeenCalledOnce();
++  expect(saveControlHook(null)).toBe(true);
++  expect(controlAvailable()).toBe(false);
++});
++
++it("refuses a remote endpoint or changed environment and never retries a lost POST", async () => {
++  const remote = setup("https://remote.example.org");
++  expect(saveControlHook(hook)).toBe(false);
++  expect((await controlSubscription(input)).ok).toBe(false);
++  expect(remote).not.toHaveBeenCalled();
++  const send = setup();
++  saveControlHook(hook);
++  send.mockResolvedValueOnce(Response.json({ environmentId: "other" }));
++  expect((await controlSubscription(input)).ok).toBe(false);
++  expect(send).toHaveBeenCalledTimes(1);
++  send
++    .mockResolvedValueOnce(Response.json({ environmentId: "local" }))
++    .mockRejectedValueOnce(new Error("lost"));
++  expect((await controlSubscription(input)).ok).toBe(false);
++  expect(send).toHaveBeenCalledTimes(3);
++  state.environment = "other";
++  expect(controlAvailable()).toBe(false);
++});
+diff --git a/apps/web/src/watching/controlBridge.ts b/apps/web/src/watching/controlBridge.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1a23dcb5bd91c41019d8b57b0ec58ed3f84c4ca4
+--- /dev/null
++++ b/apps/web/src/watching/controlBridge.ts
+@@ -0,0 +1,132 @@
++import { appAtomRegistry as registry } from "../rpc/atomRegistry";
++import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
++import { serverEnvironment } from "../state/server";
++
++const hookPattern = /^\/api\/hooks\/wf-subscription-control\.apply\/[\w-]+$/;
++const network = {
++  credentials: "omit",
++  redirect: "error",
++  cache: "no-store",
++  referrerPolicy: "no-referrer",
++} as const;
++
++function primary() {
++  if (window.location.protocol !== "t3code:" || window.location.hostname !== "app") return null;
++  const environmentId = registry.get(primaryEnvironmentIdAtom);
++  const base = window.desktopBridge
++    ?.getLocalEnvironmentBootstraps()
++    .find((entry) => entry.id === "primary")?.httpBaseUrl;
++  if (!base || !environmentId) return null;
++  const url = new URL(base);
++  if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
++    return null;
++  return { environmentId, origin: url.origin, key: "f8y.subscription-control.v1." + environmentId };
++}
++
++export function saveControlHook(path: string | null) {
++  try {
++    const host = primary();
++    if (!host) return false;
++    if (path === null) localStorage.removeItem(host.key);
++    else if (hookPattern.test(path.trim())) localStorage.setItem(host.key, path.trim());
++    else return false;
++    return true;
++  } catch {
++    return false;
++  }
++}
++
++function configured() {
++  const host = primary();
++  if (!host) return null;
++  const path = localStorage.getItem(host.key);
++  return path && hookPattern.test(path) ? { ...host, path } : null;
++}
++
++export function controlAvailable(): boolean {
++  try {
++    return configured() !== null;
++  } catch {
++    return false;
++  }
++}
++
++interface Request {
++  id: string;
++  action: "pause" | "resume" | "cancel";
++  expectedTarget: { harness: string; sessionId: string };
++  expectedRevision: string;
++}
++
++export async function controlSubscription(
++  input: Request,
++): Promise<{ ok: boolean; error?: string }> {
++  const lost = { ok: false, error: "unavailable" };
++  try {
++    const host = configured();
++    if (!host) return lost;
++    const { origin, environmentId, path } = host;
++    const descriptor = await fetch(origin + "/.well-known/t3/environment", {
++      ...network,
++      signal: AbortSignal.timeout(5000),
++    });
++    if (!descriptor.ok || (await descriptor.json())?.environmentId !== environmentId) return lost;
++    const current = configured();
++    if (
++      current?.environmentId !== environmentId ||
++      current.origin !== origin ||
++      current.path !== path
++    )
++      return lost;
++    // oxlint-disable-next-line effecttsgo/crypto-random-uuid -- Each user action has a fresh workflow idempotency key.
++    const requestId = crypto.randomUUID();
++    const response = await fetch(origin + path, {
++      ...network,
++      method: "POST",
++      body: JSON.stringify({ ...input, requestId, issuedAt: Date.now() }),
++      signal: AbortSignal.timeout(10000),
++    });
++    if (response.status !== 202) return lost;
++    const { runId } = await response.json();
++    if (typeof runId !== "string" || !runId) return lost;
++    const atom = serverEnvironment.workflowRun({ environmentId, input: { runId } });
++    const receipt = Promise.withResolvers<{ ok: boolean; error?: string }>();
++    const finish = receipt.resolve;
++    const release = registry.subscribe(
++      atom,
++      (state) => {
++        if (registry.get(primaryEnvironmentIdAtom) !== environmentId) return finish(lost);
++        if (state._tag !== "Success") return;
++        const { run } = state.value;
++        if (run.workflow !== "subscription-control" || run.runId !== runId || run.version !== 1)
++          return finish(lost);
++        if (run.status === "running" || run.status === "waiting") return;
++        const result = run.result;
++        if (
++          run.status !== "completed" ||
++          !result ||
++          typeof result !== "object" ||
++          !("requestId" in result) ||
++          result.requestId !== requestId
++        )
++          return finish(lost);
++        if ("ok" in result && result.ok === true) return finish({ ok: true });
++        finish(
++          "error" in result && typeof result.error === "string"
++            ? { ok: false, error: result.error }
++            : lost,
++        );
++      },
++      { immediate: true },
++    );
++    const timer = globalThis.setTimeout(() => finish(lost), 20000);
++    try {
++      return await receipt.promise;
++    } finally {
++      globalThis.clearTimeout(timer);
++      release();
++    }
++  } catch {
++    return lost;
++  }
++}
+diff --git a/apps/web/src/watching/settings.test.ts b/apps/web/src/watching/settings.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf43de5e12615ac8802ab4f0bbe67dfd50d95846
+--- /dev/null
++++ b/apps/web/src/watching/settings.test.ts
+@@ -0,0 +1,15 @@
++import { expect, it } from "vite-plus/test";
++import { isLocalClient, watchingConfig } from "./settings";
++
++it("rejects nonlocal clients and URLs, including authority and path tricks", () => {
++  expect(isLocalClient(new URL("https://remote.invalid"))).toBe(false);
++  expect(isLocalClient(new URL("t3code://app"))).toBe(true);
++  for (const url of [
++    "https://remote.invalid",
++    "http://127.0.0.1:82@remote.invalid",
++    "http://localhost:82/path",
++    "http://127.0.0.1:65536",
++  ]) {
++    expect(watchingConfig(url, "synthetic")).toBeNull();
++  }
++});
 diff --git a/apps/web/src/watching/settings.ts b/apps/web/src/watching/settings.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc9393f9d8f6
@@ -14313,213 +16471,371 @@ index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc93
 +    return false;
 +  }
 +}
-diff --git a/apps/web/src/watching/stream.test.ts b/apps/web/src/watching/stream.test.ts
+diff --git a/apps/web/src/watching/subscriptionFeed.test.ts b/apps/web/src/watching/subscriptionFeed.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1dc1d362d4269f43d7a9e0fb73f9336268f7cf0f
+index 0000000000000000000000000000000000000000..a58a722bdbbcafac2c6ef47dfd65eb21bfb7f2f8
 --- /dev/null
-+++ b/apps/web/src/watching/stream.test.ts
-@@ -0,0 +1,182 @@
-+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
++++ b/apps/web/src/watching/subscriptionFeed.test.ts
+@@ -0,0 +1,285 @@
 +import { expect, it, vi } from "vite-plus/test";
 +
-+import { isLocalClient, watchingConfig } from "./settings";
++import { watchingConfig } from "./settings";
 +import {
-+  subscriptionFrames,
-+  subscriptionStatus,
-+  watchingStore,
-+  type WatchingState,
-+} from "./stream";
++  frames,
++  maxTargets,
++  rowStatus,
++  scopeTargets,
++  sessionTarget,
++  subscriptionFeed,
++  workflowTarget,
++  type FeedState,
++  type SubscriptionRow,
++} from "./subscriptionFeed";
 +
-+const thread = {
-+  environmentId: EnvironmentId.make("local"),
-+  threadId: ThreadId.make("alpha&beta"),
-+};
-+const config = () => watchingConfig("http://127.0.0.1:8123/", "synthetic")!;
-+const row = {
-+  id: "sub_demo",
-+  connector: "sample",
-+  subject: "Café",
-+  expiresAt: "2030-01-01T00:00:00Z",
-+  state: { _tag: "Active" as const },
-+  wakeTarget: { harness: "t3", sessionId: thread.threadId },
-+};
++const config = () => watchingConfig("http://127.0.0.1:8123", "synthetic")!;
++const direct = sessionTarget("thread&one")!;
++const flow = workflowTarget("run_a", "sample-flow", "wake-run_a")!;
++const row = (patch: { [K in keyof SubscriptionRow]?: SubscriptionRow[K] | undefined } = {}) =>
++  ({
++    id: "sub_1",
++    connector: "sample",
++    subject: "Item 1",
++    expiresAt: "2030-01-01T00:00:00Z",
++    state: { _tag: "Active" },
++    wakeTarget: direct,
++    health: { status: "watching" },
++    revision: "r1",
++    actions: ["pause", "cancel"],
++    ...patch,
++  }) as SubscriptionRow;
++const marker = row({ id: "sub_m", revision: "m1" });
++const hasMarker = (state: FeedState) =>
++  state.kind === "ready" && state.rows.some((item) => item.id === "sub_m");
 +const frame = (...subscriptions: unknown[]) =>
-+  `event: subscriptions\r\ndata: ${JSON.stringify({ subscriptions })}\r\n\r\n`;
-+const bytes = (text: string) => new TextEncoder().encode(text);
++  `event: subscriptions\ndata: ${JSON.stringify({ subscriptions })}\n\n`;
++const health = (capabilities = ["subscriptions.read", "subscriptions.targets"]) =>
++  new Response(JSON.stringify({ api: 2, capabilities }), { status: 200 });
 +
-+it("reads fragmented UTF-8 and multiple events, ignoring heartbeats and unrelated targets", () => {
-+  const updates: WatchingState[] = [];
-+  const feed = subscriptionFrames(thread.threadId, (state) => updates.push(state));
-+  const packet = bytes(
-+    frame(
-+      { ...row, wakeTarget: undefined },
-+      { ...row, wakeTarget: { harness: "t3-workflow", sessionId: thread.threadId } },
-+      { ...row, wakeTarget: { harness: "t3", sessionId: thread.threadId + "x" } },
-+      row,
-+    ),
-+  );
-+  for (const byte of packet.slice(0, -1)) feed(Uint8Array.of(byte));
-+  expect(updates).toEqual([]);
-+  feed(bytes("\n: keep-alive\n\nevent: other\ndata: ignored\n\n" + frame().replaceAll("\r", "")));
-+  expect(updates).toEqual([{ kind: "list", rows: [row] }, { kind: "empty" }]);
-+});
++function routed(handler: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
++  const calls: { url: URL; init: RequestInit | undefined }[] = [];
++  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
++    const url = new URL(String(input));
++    calls.push({ url, init });
++    return handler(url, init);
++  });
++  return { spy, calls, [Symbol.dispose]: () => spy.mockRestore() };
++}
 +
-+it("keeps closed states and distinguishes announced and elapsed expiry", () => {
-+  const expiry = Date.parse(row.expiresAt);
-+  expect(subscriptionStatus(row, expiry - 1)).toBe("Active");
-+  expect(subscriptionStatus(row, expiry)).toBe("Expired");
-+  expect(subscriptionStatus({ ...row, state: { _tag: "Expired" } }, expiry - 1)).toBe("Expired");
-+  expect(subscriptionStatus({ ...row, state: { _tag: "Ended" } }, expiry)).toBe("Ended");
-+});
-+
-+it("rejects nonlocal clients and URLs, including authority and path tricks", () => {
-+  expect(isLocalClient(new URL("https://remote.invalid"))).toBe(false);
-+  expect(isLocalClient(new URL("t3code://app"))).toBe(true);
-+  for (const url of [
-+    "https://remote.invalid",
-+    "http://127.0.0.1:82@remote.invalid",
-+    "http://localhost:82/path",
-+    "http://127.0.0.1:65536",
-+  ]) {
-+    expect(watchingConfig(url, "synthetic")).toBeNull();
-+  }
-+});
-+
-+it("never connects for unconfigured or remote threads", () => {
-+  using fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error());
-+  for (const store of [
-+    watchingStore(thread, thread.environmentId, null),
-+    watchingStore(thread, "remote", config()),
-+  ]) {
-+    const stop = store.subscribe(vi.fn());
-+    expect(store.getSnapshot().kind).toBe("unconfigured");
-+    stop();
-+  }
-+  expect(fetch).not.toHaveBeenCalled();
-+});
-+
-+it.each([401, 403])("backs off after network failure and EOF, then stops on %i", async (status) => {
-+  vi.useFakeTimers();
-+  using fetch = vi
-+    .spyOn(globalThis, "fetch")
-+    .mockRejectedValueOnce(new Error())
-+    .mockResolvedValueOnce(new Response(""))
-+    .mockResolvedValueOnce(new Response(null, { status }));
-+  const store = watchingStore(thread, thread.environmentId, config());
-+  const stop = store.subscribe(vi.fn());
-+  try {
-+    await vi.advanceTimersByTimeAsync(0);
-+    expect(store.getSnapshot().kind).toBe("offline");
-+    await vi.advanceTimersByTimeAsync(2999);
-+    expect(fetch).toHaveBeenCalledTimes(2);
-+    await vi.advanceTimersByTimeAsync(1);
-+    expect(store.getSnapshot().kind).toBe("rejected");
-+    await vi.runOnlyPendingTimersAsync();
-+    expect(fetch).toHaveBeenCalledTimes(3);
-+  } finally {
-+    stop();
-+    vi.useRealTimers();
-+  }
-+});
-+
-+it("sends the credential only in a header and drops the old session on switch", async () => {
-+  const saved = config();
-+  const stream = new ReadableStream<Uint8Array>({
++function streamOf() {
++  let push!: (text: string) => void;
++  let end!: () => void;
++  const body = new ReadableStream<Uint8Array>({
 +    start(controller) {
-+      controller.enqueue(bytes(frame(row)));
++      push = (text) => controller.enqueue(new TextEncoder().encode(text));
++      end = () => controller.close();
 +    },
 +  });
-+  using fetch = vi
-+    .spyOn(globalThis, "fetch")
-+    .mockResolvedValueOnce(new Response(stream))
-+    .mockResolvedValueOnce(new Response(null, { status: 401 }));
-+  const first = watchingStore(thread, thread.environmentId, saved);
-+  const loaded = Promise.withResolvers<void>();
-+  const stop = first.subscribe(loaded.resolve);
-+  await loaded.promise;
-+  expect(first.getSnapshot().kind).toBe("list");
-+  const [url, options] = fetch.mock.calls[0]!;
-+  expect(String(url)).toBe(
-+    "http://127.0.0.1:8123/v1/subscriptions/stream?harness=t3&session=alpha%26beta",
-+  );
-+  expect(new Headers(options?.headers).get("Authorization") === `Bearer ${saved.token}`).toBe(true);
-+  expect(options?.redirect).toBe("error");
-+  expect(options?.credentials).toBe("omit");
-+  stop();
-+  expect(options?.signal?.aborted).toBe(true);
-+  expect(first.getSnapshot().kind).toBe("connecting");
-+  const next = watchingStore(
-+    { ...thread, threadId: ThreadId.make("gamma") },
-+    thread.environmentId,
-+    saved,
-+  );
-+  const close = next.subscribe(vi.fn());
-+  expect(next.getSnapshot().kind).toBe("connecting");
-+  expect(String(fetch.mock.calls[1]![0])).toContain("session=gamma");
-+  close();
++  return { body, push: (text: string) => push(text), end: () => end() };
++}
++
++async function until(feed: { getSnapshot: () => FeedState }, check: (state: FeedState) => boolean) {
++  await vi.waitFor(() => expect(check(feed.getSnapshot())).toBe(true));
++  return feed.getSnapshot();
++}
++
++it("validates workflow targets with the daemon's tuple pattern", () => {
++  expect(workflowTarget("run_a", "flow", "wake-run_a")).toEqual({
++    harness: "t3-workflow",
++    sessionId: "run_a/flow/wake-run_a",
++  });
++  for (const bad of [
++    ["", "flow", "c"],
++    ["run", "fl/ow", "c"],
++    ["run", "flow", ""],
++    ["-run", "flow", "c"],
++    ["run", "flow", "c h"],
++  ] as const) {
++    expect(workflowTarget(bad[0], bad[1], bad[2])).toBeNull();
++  }
++  expect(sessionTarget("")).toBeNull();
 +});
 +
-+it("keeps the last snapshot through one dropped stream and reports Offline only once", async () => {
++it("joins fragmented frames and ignores keep-alives and other events", () => {
++  const seen: string[] = [];
++  const feed = frames((json) => seen.push(json));
++  const text = `: keep-alive\n\nevent: other\ndata: x\n\n${frame(row())}`;
++  for (const char of new TextEncoder().encode(text)) feed(Uint8Array.of(char));
++  expect(seen).toHaveLength(1);
++  expect(JSON.parse(seen[0]!).subscriptions[0].id).toBe("sub_1");
++});
++
++it("shows green only for a live v2 watching row before expiry", () => {
++  const now = Date.parse("2029-01-01T00:00:00Z");
++  expect(rowStatus(row(), now, false)).toBe("watching");
++  expect(rowStatus(row(), now, true)).toBe("reconnecting");
++  expect(rowStatus(row(), Date.parse("2030-01-01T00:00:00Z"), false)).toBe("expired");
++  expect(rowStatus(row({ health: undefined }), now, false)).toBe("active");
++  expect(rowStatus(row({ health: { status: "failing" } }), now, false)).toBe("reconnecting");
++  expect(rowStatus(row({ health: { status: "suspended" } }), now, false)).toBe("suspended");
++  expect(
++    rowStatus(row({ state: { _tag: "Paused" }, health: { status: "paused" } }), now, false),
++  ).toBe("paused");
++  expect(rowStatus(row({ state: { _tag: "Cancelled" } }), now, false)).toBe("closed");
++  expect(rowStatus(row({ state: { _tag: "Ended" } }), now, false)).toBe("closed");
++  expect(rowStatus(row({ settling: true }), now, false)).toBe("updating");
++  for (const expiresAt of ["", "not a date", "2030-13-45T99:00:00Z"]) {
++    expect(rowStatus(row({ expiresAt }), now, false)).toBe("active");
++  }
++});
++
++it("keeps the direct session within the target limit ahead of workflow targets", () => {
++  const flows = Array.from({ length: maxTargets + 5 }, (_, i) =>
++    workflowTarget(`run_${i}`, "sample-flow", `wake-run_${i}`)!,
++  );
++  const scoped = scopeTargets([...flows, direct, direct]);
++  expect(scoped).toHaveLength(maxTargets);
++  expect(scoped[0]).toEqual(direct);
++  expect(scoped.slice(1)).toEqual(flows.slice(0, maxTargets - 1));
++});
++
++it("multiplexes exact targets in one shared v2 stream and keeps only exact matches", async () => {
++  const stream = streamOf();
++  using net = routed((url) =>
++    url.pathname === "/v1/health" ? health() : new Response(stream.body),
++  );
++  const a = subscriptionFeed(config(), [flow, direct, direct]);
++  const b = subscriptionFeed(config(), [direct, flow]);
++  const stopA = a.subscribe(() => {});
++  const stopB = b.subscribe(() => {});
++  await vi.waitFor(() => expect(net.calls).toHaveLength(2));
++  const streamUrl = net.calls[1]!.url;
++  expect(streamUrl.pathname).toBe("/v1/subscriptions/stream");
++  expect(streamUrl.searchParams.getAll("target")).toEqual([
++    "t3-workflow:run_a/sample-flow/wake-run_a",
++    "t3:thread&one",
++  ]);
++  const init = net.calls[1]!.init!;
++  expect(new Headers(init.headers).get("Authorization")).toBe("Bearer synthetic");
++  expect(init.credentials).toBe("omit");
++  expect(init.redirect).toBe("error");
++  expect(streamUrl.search).not.toContain("synthetic");
++  stream.push(
++    frame(
++      row(),
++      row({ id: "sub_2", wakeTarget: flow }),
++      row({ id: "sub_1" }),
++      row({ id: "other", wakeTarget: { harness: "t3", sessionId: "thread&one-x" } }),
++      row({ id: "pull", wakeTarget: undefined }),
++    ),
++  );
++  const state = await until(a, (s) => s.kind === "ready");
++  expect(state.kind === "ready" && state.rows.map((r) => r.id)).toEqual(["sub_1", "sub_2"]);
++  expect(b.getSnapshot()).toBe(state);
++  stopA();
++  expect(net.calls[1]!.init!.signal!.aborted).toBe(false);
++  stopB();
++  expect(net.calls[1]!.init!.signal!.aborted).toBe(true);
++});
++
++it("falls back to the v1 session form without workflow targets or controls", async () => {
++  using net = routed((url) =>
++    url.pathname === "/v1/health"
++      ? new Response('{"error":"not_found"}', { status: 404 })
++      : new Response(frame(row({ health: undefined, revision: undefined, actions: undefined }))),
++  );
++  const feed = subscriptionFeed(config(), [direct, flow]);
++  const stop = feed.subscribe(() => {});
++  const state = await until(feed, (s) => s.kind === "ready");
++  expect(Object.fromEntries(net.calls[1]!.url.searchParams)).toEqual({
++    harness: "t3",
++    session: "thread&one",
++  });
++  expect(state).toMatchObject({ api: 1, control: false, targets: ["t3:thread&one"] });
++  stop();
++});
++
++it("reports rejected credentials without opening the stream", async () => {
++  using net = routed(() => new Response(null, { status: 401 }));
++  const feed = subscriptionFeed(config(), [direct]);
++  const stop = feed.subscribe(() => {});
++  await until(feed, (s) => s.kind === "rejected");
++  expect(net.calls).toHaveLength(1);
++  stop();
++});
++
++it("never connects without a config or targets", () => {
++  using net = routed(() => new Response(null));
++  for (const feed of [subscriptionFeed(null, [direct]), subscriptionFeed(config(), [])]) {
++    const stop = feed.subscribe(() => {});
++    expect(feed.getSnapshot().kind).toBe("unconfigured");
++    stop();
++  }
++  expect(net.calls).toHaveLength(0);
++});
++
++it("marks a dropped stream stale, then offline when the reconnect fails", async () => {
 +  vi.useFakeTimers();
-+  using fetch = vi
-+    .spyOn(globalThis, "fetch")
-+    .mockResolvedValueOnce(new Response(frame(row)))
-+    .mockRejectedValue(new Error());
-+  const notify = vi.fn();
-+  const store = watchingStore(thread, thread.environmentId, config());
-+  const stop = store.subscribe(notify);
++  let streams = 0;
++  using _net = routed((url) => {
++    if (url.pathname === "/v1/health") return health();
++    streams += 1;
++    if (streams === 1) return new Response(frame(row()));
++    throw new TypeError("Failed to fetch");
++  });
++  const feed = subscriptionFeed(config(), [direct]);
++  const stop = feed.subscribe(() => {});
 +  try {
 +    await vi.advanceTimersByTimeAsync(0);
-+    expect(store.getSnapshot()).toEqual({ kind: "list", rows: [row] });
-+    expect(notify).toHaveBeenCalledTimes(1);
++    expect(feed.getSnapshot()).toMatchObject({ kind: "ready", stale: true });
++    const stale = feed.getSnapshot();
++    expect(stale.kind === "ready" && rowStatus(stale.rows[0]!, 0, stale.stale)).toBe(
++      "reconnecting",
++    );
 +    await vi.advanceTimersByTimeAsync(1000);
-+    expect(fetch).toHaveBeenCalledTimes(2);
-+    expect(store.getSnapshot().kind).toBe("offline");
-+    await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
-+    expect(fetch).toHaveBeenCalledTimes(5);
-+    expect(notify).toHaveBeenCalledTimes(2);
++    expect(feed.getSnapshot().kind).toBe("offline");
 +  } finally {
 +    stop();
 +    vi.useRealTimers();
 +  }
 +});
 +
-+it("recovers an empty snapshot after a dropped stream without showing Offline", async () => {
-+  vi.useFakeTimers();
-+  using _fetch = vi
-+    .spyOn(globalThis, "fetch")
-+    .mockResolvedValueOnce(new Response(frame()))
-+    .mockResolvedValueOnce(new Response(frame(row)));
-+  const seen: string[] = [];
-+  const store = watchingStore(thread, thread.environmentId, config());
-+  const stop = store.subscribe(() => seen.push(store.getSnapshot().kind));
-+  try {
-+    await vi.advanceTimersByTimeAsync(1000);
-+    expect(seen).toEqual(["empty", "list"]);
-+  } finally {
-+    stop();
-+    vi.useRealTimers();
-+  }
++it("keeps a superseded revision from reinstating a cancelled row", async () => {
++  const stream = streamOf();
++  let listed: unknown[] = [row()];
++  using net = routed((url) =>
++    url.pathname === "/v1/health"
++      ? health(["subscriptions.targets", "subscriptions.control"])
++      : url.pathname === "/v1/subscriptions"
++        ? new Response(JSON.stringify({ subscriptions: listed }))
++        : new Response(stream.body),
++  );
++  const feed = subscriptionFeed(config(), [direct]);
++  const stop = feed.subscribe(() => {});
++  stream.push(frame(row()));
++  expect(await until(feed, (s) => s.kind === "ready")).toMatchObject({ control: true });
++  feed.supersede("sub_1", "r1");
++  expect(feed.getSnapshot()).toMatchObject({ rows: [{ id: "sub_1", settling: true }] });
++  // A late frame from before the control still shows the old revision.
++  stream.push(frame(row()));
++  await until(feed, (s) => s.kind === "ready" && s.rows[0]?.settling === true);
++  listed = [];
++  expect(await feed.refresh()).toBe(true);
++  const refresh = net.calls.at(-1)!;
++  expect(refresh.url.pathname).toBe("/v1/subscriptions");
++  expect(refresh.url.searchParams.getAll("target")).toEqual(["t3:thread&one"]);
++  expect(feed.getSnapshot()).toMatchObject({ rows: [] });
++  // The marker row shows the late frame has been read.
++  stream.push(frame(row(), marker));
++  await until(feed, hasMarker);
++  expect(feed.getSnapshot()).toMatchObject({ rows: [{ id: "sub_m" }] });
++  stop();
 +});
-diff --git a/apps/web/src/watching/stream.ts b/apps/web/src/watching/stream.ts
++
++it("replaces a superseded row with the newer one and clears an unchanged revision", async () => {
++  const stream = streamOf();
++  let listed: unknown[] = [row()];
++  using _net = routed((url) =>
++    url.pathname === "/v1/health"
++      ? health()
++      : url.pathname === "/v1/subscriptions"
++        ? new Response(JSON.stringify({ subscriptions: listed }))
++        : new Response(stream.body),
++  );
++  const feed = subscriptionFeed(config(), [direct]);
++  const stop = feed.subscribe(() => {});
++  stream.push(frame(row()));
++  await until(feed, (s) => s.kind === "ready");
++  feed.supersede("sub_1", "r1");
++  // The authoritative read after the control shows no change, so the row settles as it is.
++  await feed.refresh();
++  expect(feed.getSnapshot()).toMatchObject({ rows: [{ revision: "r1" }] });
++  expect(feed.getSnapshot().kind === "ready" && feed.getSnapshot()).not.toMatchObject({
++    rows: [{ settling: true }],
++  });
++  feed.supersede("sub_1", "r1");
++  const paused = row({ revision: "r2", state: { _tag: "Paused" }, health: { status: "paused" } });
++  stream.push(frame(paused));
++  await until(feed, (s) => s.kind === "ready" && s.rows[0]?.revision === "r2");
++  stream.push(frame(row(), marker));
++  await until(feed, hasMarker);
++  expect(feed.getSnapshot()).toMatchObject({ rows: [{ revision: "r2" }, { id: "sub_m" }] });
++  listed = [paused];
++  stop();
++});
+diff --git a/apps/web/src/watching/subscriptionFeed.ts b/apps/web/src/watching/subscriptionFeed.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5aacff5c4620a041ab6e18ac7ec30814ffe25eeb
+index 0000000000000000000000000000000000000000..ff9b358cafd21b97c586d6924a8190fc88e425b8
 --- /dev/null
-+++ b/apps/web/src/watching/stream.ts
-@@ -0,0 +1,150 @@
++++ b/apps/web/src/watching/subscriptionFeed.ts
+@@ -0,0 +1,428 @@
 +import * as Schema from "effect/Schema";
-+import type { ScopedThreadRef } from "@t3tools/contracts";
 +
 +import type { WatchingConfig } from "./settings";
 +
-+const Subscription = Schema.Struct({
++export interface WatchTarget {
++  readonly harness: string;
++  readonly sessionId: string;
++}
++
++const sessionPattern = /^[A-Za-z0-9._:@][A-Za-z0-9._:@-]{0,199}$/;
++const workflowPattern =
++  /^[A-Za-z0-9._:@][A-Za-z0-9._:@-]{0,199}\/[A-Za-z0-9._-]{1,200}\/[A-Za-z0-9._:@-]{1,200}$/;
++
++export const maxTargets = 32;
++
++export function sessionTarget(threadId: string): WatchTarget | null {
++  return threadId.trim() === "" ? null : { harness: "t3", sessionId: threadId };
++}
++
++export function workflowTarget(
++  runId: string,
++  workflow: string,
++  channel: string,
++): WatchTarget | null {
++  const sessionId = `${runId}/${workflow}/${channel}`;
++  return workflowPattern.test(sessionId) && sessionPattern.test(runId)
++    ? { harness: "t3-workflow", sessionId }
++    : null;
++}
++
++export const targetKey = (target: WatchTarget) => `${target.harness}:${target.sessionId}`;
++
++/** Deduplicated targets within the daemon's limit; session targets always come before workflow ones. */
++export function scopeTargets(targets: readonly WatchTarget[]): readonly WatchTarget[] {
++  const unique = Array.from(new Map(targets.map((t) => [targetKey(t), t])).values());
++  return [
++    ...unique.filter((target) => target.harness !== "t3-workflow"),
++    ...unique.filter((target) => target.harness === "t3-workflow"),
++  ].slice(0, maxTargets);
++}
++
++const Health = Schema.Struct({
++  status: Schema.Literals([
++    "watching",
++    "failing",
++    "suspended",
++    "paused",
++    "expired",
++    "ended",
++    "cancelled",
++  ]),
++  by: Schema.optionalKey(Schema.String),
++  reason: Schema.optionalKey(Schema.String),
++  category: Schema.optionalKey(Schema.String),
++  since: Schema.optionalKey(Schema.String),
++});
++
++const Action = Schema.Literals(["pause", "resume", "cancel"]);
++export type SubscriptionAction = typeof Action.Type;
++const isAction = Schema.is(Action);
++
++const Row = Schema.Struct({
 +  id: Schema.String,
 +  connector: Schema.String,
 +  subject: Schema.String,
 +  label: Schema.optionalKey(Schema.String),
 +  intent: Schema.optionalKey(Schema.String),
 +  displayName: Schema.optionalKey(Schema.String),
-+  eventTypes: Schema.optionalKey(Schema.Array(Schema.String)),
 +  icon: Schema.optionalKey(
 +    Schema.Struct({
 +      mediaType: Schema.Literals(["image/png", "image/svg+xml"]),
@@ -14534,128 +16850,351 @@ index 0000000000000000000000000000000000000000..5aacff5c4620a041ab6e18ac7ec30814
 +  wakeTarget: Schema.optionalKey(
 +    Schema.Struct({ harness: Schema.String, sessionId: Schema.String }),
 +  ),
++  health: Schema.optionalKey(Health),
++  revision: Schema.optionalKey(Schema.String),
++  actions: Schema.optionalKey(Schema.Array(Schema.String)),
 +});
-+export type Subscription = typeof Subscription.Type;
-+const decode = Schema.decodeUnknownSync(
-+  Schema.fromJsonString(
-+    Schema.Struct({
-+      subscriptions: Schema.Array(Subscription),
-+    }),
-+  ),
++export type SubscriptionRow = typeof Row.Type & {
++  /** A control changed this revision; the row waits for a newer one. */
++  readonly settling?: boolean;
++};
++
++const decodeList = Schema.decodeUnknownSync(
++  Schema.fromJsonString(Schema.Struct({ subscriptions: Schema.Array(Row) })),
++);
++const decodeHealth = Schema.decodeUnknownOption(
++  Schema.Struct({ api: Schema.Number, capabilities: Schema.Array(Schema.String) }),
 +);
 +
-+const expired = "Expired" as const;
-+
-+export function subscriptionStatus(row: Subscription, now: number) {
-+  const status = row.state._tag;
-+  return (status === "Active" || status === "Paused") && Date.parse(row.expiresAt) <= now
-+    ? expired
-+    : status;
++export function rowActions(row: SubscriptionRow): readonly SubscriptionAction[] {
++  return (row.actions ?? []).filter((action): action is SubscriptionAction => isAction(action));
 +}
 +
-+export type WatchingState =
-+  | { kind: "unconfigured" | "connecting" | "offline" | "rejected" | "empty" }
-+  | { kind: "list"; rows: readonly Subscription[] };
++export type FeedState =
++  | { readonly kind: "unconfigured" | "connecting" | "offline" | "rejected" }
++  | {
++      readonly kind: "ready";
++      readonly api: 1 | 2;
++      readonly control: boolean;
++      /** Workflow targets are only readable with API v2. */
++      readonly targets: readonly string[];
++      readonly rows: readonly SubscriptionRow[];
++      /** The stream dropped and is reconnecting; the snapshot is no longer live. */
++      readonly stale: boolean;
++    };
 +
-+export function subscriptionFrames(session: string, emit: (state: WatchingState) => void) {
++const unconfigured: FeedState = { kind: "unconfigured" };
++const connecting: FeedState = { kind: "connecting" };
++
++export function frames(emit: (json: string) => void) {
 +  const decoder = new TextDecoder();
 +  let pending = "";
 +  return (chunk: Uint8Array) => {
-+    const frames = (pending + decoder.decode(chunk, { stream: true })).split(/\r?\n\r?\n/);
-+    pending = frames.pop() ?? "";
-+    for (const frame of frames) {
-+      const lines = frame.split(/\r?\n/);
++    const parts = (pending + decoder.decode(chunk, { stream: true })).split(/\r?\n\r?\n/);
++    pending = parts.pop() ?? "";
++    for (const part of parts) {
++      const lines = part.split(/\r?\n/);
 +      if (!lines.some((line) => /^event: ?subscriptions$/.test(line))) continue;
-+      const data = lines
-+        .filter((line) => line.startsWith("data:"))
-+        .map((line) => line.slice(5))
-+        .join("\n");
-+      const rows = decode(data).subscriptions.filter(
-+        ({ wakeTarget }) => wakeTarget?.harness === "t3" && wakeTarget.sessionId === session,
++      emit(
++        lines
++          .filter((line) => line.startsWith("data:"))
++          .map((line) => line.slice(5).replace(/^ /, ""))
++          .join("\n"),
 +      );
-+      emit(rows.length === 0 ? { kind: "empty" } : { kind: "list", rows });
 +    }
 +  };
 +}
 +
-+export function watchingStore(
-+  thread: ScopedThreadRef,
-+  localEnvironmentId: string | null,
++const network = {
++  credentials: "omit",
++  redirect: "error",
++  referrerPolicy: "no-referrer",
++  cache: "no-store",
++} as const;
++
++interface Entry {
++  state: FeedState;
++  refs: number;
++  listeners: Set<() => void>;
++  stop: () => void;
++  refresh: () => Promise<boolean>;
++  supersede: (id: string, revision: string) => void;
++}
++
++const entries = new Map<string, Entry>();
++// Handles are stateless, so one per key keeps `subscribe` stable across renders.
++const handles = new Map<string, Feed>();
++const handleLimit = 64;
++const idle: Feed = {
++  subscribe: () => () => {},
++  getSnapshot: () => unconfigured,
++  refresh: async () => false,
++  supersede: () => {},
++};
++
++export interface Feed {
++  readonly subscribe: (notify: () => void) => () => void;
++  readonly getSnapshot: () => FeedState;
++  /** Re-reads the list; resolves whether it got an authoritative answer. */
++  readonly refresh: () => Promise<boolean>;
++  /** Marks a revision a control replaced so a late frame cannot reinstate it. */
++  readonly supersede: (id: string, revision: string) => void;
++}
++
++/**
++ * One connection per daemon config and exact target set, shared by every caller.
++ * The connection closes when the last subscriber leaves, so a thread switch or a token
++ * change drops the old stream.
++ */
++export function subscriptionFeed(
 +  config: WatchingConfig | null,
-+) {
-+  const enabled = thread.environmentId === localEnvironmentId && config !== null;
-+  const initial: WatchingState = { kind: enabled ? "connecting" : "unconfigured" };
-+  let state: WatchingState = initial;
++  targets: readonly WatchTarget[],
++): Feed {
++  const scoped = scopeTargets(targets).toSorted((a, b) => targetKey(a).localeCompare(targetKey(b)));
++  if (config === null || scoped.length === 0) return idle;
++  const key = JSON.stringify([config.baseUrl, config.token, scoped.map(targetKey)]);
++  const cached = handles.get(key);
++  if (cached) return cached;
++  const handle = feedHandle(key, config, scoped);
++  if (handles.size >= handleLimit) handles.delete(handles.keys().next().value!);
++  handles.set(key, handle);
++  return handle;
++}
++
++function feedHandle(key: string, config: WatchingConfig, scoped: readonly WatchTarget[]): Feed {
 +  return {
-+    getSnapshot: (): WatchingState => state,
-+    subscribe(notify: () => void) {
-+      if (!enabled) return () => {};
-+      const controller = new AbortController();
-+      const { signal } = controller;
-+      const query = new URLSearchParams({ harness: "t3", session: thread.threadId });
-+      const url = `${config.baseUrl}/v1/subscriptions/stream?${query}`;
-+      let delay = 1000;
-+      let retry: ReturnType<typeof setTimeout> | undefined;
-+      // A single drop after a good snapshot keeps it; only a failed reconnect shows Offline.
-+      let graced = false;
-+      const update = (next: WatchingState) => {
-+        if (signal.aborted) return;
-+        state = next;
-+        notify();
-+      };
-+      const connect = async () => {
-+        try {
-+          const response = await fetch(url, {
-+            signal,
-+            headers: { Authorization: `Bearer ${config.token}`, Accept: "text/event-stream" },
-+            credentials: "omit",
-+            redirect: "error",
-+            referrerPolicy: "no-referrer",
-+            cache: "no-store",
-+          });
-+          if (response.status === 401 || response.status === 403) {
-+            update({ kind: "rejected" });
-+            return;
-+          }
-+          if (response.ok && response.body) {
-+            const feed = subscriptionFrames(thread.threadId, (next) => {
-+              delay = 1000;
-+              graced = false;
-+              update(next);
-+            });
-+            const reader = response.body.getReader();
-+            try {
-+              while (!signal.aborted) {
-+                const chunk = await reader.read();
-+                if (chunk.done) break;
-+                feed(chunk.value);
-+              }
-+            } finally {
-+              await reader.cancel().catch(() => {});
-+            }
-+          }
-+        } catch {
-+          // A network failure and EOF both need a fresh snapshot.
-+        }
-+        if (signal.aborted) return;
-+        const good = state.kind === "list" || state.kind === "empty";
-+        if (good && !graced) {
-+          graced = true;
-+          retry = setTimeout(() => void connect(), 1000);
-+          return;
-+        }
-+        if (state.kind !== "offline") update({ kind: "offline" });
-+        retry = setTimeout(() => void connect(), delay);
-+        delay = Math.min(delay * 2, 30000);
-+      };
-+      void connect();
++    subscribe(notify) {
++      let entry = entries.get(key);
++      if (!entry) {
++        entry = open(config, scoped);
++        entries.set(key, entry);
++      }
++      const current = entry;
++      current.refs += 1;
++      current.listeners.add(notify);
 +      return () => {
-+        controller.abort();
-+        clearTimeout(retry);
-+        state = initial;
++        current.listeners.delete(notify);
++        current.refs -= 1;
++        if (current.refs === 0) {
++          current.stop();
++          if (entries.get(key) === current) entries.delete(key);
++        }
 +      };
 +    },
++    getSnapshot: () => entries.get(key)?.state ?? connecting,
++    refresh: () => entries.get(key)?.refresh() ?? Promise.resolve(false),
++    supersede: (id, revision) => entries.get(key)?.supersede(id, revision),
 +  };
++}
++
++function open(config: WatchingConfig, targets: readonly WatchTarget[]): Entry {
++  const controller = new AbortController();
++  const { signal } = controller;
++  const headers = { Authorization: `Bearer ${config.token}` };
++  const wanted = new Set(targets.map(targetKey));
++  // Revisions a control replaced, and the newest row seen after them (null: gone).
++  const superseded = new Map<string, Set<string>>();
++  const latest = new Map<string, SubscriptionRow | null>();
++  let api: 1 | 2 | undefined;
++  let control = false;
++  let delay = 1000;
++  let retry: ReturnType<typeof setTimeout> | undefined;
++  let graced = false;
++
++  const entry: Entry = {
++    state: connecting,
++    refs: 0,
++    listeners: new Set(),
++    stop() {
++      controller.abort();
++      clearTimeout(retry);
++    },
++    refresh,
++    supersede(id, revision) {
++      const set = superseded.get(id) ?? new Set();
++      set.add(revision);
++      superseded.set(id, set);
++      latest.delete(id);
++      if (entry.state.kind === "ready") {
++        update({ ...entry.state, rows: entry.state.rows.flatMap(guard) });
++      }
++    },
++  };
++
++  function update(next: FeedState) {
++    if (signal.aborted) return;
++    entry.state = next;
++    for (const notify of entry.listeners) notify();
++  }
++
++  function readable() {
++    return api === 2 ? targets : targets.filter((target) => target.harness === "t3");
++  }
++
++  function query() {
++    const scoped = readable();
++    if (api === 2) {
++      const params = new URLSearchParams();
++      for (const target of scoped) params.append("target", targetKey(target));
++      return params;
++    }
++    return new URLSearchParams({ harness: "t3", session: scoped[0]!.sessionId });
++  }
++
++  function guard(row: SubscriptionRow): SubscriptionRow[] {
++    const old = superseded.get(row.id);
++    if (!old || row.revision === undefined || !old.has(row.revision)) return [row];
++    const newer = latest.get(row.id);
++    if (newer === undefined) return [{ ...row, settling: true }];
++    return newer === null ? [] : [newer];
++  }
++
++  function apply(json: string, authoritative: boolean) {
++    const listed = decodeList(json).subscriptions;
++    const seen = new Set<string>();
++    const rows: SubscriptionRow[] = [];
++    for (const row of listed) {
++      const target = row.wakeTarget;
++      if (!target || !wanted.has(targetKey(target)) || seen.has(row.id)) continue;
++      seen.add(row.id);
++      const old = superseded.get(row.id);
++      if (old && row.revision !== undefined) {
++        if (!old.has(row.revision)) latest.set(row.id, row);
++        else if (authoritative) {
++          // Read after the control finished: the revision really did not change.
++          old.delete(row.revision);
++          latest.delete(row.id);
++        }
++      }
++      rows.push(row);
++    }
++    if (authoritative) {
++      for (const id of superseded.keys()) if (!seen.has(id)) latest.set(id, null);
++    }
++    const guarded = rows.flatMap(guard);
++    update({
++      kind: "ready",
++      api: api ?? 1,
++      control,
++      targets: readable().map(targetKey),
++      rows: guarded,
++      stale: false,
++    });
++  }
++
++  async function probe() {
++    const response = await fetch(`${config.baseUrl}/v1/health`, { ...network, signal, headers });
++    if (response.status === 401 || response.status === 403) return "rejected" as const;
++    if (response.status === 404) {
++      api = 1;
++      control = false;
++      return "ok" as const;
++    }
++    if (!response.ok) throw new Error("health");
++    const health = decodeHealth(await response.json());
++    if (health._tag === "None") throw new Error("health");
++    api =
++      health.value.api >= 2 && health.value.capabilities.includes("subscriptions.targets") ? 2 : 1;
++    control = api === 2 && health.value.capabilities.includes("subscriptions.control");
++    return "ok" as const;
++  }
++
++  async function refresh() {
++    if (signal.aborted || api === undefined || readable().length === 0) return false;
++    try {
++      const response = await fetch(`${config.baseUrl}/v1/subscriptions?${query()}`, {
++        ...network,
++        signal,
++        headers: { ...headers, Accept: "application/json" },
++      });
++      if (!response.ok) return false;
++      apply(await response.text(), true);
++      return true;
++    } catch {
++      return false;
++    }
++  }
++
++  async function connect() {
++    try {
++      if ((await probe()) === "rejected") {
++        update({ kind: "rejected" });
++        return;
++      }
++      if (readable().length === 0) {
++        update({ kind: "ready", api: api ?? 1, control, targets: [], rows: [], stale: false });
++        return;
++      }
++      const response = await fetch(`${config.baseUrl}/v1/subscriptions/stream?${query()}`, {
++        ...network,
++        signal,
++        headers: { ...headers, Accept: "text/event-stream" },
++      });
++      if (response.status === 401 || response.status === 403) {
++        update({ kind: "rejected" });
++        return;
++      }
++      if (response.ok && response.body) {
++        const feed = frames((json) => {
++          delay = 1000;
++          graced = false;
++          apply(json, false);
++        });
++        const reader = response.body.getReader();
++        try {
++          while (!signal.aborted) {
++            const chunk = await reader.read();
++            if (chunk.done) break;
++            feed(chunk.value);
++          }
++        } finally {
++          await reader.cancel().catch(() => {});
++        }
++      }
++    } catch {
++      // A network failure, a bad frame and EOF all need a fresh snapshot.
++    }
++    if (signal.aborted) return;
++    if (entry.state.kind === "ready" && !graced) {
++      graced = true;
++      update({ ...entry.state, stale: true });
++      retry = setTimeout(() => void connect(), 1000);
++      return;
++    }
++    if (entry.state.kind !== "offline") update({ kind: "offline" });
++    retry = setTimeout(() => void connect(), delay);
++    delay = Math.min(delay * 2, 30000);
++  }
++
++  void connect();
++  return entry;
++}
++
++export type RowStatus =
++  | "watching"
++  | "active"
++  | "reconnecting"
++  | "suspended"
++  | "paused"
++  | "expired"
++  | "updating"
++  | "closed";
++
++/** Only a live v2 row the daemon reports as watching, before its expiry, is healthy. */
++export function rowStatus(row: SubscriptionRow, now: number, stale: boolean): RowStatus {
++  const tag = row.state._tag;
++  if (tag === "Ended" || tag === "Cancelled") return "closed";
++  if (row.health?.status === "ended" || row.health?.status === "cancelled") return "closed";
++  if (row.settling) return "updating";
++  if (tag === "Expired" || row.health?.status === "expired") return "expired";
++  const expiry = Date.parse(row.expiresAt);
++  if (expiry <= now) return "expired";
++  if (tag === "Paused" || row.health?.status === "paused") return "paused";
++  if (row.health === undefined) return stale ? "reconnecting" : "active";
++  if (row.health.status === "suspended") return "suspended";
++  if (row.health.status === "failing" || stale) return "reconnecting";
++  // An unreadable expiry cannot prove the watch is still current.
++  return row.health.status === "watching" && Number.isFinite(expiry) ? "watching" : "active";
 +}
 diff --git a/docs/internals/workflow-questions/fixtures.json b/docs/internals/workflow-questions/fixtures.json
 new file mode 100644

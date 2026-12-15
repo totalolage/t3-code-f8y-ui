@@ -8,9 +8,9 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 ## Thread details
 
-**Workflow** shows active runs tagged exactly `owner:<threadId>` on this thread’s environment. Open a row for run details. Enable Workflows in Settings → Labs on that environment.
+**Workflow** links to the run that created the conversation and active runs with a matching owner tag or thread subject in the same environment. The timeline keeps five recent steps and active work visible. Expand the status stack for earlier entries or open the run title for the complete journal. A child layer can implement `threadWorkflowAdapter.ts` to group confirmed outcomes, mark unresolved steps and bind monitor runs to exact watch targets. Only enable workflow controls for versions that preserve manual pauses and cancellations. Enable Workflows in Settings → Labs on that environment.
 
-**Watching** is optional and requires an Exangelos build with the read-only local API. Set `exangelos settings set localApiPort=8123`, restart the daemon, then run `exangelos settings local-api`. In Settings → Labs → Watching, paste the loopback URL and token, then save. Only local threads connect. Disconnect removes the saved configuration.
+**Subscriptions** is optional and requires an Exangelos build with the read-only local API. Set `exangelos settings set localApiPort=8123`, restart the daemon, then run `exangelos settings local-api`. In Settings → Labs → Subscriptions, paste the loopback URL and token, then save. Only local threads connect. Disconnect removes the saved configuration.
 
 The token can read every session. The client saves it in local storage. Other frontends running at the same origin can read it. Trust the frontend and reserve the port for the daemon. A production desktop custom folder runs at `t3code://app`, already allowed by default. Opening the dev server directly in a browser uses `http://127.0.0.1:5733` by default. To allow it, run the following and restart the daemon. Substitute the actual dev port. This replaces the allow list, so retain any other origins you need.
 
@@ -19,6 +19,12 @@ exangelos settings set localApiOrigins=t3code://app,http://localhost:5173,http:/
 ```
 
 A blocked browser preflight also appears as **Offline**. Check the origin and port before replacing a token. Child layers can customize step and connector names in `apps/web/src/components/chat/threadActivityLabels.ts`.
+
+### Optional desktop controls
+
+Copy [subscription-control.ts](optional/subscription-control.ts) into the local T3 workflows folder. Enable Workflows and Webhooks. The bridge expects a compatible Exangelos executable at `~/.local/bin/exangelos`. Run `exangelos settings set localApiControl=true` and restart the daemon. Keep the desktop origin in the control allow list. In the desktop subscription settings, save the private path for `subscription-control.apply` from `t3 workflow hooks`.
+
+Treat the hook path as a write credential. It is stored in this origin’s local storage and lets its holder submit subscription changes. Keep the server private. Each action checks the target and revision. The control token stays on the server. Cancellation is permanent. If the result is uncertain, check the refreshed state before trying again. Disable controls in settings to forget the path. To revoke access at the daemon, set `localApiControl=off` and restart it.
 
 ## Extend an existing frontend
 
