@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..3b5b0cfa78afa045b280406b3034d8f8e37a0505 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..9f4bbdcf34a9a20d9a6eaffba03d3a1acbe5722b 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,7 +411,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..3b5b0cfa78afa045b280406b3034d8f8
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,282 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,287 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -667,11 +667,16 @@ index 25f498b9c087a6705df0b114a0724797d872387d..3b5b0cfa78afa045b280406b3034d8f8
 +  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
 +  expect(screen.getByText("Thread 5").query()).toBeNull();
 +  await userEvent.click(screen.getByText("Thread 1"));
-+  expect(navigate).toHaveBeenCalledWith(
-+    expect.objectContaining({
-+      params: { environmentId: p.environmentId, threadId: sessions[1]!.id },
-+    }),
-+  );
++  expect(navigate).toHaveBeenLastCalledWith({
++    to: "/workflows",
++    search: { env: p.environmentId, run: "run-1", view: "conversation" },
++  });
++  first.element().focus();
++  await userEvent.keyboard("{Enter}");
++  expect(navigate).toHaveBeenLastCalledWith({
++    to: "/workflows",
++    search: { env: p.environmentId, run: "run-0", view: "conversation" },
++  });
 +
 +  vi.mocked(useQuietThreadShells).mockReturnValue(sessions.slice(15));
 +  await screen.rerender(
@@ -760,7 +765,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee6fb4eedb 100644
+index 2ed4e087211d91566967532d9c0a6144a43e8256..751c3ad3987871f01de7490e2f31615d7d0d9c1d 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,3 +1,15 @@
@@ -963,7 +968,20 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
    };
  }
  
-@@ -1171,6 +1229,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1069,6 +1127,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     select: (matches) =>
+       matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
+   });
++  const conversation = useMatches({
++    select: (matches) => {
++      const match = matches.find((item) => item.routeId === "/_chat/workflows");
++      return match?.search.view === "conversation" ? match.search : null;
++    },
++  });
+   const routeDraftThread = useComposerDraftStore((store) =>
+     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
+   );
+@@ -1171,6 +1235,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    });
    const isSearchingThreads = threadSearchQuery.trim().length > 0;
    const threads = useQuietThreadShells(isSearchingThreads);
@@ -975,7 +993,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
    const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
    const listedThreads =
      promotingDraftThreadKeys.length === 0
-@@ -1381,6 +1444,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1381,6 +1450,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      pinnedKeysById,
      activeKeysById,
    } = useSidebarThreads({
@@ -983,7 +1001,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
      projectScopeKey,
      scopedProjectKeys,
      serverConfigs,
-@@ -1701,6 +1765,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1701,6 +1771,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
          ? routeRowThreadKey
          : null;
@@ -998,7 +1016,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
      if (isModClick) {
        event.preventDefault();
        toggleThreadSelection(threadKey, openThreadKey);
-@@ -1717,6 +1789,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1717,6 +1795,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      navigateToThread(threadRef);
    };
@@ -1006,7 +1024,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
    const handleThreadClickStable = useStableCallback(handleThreadClick);
  
    // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -1819,7 +1892,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1819,7 +1898,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const coSettlingKeys = new Set(threadKeys);
      for (const threadKey of threadKeys) {
        const thread = threadByKeyRef.current.get(threadKey);
@@ -1015,7 +1033,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
      }
    };
-@@ -2069,6 +2142,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2069,6 +2148,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          const thread = threadByKeyRef.current.get(key);
          return (
            thread !== undefined &&
@@ -1023,7 +1041,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
            sectionByThreadKeyRef.current.get(key) === originSection &&
            serverConfigs.has(thread.environmentId)
          );
-@@ -2262,6 +2336,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2262,6 +2342,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -1031,7 +1049,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2304,14 +2379,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2304,14 +2385,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              key,
              section,
              group,
@@ -1051,7 +1069,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2794,9 +2872,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2794,9 +2878,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        const api = readLocalApi();
        if (!api) return;
        const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
@@ -1065,7 +1083,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
        if (threadKeys.length === 0) return;
        const count = threadKeys.length;
        const selectionNow = new Date();
-@@ -3137,7 +3216,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3137,7 +3222,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          // Search results also reach threads in collapsed shelves, which are not rendered rows.
          const thread =
            threadByKeyRef.current.get(threadKey) ??
@@ -1077,7 +1095,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
          if (!thread) return;
          const threadWorkspacePath =
            thread.worktreePath ??
-@@ -3163,7 +3245,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3163,7 +3251,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  AuthOrchestrationOperateScope,
                ),
                canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -1086,7 +1104,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                  ? { grouped: !!thread.group }
                  : {}),
                branch: thread.branch ?? null,
-@@ -3190,9 +3272,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3190,9 +3278,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                  : {}),
                supports: {
@@ -1099,7 +1117,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                  titleRegeneration: configLoaded,
                },
                snoozePresets,
-@@ -3501,9 +3583,132 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3501,9 +3589,154 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        ? shortcutLabelForCommand(keybindings, "chat.newLocal")
        : undefined);
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -1125,6 +1143,15 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
 +          ? "card"
 +          : "slim";
 +    const organize = !thread.workflowRun && serverConfigs.has(thread.environmentId);
++    const origin = workflowPreview && thread.workflowRun;
++    const openConversation = () => {
++      if (!origin) return;
++      if (isMobile) setOpenMobile(false);
++      void router.navigate({
++        to: "/workflows",
++        search: { env: origin.environmentId, run: origin.runId, view: "conversation" },
++      });
++    };
 +    const Row = workflowPreview ? LiveThreadRow : MemoSortableThreadRow;
 +    return (
 +      <Row
@@ -1179,7 +1206,11 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
 +            : null
 +        }
 +        wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-+        isActive={(workflowPreview ? routeThreadKey : routeRowThreadKey) === threadKey}
++        isActive={
++          origin && conversation
++            ? conversation.env === origin.environmentId && conversation.run === origin.runId
++            : (workflowPreview ? routeThreadKey : routeRowThreadKey) === threadKey
++        }
 +        revealRef={
 +          !workflowPreview && routeRowThreadKey === threadKey ? revealActiveRow : undefined
 +        }
@@ -1199,7 +1230,16 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
 +          providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
 +        }
 +        timestampFormat={timestampFormat}
-+        onThreadClick={handleThreadClickStable}
++        onThreadClick={
++          origin
++            ? (event, ref) => {
++                if (isSidebarNestedLinkClick(event.target)) return;
++                if (event.metaKey || event.ctrlKey || event.shiftKey)
++                  return handleThreadClickStable(event, ref);
++                openConversation();
++              }
++            : handleThreadClickStable
++        }
 +        onThreadActivate={navigateToThread}
 +        onStartRename={startThreadRename}
 +        onRenameTitleChange={setRenamingTitle}
@@ -1233,7 +1273,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3513,6 +3718,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3513,6 +3746,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                hasProjects={projectGroups.length > 0}
                projectScope={
                  <SidebarProjectScopeMenu
@@ -1241,7 +1281,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                    scopeGroups={scopeGroups}
                    scopedProjectGroups={scopedProjectGroups}
                    projectScopeKeys={projectScopeKeys}
-@@ -3716,141 +3922,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3716,141 +3950,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                    )}
                  >
                    {(() => {
@@ -1383,7 +1423,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                      const from =
                        isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                      const items: ReactNode[] = [
-@@ -3961,6 +4032,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3961,6 +4060,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -1407,7 +1447,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3969,6 +4057,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3969,6 +4085,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -1415,7 +1455,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..c5484e35575f3516e5ff7ee1625320ee
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4166,9 +4255,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4166,9 +4283,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -6790,7 +6830,7 @@ index 34d98d8a9a3e9b59b554597913b6cffd84e4a175..322b079785a727489779e766c9bb5477
                    <ProjectEnvironmentBadge
                      group={project}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d5264eab5d9 100644
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..160e48f2e57f5ac54cf0a143b8e6dd61a9f6b26a 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,5 @@
@@ -6888,7 +6928,26 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d52
    const isWokeStatus = topStatus?.icon === "woke";
  
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
-@@ -1232,9 +1250,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1065,7 +1083,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+     event.preventDefault();
+     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+   };
+-  const handleKeyDown = (event: ReactKeyboardEvent) => {
++  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+     if (event.target !== event.currentTarget) return;
+     if (
+       event.key === "F2" &&
+@@ -1078,7 +1096,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+     }
+     if (event.key !== "Enter" && event.key !== " ") return;
+     event.preventDefault();
+-    onThreadActivate(threadRef);
++    if (props.workflowPreview) event.currentTarget.click();
++    else onThreadActivate(threadRef);
+   };
+   const handleDoubleClick = (event: ReactMouseEvent) => {
+     if (
+@@ -1232,9 +1251,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
@@ -6902,7 +6961,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d52
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1543,7 +1564,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1543,7 +1565,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              BackgroundThreadAnnouncer and the open thread's
              timeline speak status changes instead. */}
          {topStatus.label}
@@ -6911,7 +6970,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d52
            <span aria-hidden>
              <WorkingDuration
                environmentId={thread.environmentId}
-@@ -1873,6 +1894,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1873,6 +1895,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline ? projectFavicon : null}
@@ -6919,7 +6978,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d52
              {draftIndicator}
              {title}
              {outline ? (
-@@ -2084,7 +2106,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2084,7 +2107,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
      >
        <ThreadHoverCardTrigger
@@ -6929,7 +6988,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..6e4a7467828534df3e69a52001c51d52
          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
          render={
            <div
-@@ -2131,6 +2154,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2131,6 +2155,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -7070,10 +7129,10 @@ index 0000000000000000000000000000000000000000..268f4d01a9d0dd4fcd893255f326601e
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..69ef6ebed690325c7e150dc7a3c5ce78e15a0a2d
+index 0000000000000000000000000000000000000000..59f4f688ef8e68671b5b049c721c434234a79478
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,488 @@
 +import {
 +  allWorkflowRunNodes,
 +  groupWorkflowRuns,
@@ -7083,6 +7142,7 @@ index 0000000000000000000000000000000000000000..69ef6ebed690325c7e150dc7a3c5ce78
 +  type WorkflowRunTone,
 +} from "@t3tools/client-runtime/workflows";
 +import { CircleCheckIcon, CircleDotIcon, CircleMinusIcon, CircleXIcon } from "lucide-react";
++import { readableName } from "../workflows/workflowDisplayName";
 +import { cn } from "../../lib/utils";
 +import { useNowSecond } from "../../hooks/useNowSecond";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -7250,21 +7310,6 @@ index 0000000000000000000000000000000000000000..69ef6ebed690325c7e150dc7a3c5ce78
 +      ) : null}
 +    </>
 +  );
-+}
-+
-+const acronyms = new Set(["api", "ci", "cd", "ui", "ipd", "pr", "f8y", "t3", "sql", "db", "ai"]);
-+
-+function readableName(value: string) {
-+  const words = value.replace(/[-_]+/g, " ").trim().split(/\s+/);
-+  return words
-+    .map((word, i) =>
-+      acronyms.has(word)
-+        ? word.toUpperCase()
-+        : i === 0
-+          ? word.charAt(0).toUpperCase() + word.slice(1)
-+          : word,
-+    )
-+    .join(" ");
 +}
 +
 +function workflowLabel({ workflow, project }: Session) {
@@ -7712,6 +7757,432 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                data-position={position}
                key={toast.id}
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
+diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae698d90a51dc646494ba434111dd19e0b38cc3a
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
+@@ -0,0 +1,113 @@
++import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++import { expect, it } from "vite-plus/test";
++
++import { render } from "../../../test/render";
++import {
++  WorkflowAgentTranscriptView,
++  type WorkflowAgentTranscriptViewProps,
++} from "./WorkflowAgentTranscript";
++import type { TranscriptProjection } from "./workflowAgentTranscript.logic";
++
++const owner = EnvironmentId.make("laptop");
++const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00.000Z`;
++
++function step(name: string, start: number, end: number | null, patch: Partial<WorkflowStep> = {}) {
++  return {
++    name,
++    kind: "agent",
++    status: end === null ? "running" : "completed",
++    attempts: 1,
++    detail: null,
++    threadId: "thread-1",
++    environmentId: null,
++    result: null,
++    said: null,
++    startedAt: at(start),
++    endedAt: end === null ? null : at(end),
++    ...patch,
++  } satisfies WorkflowStep as WorkflowStep;
++}
++
++const run = (id: string, minute: number) => ({ id, requestedAt: DateTime.makeUnsafe(at(minute)) });
++const row = (position: number, runId: string, item: Record<string, unknown>) => ({
++  position,
++  visibility: "local",
++  item: { id: `item-${position}`, runId, status: "completed", title: null, ...item },
++});
++
++function thread(extra: ReadonlyArray<ReturnType<typeof row>> = []): TranscriptProjection {
++  return {
++    runs: [run("r1", 1), run("r2", 13), run("r3", 15)],
++    messages: [],
++    visibleTurnItems: [
++      row(0, "r1", { type: "user_message", text: "Draft the notes", messageId: "m1" }),
++      row(1, "r1", { type: "assistant_message", text: "Draft ready", messageId: "m2" }),
++      row(2, "r2", { type: "user_message", text: "Revise them", messageId: "m3" }),
++      row(3, "r2", { type: "command_execution", input: "git diff", exitCode: 0 }),
++      row(4, "r3", { type: "user_message", text: "Also add a summary", messageId: "m5" }),
++      ...extra,
++    ],
++  } as unknown as TranscriptProjection;
++}
++
++const first = step("draft", 0, 10);
++const second = step("revise", 12, null);
++
++function view(patch: Partial<WorkflowAgentTranscriptViewProps>) {
++  return (
++    <WorkflowAgentTranscriptView
++      step={second}
++      steps={[first, second]}
++      environmentId={owner}
++      threadId="thread-1"
++      threadEnvironmentId={owner}
++      projection={thread()}
++      state="ready"
++      partial={false}
++      {...patch}
++    />
++  );
++}
++
++it("shows only the step's own turns of a reused thread, as markdown, and follows new ones", async () => {
++  await using screen = await render(view({}));
++  await expect.element(screen.getByText("Revise them")).toBeVisible();
++  await expect.element(screen.getByText("git diff")).toBeVisible();
++  await expect.element(screen.getByText(/Turn 2/)).toBeVisible();
++  expect(screen.container.textContent).not.toContain("Draft the notes");
++
++  await screen.rerender(
++    view({
++      projection: thread([
++        row(5, "r3", {
++          type: "assistant_message",
++          text: "**Revised** it",
++          messageId: "m6",
++          streaming: false,
++        }),
++      ]),
++    }),
++  );
++  await expect.element(screen.getByText("Revised", { exact: true })).toBeVisible();
++  expect(screen.container.querySelector("strong")?.textContent).toBe("Revised");
++});
++
++it("waits for the thread, then stands in with what the agent said when it is gone", async () => {
++  const done = step("draft", 0, 10, { said: "All done" });
++  await using screen = await render(
++    view({ step: done, steps: [done], projection: null, state: "loading" }),
++  );
++  await expect.element(screen.getByText("Loading the transcript…")).toBeVisible();
++  await screen.rerender(view({ step: done, steps: [done], projection: null, state: "gone" }));
++  await expect.element(screen.getByText("All done")).toBeVisible();
++});
++
++it("says when the step's turns are older than what is loaded", async () => {
++  const old = step("old", 30, 31, { result: "Earlier reply" });
++  await using screen = await render(
++    view({ step: old, steps: [old], projection: thread(), partial: true }),
++  );
++  await expect.element(screen.getByText(/older than what is loaded/)).toBeVisible();
++  await expect.element(screen.getByText("Earlier reply")).toBeVisible();
++});
+diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc7eec46fc
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
+@@ -0,0 +1,301 @@
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { EnvironmentId, ThreadId, type WorkflowStep } from "@t3tools/contracts";
++import { T, useGT, Var } from "gt-react";
++import {
++  BotIcon,
++  CircleAlertIcon,
++  FilePenIcon,
++  SearchIcon,
++  SquareTerminalIcon,
++  WrenchIcon,
++} from "lucide-react";
++import { useState, type ReactNode } from "react";
++
++import { linkedThreadSurface } from "../../linkedThreadSurface";
++import { useThreadHistory, useThreadProjection, useThreadStatus } from "../../state/entities";
++import { useLinkedThreadView } from "../../state/linkedThreadView";
++import { formatShortTimestamp } from "../../timestampFormat";
++import { cn } from "../../lib/utils";
++import ChatMarkdown from "../ChatMarkdown";
++import { Spinner } from "../ui/spinner";
++import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
++import {
++  buildStepTranscript,
++  pageTranscript,
++  selectStepRuns,
++  stepFallbackText,
++  TRANSCRIPT_PAGE,
++  type TranscriptEntry,
++  type TranscriptProjection,
++  type TranscriptToolKind,
++} from "./workflowAgentTranscript.logic";
++
++export interface WorkflowAgentTranscriptProps {
++  /** The agent step whose turns to show. */
++  readonly step: WorkflowStep;
++  /** The environment running the workflow; a step with no environment of its own ran here. */
++  readonly environmentId: EnvironmentId;
++  /** Every step of the run, so turns of other steps on the same thread stay out. */
++  readonly steps: ReadonlyArray<WorkflowStep>;
++}
++
++/**
++ * What an agent step's thread said and did during the step, inline under it: the prompt, the
++ * replies as markdown and the tools it used, live while it runs. The thread loads only once the
++ * transcript scrolls into view; without the thread, the step's closing words or result stand in.
++ */
++export function WorkflowAgentTranscript(props: WorkflowAgentTranscriptProps) {
++  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
++  if (!visible) {
++    return (
++      <div
++        className="min-h-6"
++        ref={(node) => {
++          if (node === null) return;
++          const observer = new IntersectionObserver((entries) => {
++            if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
++          });
++          observer.observe(node);
++          return () => observer.disconnect();
++        }}
++      />
++    );
++  }
++  if (props.step.threadId === null) return <TranscriptFallback step={props.step} />;
++  return <ThreadTranscript {...props} threadId={props.step.threadId} />;
++}
++
++function ThreadTranscript(props: WorkflowAgentTranscriptProps & { readonly threadId: string }) {
++  const threadEnvironmentId =
++    props.step.environmentId === null
++      ? props.environmentId
++      : EnvironmentId.make(props.step.environmentId);
++  const threadOpen = useWorkflowThreadOpen(props.environmentId, threadEnvironmentId);
++  if (threadOpen.open === "linked") {
++    return (
++      <LinkedTranscript
++        {...props}
++        threadEnvironmentId={threadEnvironmentId}
++        label={threadOpen.label ?? threadEnvironmentId}
++      />
++    );
++  }
++  if (threadOpen.open === "direct") {
++    return <DirectTranscript {...props} threadEnvironmentId={threadEnvironmentId} />;
++  }
++  return <TranscriptFallback step={props.step} />;
++}
++
++export interface ThreadSourceProps extends WorkflowAgentTranscriptProps {
++  readonly threadId: string;
++  readonly threadEnvironmentId: EnvironmentId;
++}
++
++function DirectTranscript(props: ThreadSourceProps) {
++  const ref = scopeThreadRef(props.threadEnvironmentId, ThreadId.make(props.threadId));
++  const thread = useThreadProjection(ref);
++  const status = useThreadStatus(ref);
++  const history = useThreadHistory(ref);
++  return (
++    <WorkflowAgentTranscriptView
++      {...props}
++      projection={thread?.projection ?? null}
++      state={status === "deleted" ? "gone" : thread === null ? "loading" : "ready"}
++      partial={history.hasMoreHistory}
++    />
++  );
++}
++
++function LinkedTranscript(props: ThreadSourceProps & { readonly label: string }) {
++  const surface = linkedThreadSurface({
++    viaEnvironmentId: props.environmentId,
++    environmentId: props.threadEnvironmentId,
++    threadId: ThreadId.make(props.threadId),
++    label: props.label,
++    title: null,
++  });
++  const { view, error } = useLinkedThreadView(null, surface, true);
++  const projection = view?.thread.projection ?? null;
++  return (
++    <WorkflowAgentTranscriptView
++      {...props}
++      projection={projection}
++      state={projection !== null ? "ready" : error !== null ? "gone" : "loading"}
++      partial={view !== null && view.thread.historyCursor !== null}
++    />
++  );
++}
++
++export interface WorkflowAgentTranscriptViewProps extends ThreadSourceProps {
++  /** The thread as loaded so far, or null before it is. */
++  readonly projection: TranscriptProjection | null;
++  /** `gone`: the thread is deleted or cannot be read. */
++  readonly state: "loading" | "ready" | "gone";
++  /** The thread has older turns than the ones loaded. */
++  readonly partial: boolean;
++}
++
++/** The transcript drawn from a thread already in hand. */
++export function WorkflowAgentTranscriptView(props: WorkflowAgentTranscriptViewProps) {
++  const [limit, setLimit] = useState(TRANSCRIPT_PAGE);
++  const { projection, step } = props;
++  if (projection === null) {
++    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
++  }
++  const runs = selectStepRuns(step, props.steps, projection.runs, props.environmentId);
++  const entries = buildStepTranscript(projection, runs);
++  if (entries.length === 0) {
++    // A running step's turn may not have reached the thread yet.
++    if (step.status === "running" && !props.partial) return <TranscriptLoading />;
++    return <TranscriptFallback step={step} older={props.partial} />;
++  }
++  const page = pageTranscript(entries, limit);
++  return (
++    <div className="flex flex-col gap-3 text-sm" data-workflow-transcript>
++      {page.hidden > 0 ? (
++        <ShowEarlier hidden={page.hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
++      ) : null}
++      {page.shown.map((entry) => (
++        <TranscriptRow key={entry.id} entry={entry} environmentId={props.threadEnvironmentId} />
++      ))}
++    </div>
++  );
++}
++
++function ShowEarlier(props: { readonly hidden: number; readonly onShow: () => void }) {
++  const gt = useGT();
++  const hidden = props.hidden;
++  return (
++    <button
++      type="button"
++      className="self-start cursor-pointer text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
++      onClick={props.onShow}
++    >
++      {gt`Show earlier (${{ hidden }})`}
++    </button>
++  );
++}
++
++function TranscriptRow(props: {
++  readonly entry: TranscriptEntry;
++  readonly environmentId: EnvironmentId;
++}) {
++  const { entry } = props;
++  switch (entry.kind) {
++    case "turn":
++      return <TurnDivider index={entry.index} requestedAt={entry.requestedAt} />;
++    case "user":
++      return (
++        <div className="max-w-[85%] self-end rounded-xl bg-muted px-3 py-2">
++          {entry.script ? (
++            <span className="text-xs text-muted-foreground">
++              <T>Workflow script</T>
++            </span>
++          ) : (
++            <ChatMarkdown
++              text={entry.text}
++              cwd={undefined}
++              environmentId={props.environmentId}
++              lineBreaks
++              className="text-sm"
++            />
++          )}
++        </div>
++      );
++    case "assistant":
++      return (
++        <ChatMarkdown
++          text={entry.text}
++          cwd={undefined}
++          environmentId={props.environmentId}
++          isStreaming={entry.streaming}
++          streamingId={entry.streaming ? entry.id : undefined}
++          className="text-sm"
++        />
++      );
++    case "tool":
++      return <ToolRow entry={entry} />;
++    case "error":
++      return (
++        <p className="flex gap-1.5 text-sm text-destructive">
++          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
++          <span className="break-words whitespace-pre-wrap">{entry.text}</span>
++        </p>
++      );
++  }
++}
++
++function TurnDivider(props: { readonly index: number; readonly requestedAt: string }) {
++  const index = props.index;
++  const time = formatShortTimestamp(props.requestedAt, "locale");
++  return (
++    <div className="flex items-center gap-2 text-xs text-muted-foreground" role="separator">
++      <span className="h-px flex-1 bg-border/60" />
++      <time dateTime={props.requestedAt}>
++        <T>
++          Turn <Var>{index}</Var> · <Var>{time}</Var>
++        </T>
++      </time>
++      <span className="h-px flex-1 bg-border/60" />
++    </div>
++  );
++}
++
++const TOOL_ICONS: Record<TranscriptToolKind, typeof WrenchIcon> = {
++  command: SquareTerminalIcon,
++  file: FilePenIcon,
++  search: SearchIcon,
++  tool: WrenchIcon,
++  subagent: BotIcon,
++};
++
++function ToolRow(props: { readonly entry: Extract<TranscriptEntry, { kind: "tool" }> }) {
++  const { entry } = props;
++  const Icon = TOOL_ICONS[entry.tool];
++  return (
++    <div
++      className={cn(
++        "flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground",
++        entry.failed && "text-destructive",
++      )}
++    >
++      {entry.running ? <Spinner size="sm" /> : <Icon aria-hidden className="size-3.5 shrink-0" />}
++      <span className="min-w-0 truncate font-mono">{entry.label}</span>
++      {entry.detail === null ? null : <span className="shrink-0">{entry.detail}</span>}
++    </div>
++  );
++}
++
++function TranscriptLoading() {
++  return (
++    <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
++      <Spinner size="sm" />
++      <T>Loading the transcript…</T>
++    </div>
++  );
++}
++
++/** What the step left when its turns cannot be shown. */
++function TranscriptFallback(props: { readonly step: WorkflowStep; readonly older?: boolean }) {
++  const text = stepFallbackText(props.step);
++  let note: ReactNode = null;
++  if (props.older === true) {
++    note = (
++      <p className="text-xs text-muted-foreground">
++        <T>These turns are older than what is loaded. Open the thread to read them.</T>
++      </p>
++    );
++  } else if (text === null) {
++    note = (
++      <p className="text-xs text-muted-foreground">
++        <T>No transcript is available for this step.</T>
++      </p>
++    );
++  }
++  return (
++    <div className="flex flex-col gap-2 text-sm" data-workflow-transcript-fallback>
++      {note}
++      {text === null ? null : <ChatMarkdown text={text} cwd={undefined} className="text-sm" />}
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/workflows/WorkflowArrival.tsx b/apps/web/src/components/workflows/WorkflowArrival.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..bfb0491e0ab79906adcd24e226676d833557f8e1
@@ -7795,6 +8266,419 @@ index 0000000000000000000000000000000000000000..bfb0491e0ab79906adcd24e226676d83
 +    previous.current = owners;
 +  }, [owners, gt, navigate]);
 +  return null;
++}
+diff --git a/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2c2dfeb5317d69d64f2e7ced829cab1f1b31c77
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
+@@ -0,0 +1,75 @@
++import "../../index.css";
++import { EnvironmentId, type WorkflowRunDetail, type WorkflowStep } from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++import { render } from "../../../test/render";
++import { WorkflowHistory } from "./WorkflowConversation";
++
++const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 1, 0, second)).toISOString();
++
++function step(name: string, start: number, end: number, said: string | null = null): WorkflowStep {
++  return {
++    name,
++    kind: said ? "agent" : "step",
++    startedAt: at(start),
++    endedAt: at(end),
++    attempts: 1,
++    status: "completed",
++    threadId: null,
++    environmentId: null,
++    said,
++    result: null,
++    detail: null,
++  };
++}
++
++it("interleaves agent replies with serial steps and rejoins after a parallel pair", async () => {
++  const detail: WorkflowRunDetail = {
++    run: {
++      runId: "example",
++      workflow: "check",
++      version: 1,
++      title: "Review",
++      status: "completed",
++      startedAt: at(0),
++      updatedAt: at(7),
++      endedAt: at(7),
++      detail: null,
++      result: null,
++      pauses: 0,
++      retired: false,
++      resumesAt: null,
++      parentStep: null,
++      parentRunId: null,
++    },
++    steps: [
++      step("prepare", 0, 1),
++      step("first", 1, 5, "First response"),
++      step("second", 2, 4, "Second response"),
++      step("summary", 5, 7),
++    ],
++    references: [],
++  };
++  await using screen = await render(
++    <WorkflowHistory environmentId={EnvironmentId.make("here")} detail={detail} />,
++  );
++  const bounds = (name: string) =>
++    screen.getByRole("heading", { name }).element().getBoundingClientRect();
++  await expect.element(screen.getByText("First response")).toBeVisible();
++  await expect.element(screen.getByText("Second response")).toBeVisible();
++  expect(bounds("First").top).toBeGreaterThan(bounds("Prepare").bottom);
++  expect(bounds("First").right).toBeLessThan(bounds("Second").left);
++  expect(bounds("First").top).toBe(bounds("Second").top);
++  expect(bounds("Summary").top).toBeGreaterThan(
++    screen.getByText("Second response").element().getBoundingClientRect().bottom,
++  );
++  const target = new URL(
++    screen.getByRole("link", { name: "Summary" }).element().getAttribute("href")!,
++    location.href,
++  );
++  expect(Object.fromEntries(target.searchParams)).toMatchObject({
++    env: "here",
++    run: "example",
++    step: "summary",
++    detail: "run",
++  });
++});
+diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..362b422b3bb22f494a4f821cc5f2dda2bdbfbb70
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
+@@ -0,0 +1,326 @@
++import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
++import {
++  EnvironmentId,
++  ThreadId,
++  type WorkflowRunDetail,
++  type WorkflowStep,
++} from "@t3tools/contracts";
++import { Link } from "@tanstack/react-router";
++import { useGT, useMessages } from "gt-react";
++import {
++  ArrowUpRightIcon,
++  BotIcon,
++  CheckIcon,
++  CircleDotIcon,
++  Clock3Icon,
++  GitForkIcon,
++  WorkflowIcon,
++  XIcon,
++} from "lucide-react";
++import { isElectron } from "../../env";
++import { useFormattingLocale } from "../../i18n/I18nProvider";
++import { cn } from "../../lib/utils";
++import { useEnvironmentQuery } from "../../state/query";
++import { serverEnvironment } from "../../state/server";
++import { WorkspacePageHeader } from "../WorkspacePageHeader";
++import { RenderErrorBoundary } from "../RenderErrorBoundary";
++import { WorkflowAgentTranscript } from "./WorkflowAgentTranscript";
++import { attentionKey } from "./workflowAttention";
++import { workflowConversationLayout } from "./workflowConversationLayout";
++import { readableName } from "./workflowDisplayName";
++import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
++import { WORKFLOW_TONE_TEXT } from "./WorkflowRunProgress";
++
++const link =
++  "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
++
++export function WorkflowConversation({
++  environmentId,
++  runId,
++}: {
++  environmentId: EnvironmentId;
++  runId: string;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const query = useEnvironmentQuery(
++    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
++  );
++  const detail = query.data?.run.runId === runId ? query.data : null;
++  const state =
++    detail &&
++    workflowRunState(
++      {
++        run: detail.run,
++        questions: detail.questions ?? [],
++        children: (detail.children ?? []).map((run) => ({ run, questions: [], children: [] })),
++      },
++      m,
++    );
++  return (
++    <>
++      <WorkspacePageHeader electron={isElectron} className="border-b border-border/60">
++        <WorkflowIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
++        <h1 className="min-w-0 flex-1 truncate text-sm font-medium">
++          {detail?.run.title || detail?.run.workflow || gt`Workflow`}
++        </h1>
++        {state && (
++          <span className={cn("text-xs", WORKFLOW_TONE_TEXT[state.tone])}>{state.word}</span>
++        )}
++        <Link
++          className={link}
++          to="/workflows"
++          search={{ env: environmentId, run: runId, detail: "run" }}
++        >
++          {gt`Open run`}
++          <ArrowUpRightIcon aria-hidden className="size-3.5" />
++        </Link>
++      </WorkspacePageHeader>
++      <div
++        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
++        role="region"
++        aria-label={gt`Conversation`}
++      >
++        {query.error ? (
++          <p role="alert" className="mx-auto max-w-3xl text-sm text-muted-foreground">
++            {query.error}{" "}
++            <button type="button" className={link} onClick={query.refresh}>{gt`Retry`}</button>
++          </p>
++        ) : null}
++        {detail ? (
++          <WorkflowHistory environmentId={environmentId} detail={detail} />
++        ) : (
++          !query.error && (
++            <p className="text-center text-sm text-muted-foreground">{gt`Loading...`}</p>
++          )
++        )}
++      </div>
++    </>
++  );
++}
++
++export function WorkflowHistory({
++  environmentId,
++  detail,
++}: {
++  environmentId: EnvironmentId;
++  detail: WorkflowRunDetail;
++}) {
++  const gt = useGT();
++  const layout = workflowConversationLayout(detail.steps);
++  if (!layout.length)
++    return <p className="text-center text-sm text-muted-foreground">{gt`No steps yet`}</p>;
++  return (
++    <div className="mx-auto max-w-6xl pb-12">
++      {layout.map((lanes) => {
++        const parallel = lanes.length > 1;
++        return (
++          <section key={lanes[0]![0]!.name} className={parallel ? "my-4" : "mx-auto max-w-3xl"}>
++            {parallel && (
++              <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground">
++                <GitForkIcon aria-hidden className="size-3.5" />
++                {gt`Parallel steps`}
++                <span className="rounded bg-muted px-1.5 tabular-nums">{lanes.length}</span>
++                <span className="h-px flex-1 bg-border" />
++              </div>
++            )}
++            <div
++              className={
++                parallel
++                  ? "flex snap-x divide-x divide-border overflow-x-auto overscroll-x-contain border-b border-border pb-3"
++                  : undefined
++              }
++            >
++              {lanes.map((lane) => (
++                <div
++                  key={lane[0]!.name}
++                  className={
++                    parallel
++                      ? "min-w-[min(21rem,90%)] flex-1 snap-start px-4 first:pl-0 last:pr-0"
++                      : undefined
++                  }
++                >
++                  {lane.map((step) => (
++                    <ConversationStep
++                      key={step.name}
++                      step={step}
++                      detail={detail}
++                      environmentId={environmentId}
++                    />
++                  ))}
++                </div>
++              ))}
++            </div>
++          </section>
++        );
++      })}
++    </div>
++  );
++}
++
++function ConversationStep({
++  step,
++  detail,
++  environmentId,
++}: {
++  step: WorkflowStep;
++  detail: WorkflowRunDetail;
++  environmentId: EnvironmentId;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const locale = useFormattingLocale();
++  const agent = step.kind === "agent";
++  const running = step.status === "running";
++  const ended = running && detail.run.endedAt !== null;
++  const waiting =
++    running &&
++    !ended &&
++    (step.kind === "wait" || step.kind === "sleep" || step.kind === "queue" || step.kind === "ask");
++  const failed = step.status === "failed";
++  const Icon = failed ? XIcon : ended || waiting ? Clock3Icon : running ? CircleDotIcon : CheckIcon;
++  const status = failed
++    ? gt`Failed`
++    : ended
++      ? gt`Stopped`
++      : waiting
++        ? gt`Waiting`
++        : running
++          ? gt`Running`
++          : gt`Completed`;
++  const duration = step.endedAt ? Date.parse(step.endedAt) - Date.parse(step.startedAt) : null;
++  const search = { env: environmentId, run: detail.run.runId };
++  const question = detail.questions?.find((q) => q.name === step.name);
++  return (
++    <article className={agent ? "min-w-0 py-3" : "min-w-0 py-1"}>
++      <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
++        <Icon
++          aria-hidden
++          className={cn(
++            "size-3.5 shrink-0",
++            failed
++              ? "text-destructive-foreground"
++              : !running
++                ? "text-success"
++                : !ended && !waiting && "text-info-foreground",
++          )}
++        />
++        {agent && <BotIcon aria-hidden className="size-4" />}
++        <h2
++          className={cn(
++            "min-w-0 flex-1 [overflow-wrap:anywhere]",
++            agent && "text-sm font-medium text-foreground",
++          )}
++        >
++          <Link
++            className="rounded hover:text-foreground hover:underline"
++            to="/workflows"
++            search={{ ...search, detail: "run", step: step.name }}
++            title={step.name}
++          >
++            {readableName(step.name) || step.name}
++          </Link>
++        </h2>
++        {duration !== null && Number.isFinite(duration) && duration >= 1000 && (
++          <span className="tabular-nums">{workflowStepTime(duration, m, locale)}</span>
++        )}
++        <span
++          className={cn(!running && !failed && "sr-only", failed && "text-destructive-foreground")}
++        >
++          {status}
++        </span>
++        {agent && step.threadId && (
++          <AgentLink
++            environmentId={environmentId}
++            runId={detail.run.runId}
++            threadId={step.threadId}
++            remote={step.environmentId}
++          />
++        )}
++      </div>
++      {question && (
++        <Link
++          className="block rounded-md bg-muted px-3 py-2 text-sm text-warning-foreground hover:underline"
++          to="/workflows"
++          search={{ view: "queue", question: attentionKey(environmentId, question) }}
++        >
++          {gt`Needs you`} · {question.name}
++        </Link>
++      )}
++      {failed && step.detail && (
++        <p className="pl-5 text-sm whitespace-pre-wrap text-destructive-foreground [overflow-wrap:anywhere]">
++          {step.detail}
++        </p>
++      )}
++      {agent && (
++        <RenderErrorBoundary
++          resetKeys={[environmentId, detail.run.runId, step.name, step.threadId]}
++          fallback={
++            <p className="text-sm text-muted-foreground">{step.said || gt`Workflow unavailable`}</p>
++          }
++        >
++          <WorkflowAgentTranscript step={step} environmentId={environmentId} steps={detail.steps} />
++        </RenderErrorBoundary>
++      )}
++      {detail.children
++        ?.filter((child) => child.parentStep === step.name)
++        .map((child) => (
++          <Link
++            className={link}
++            key={child.runId}
++            to="/workflows"
++            search={{ env: environmentId, run: child.runId, view: "conversation" }}
++          >
++            <WorkflowIcon aria-hidden className="size-3.5" />
++            {child.title || child.workflow}
++            <ArrowUpRightIcon aria-hidden className="size-3.5" />
++          </Link>
++        ))}
++    </article>
++  );
++}
++
++function AgentLink({
++  environmentId,
++  runId,
++  threadId,
++  remote,
++}: {
++  environmentId: EnvironmentId;
++  runId: string;
++  threadId: string;
++  remote: string | null;
++}) {
++  const gt = useGT();
++  const target = remote ? EnvironmentId.make(remote) : environmentId;
++  const { open } = useWorkflowThreadOpen(environmentId, target);
++  const label = (
++    <>
++      {gt`Open thread`}
++      <ArrowUpRightIcon aria-hidden className="size-3.5" />
++    </>
++  );
++  if (open === "unavailable") return null;
++  return open === "linked" ? (
++    <Link
++      className={link}
++      to="/workflows"
++      search={{
++        env: environmentId,
++        run: runId,
++        detail: "run",
++        pane: [{ thread: threadId, env: target }],
++      }}
++    >
++      {label}
++    </Link>
++  ) : (
++    <Link
++      className={link}
++      to="/$environmentId/$threadId"
++      params={{ environmentId: target, threadId: ThreadId.make(threadId) }}
++    >
++      {label}
++    </Link>
++  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
 new file mode 100644
@@ -11315,11 +12199,12 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..4dc81eba346c050c5ff321b966600fee
 -  );
 -}
 diff --git a/apps/web/src/components/workflows/WorkflowsPage.tsx b/apps/web/src/components/workflows/WorkflowsPage.tsx
-index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5bafb8d98 100644
+index bd8c201a3db18a0ec978698295062c57dcdb394b..c9b66744ebfd7cf9474d27284c06af4b2ad80c28 100644
 --- a/apps/web/src/components/workflows/WorkflowsPage.tsx
 +++ b/apps/web/src/components/workflows/WorkflowsPage.tsx
-@@ -1,10 +1,12 @@
+@@ -1,10 +1,13 @@
 +import { useAtomValue } from "@effect/atom-react";
++import { WorkflowConversation } from "./WorkflowConversation";
 +import { WorkflowQueue } from "./WorkflowQueue";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
@@ -11332,7 +12217,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
  
  import { isElectron } from "~/env";
  import { type FileContextMenuAction, useFileContextMenu } from "../../fileContextMenu";
-@@ -21,7 +23,7 @@ import {
+@@ -21,7 +24,7 @@ import {
  import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
  import { Button } from "../ui/button";
  import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -11341,7 +12226,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { Toggle, ToggleGroup } from "../ui/toggle-group";
  import {
-@@ -45,8 +47,11 @@ const COPY_PATH = "copy-path";
+@@ -45,13 +48,16 @@ const COPY_PATH = "copy-path";
  const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
  
  export interface WorkflowsSearch extends WorkflowPaneState {
@@ -11353,7 +12238,13 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
    /** Show the definition files instead of the runs: all of them, or `file` in the editor. */
    readonly definitions?: boolean;
    readonly file?: string | undefined;
-@@ -100,6 +105,24 @@ export function WorkflowsPage() {
+   /** Only what needs you, worked through as a queue, instead of every run. */
+-  readonly view?: "queue";
++  readonly view?: "queue" | "conversation";
+   /** The picked question's run shows in place of the question. */
+   readonly detail?: "run";
+ }
+@@ -100,6 +106,24 @@ export function WorkflowsPage() {
    const run = search.run === undefined ? {} : { run: search.run };
    const editing = search.definitions === true || search.file !== undefined;
    const queue = search.view === "queue" && !editing;
@@ -11378,7 +12269,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
    const scopeView = queue ? { view: "queue" as const } : {};
    const runOpen = search.detail === "run";
    // Opening or closing what is in place of a question keeps the list, with its place, under it.
-@@ -107,14 +130,18 @@ export function WorkflowsPage() {
+@@ -107,14 +131,18 @@ export function WorkflowsPage() {
    // The two views are one list in two scopes; the list keeps its own pick across the switch.
    const switchView = (next: "all" | "queue") => {
      if ((next === "queue") === queue) return;
@@ -11399,7 +12290,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
      runDetailFrom.current = router.state.location.state.__TSR_index;
      // The entry under it names this run first: a pick in the list does not reach the address,
      // and Back would otherwise land on whatever run the address named before.
-@@ -131,17 +158,6 @@ export function WorkflowsPage() {
+@@ -131,17 +159,6 @@ export function WorkflowsPage() {
        router.history.back();
      } else select({ ...env, ...scopeView, ...run });
    };
@@ -11417,7 +12308,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
    // An open file stays open while its environment is away, so a draft in it is not lost.
    const fileEnvironmentId =
      environmentId ?? (search.file === undefined || turnedOff ? null : asked);
-@@ -196,17 +212,23 @@ export function WorkflowsPage() {
+@@ -196,22 +213,42 @@ export function WorkflowsPage() {
          ? { pane: search.pane }
          : { pane: search.pane, tab: search.tab };
    const shownTab = activeWorkflowPaneTab(pane);
@@ -11445,7 +12336,26 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
        runId,
        threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId },
      );
-@@ -219,9 +241,12 @@ export function WorkflowsPage() {
+   };
+ 
++  if (!editing && search.view === "conversation" && environmentId && search.run) {
++    return (
++      <SidebarInset
++        {...workspaceAreaProps("workflows", 1)}
++        className="h-dvh min-h-0 overflow-hidden"
++      >
++        <WorkflowConversation
++          key={JSON.stringify([environmentId, search.run])}
++          environmentId={environmentId}
++          runId={search.run}
++        />
++      </SidebarInset>
++    );
++  }
+   return (
+     <SidebarInset
+       {...workspaceAreaProps("workflows", 1)}
+@@ -219,9 +256,12 @@ export function WorkflowsPage() {
      >
        <div className="flex min-h-0 min-w-0 flex-1">
          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -11461,7 +12371,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
                  {editing ? (
                    <button
                      type="button"
-@@ -277,31 +302,44 @@ export function WorkflowsPage() {
+@@ -277,31 +317,44 @@ export function WorkflowsPage() {
                  </>
                )}
              </WorkspaceBreadcrumb>
@@ -11518,7 +12428,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
                    {connected.map((environment) => (
                      <SelectItem key={environment.environmentId} value={environment.environmentId}>
                        {environment.label}
-@@ -346,7 +384,9 @@ export function WorkflowsPage() {
+@@ -346,7 +399,9 @@ export function WorkflowsPage() {
                </Button>
              )}
            </WorkspacePageHeader>
@@ -11529,7 +12439,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
              <Suspense
                fallback={
                  <p className="p-6 text-sm text-muted-foreground" role="status">
-@@ -390,27 +430,50 @@ export function WorkflowsPage() {
+@@ -390,27 +445,50 @@ export function WorkflowsPage() {
                title={gt`No environment connected`}
                description={gt`Connect an environment to see its workflow runs.`}
              />
@@ -11600,6 +12510,419 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d62157730dabef9ea6961c9e0b8970c5
            )}
          </div>
        </div>
+diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d755a63a1
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
+@@ -0,0 +1,178 @@
++import type { WorkflowStep } from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  buildStepTranscript,
++  pageTranscript,
++  selectStepRuns,
++  stepFallbackText,
++} from "./workflowAgentTranscript.logic";
++
++type Projection = Parameters<typeof buildStepTranscript>[0];
++type Run = Projection["runs"][number];
++
++const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00.000Z`;
++
++function step(name: string, start: number, end: number | null, patch: Partial<WorkflowStep> = {}) {
++  return {
++    name,
++    kind: "agent",
++    status: end === null ? "running" : "completed",
++    attempts: 1,
++    detail: null,
++    threadId: "thread-1",
++    environmentId: null,
++    result: null,
++    said: null,
++    startedAt: at(start),
++    endedAt: end === null ? null : at(end),
++    ...patch,
++  } satisfies WorkflowStep as WorkflowStep;
++}
++
++function run(id: string, minute: number, patch: Partial<Run> = {}): Run {
++  return {
++    id,
++    requestedAt: DateTime.makeUnsafe(at(minute)),
++    ...patch,
++  } as unknown as Run;
++}
++
++function item(position: number, runId: string | null, patch: Record<string, unknown>) {
++  return {
++    position,
++    visibility: "local",
++    item: { id: `item-${position}`, runId, status: "completed", title: null, ...patch },
++  };
++}
++
++function projection(
++  runs: ReadonlyArray<Run>,
++  items: ReadonlyArray<ReturnType<typeof item>>,
++  messages: ReadonlyArray<{ id: string; text: string }> = [],
++): Projection {
++  return { runs, messages, visibleTurnItems: items } as unknown as Projection;
++}
++
++const ENV = "env-owner";
++
++describe("which turns of a thread belong to a step", () => {
++  it("splits a reused thread between the steps that ran in it", () => {
++    const first = step("draft", 0, 10);
++    const second = step("revise", 12, 20);
++    const third = step("polish", 22, null);
++    const steps = [first, second, third];
++    const runs = [run("r1", 1), run("r2", 13), run("r3", 15), run("r4", 23)];
++    expect(selectStepRuns(first, steps, runs, ENV).map((r) => r.id)).toEqual(["r1"]);
++    expect(selectStepRuns(second, steps, runs, ENV).map((r) => r.id)).toEqual(["r2", "r3"]);
++    // Still running: it owns what comes after its start.
++    expect(selectStepRuns(third, steps, runs, ENV).map((r) => r.id)).toEqual(["r4"]);
++  });
++
++  it("ends a running step's turns where the next step on the thread starts", () => {
++    const first = step("draft", 0, null);
++    const second = step("revise", 12, null);
++    const runs = [run("r1", 1), run("r2", 13)];
++    expect(selectStepRuns(first, [first, second], runs, ENV).map((r) => r.id)).toEqual(["r1"]);
++  });
++
++  it("keeps a continuation of an owned run, and ignores steps on other threads", () => {
++    const first = step("draft", 0, 10);
++    const other = step("other", 2, 4, { threadId: "thread-2" });
++    const runs = [run("r1", 1), run("r2", 30, { restartContinuationOfRunId: "r1" } as never)];
++    expect(selectStepRuns(first, [first, other], runs, ENV).map((r) => r.id)).toEqual(["r1", "r2"]);
++  });
++
++  it("treats the same thread id on another environment as another thread", () => {
++    const first = step("draft", 0, null);
++    const elsewhere = step("remote", 5, null, { environmentId: "env-2" });
++    const runs = [run("r1", 1), run("r2", 6)];
++    expect(selectStepRuns(first, [first, elsewhere], runs, ENV).map((r) => r.id)).toEqual([
++      "r1",
++      "r2",
++    ]);
++  });
++
++  it("has no turns without a thread", () => {
++    expect(selectStepRuns(step("s", 0, 1, { threadId: null }), [], [run("r", 0)], ENV)).toEqual([]);
++  });
++});
++
++describe("the transcript of a step's turns", () => {
++  it("shows messages and tools of its runs only, with a divider per turn", () => {
++    const runs = [run("r1", 1), run("r2", 5)];
++    const entries = buildStepTranscript(
++      projection(
++        [...runs, run("r0", 0)],
++        [
++          item(0, "r0", { type: "user_message", text: "earlier", messageId: "m0" }),
++          item(1, "r1", { type: "user_message", text: "Review it", messageId: "m1" }),
++          item(2, "r1", { type: "command_execution", input: "pnpm test\n--watch", exitCode: 1 }),
++          item(3, "r1", { type: "reasoning", text: "thinking" }),
++          item(4, "r1", {
++            type: "assistant_message",
++            text: "",
++            textOmitted: true,
++            messageId: "m2",
++            streaming: false,
++          }),
++          item(5, "r2", { type: "file_change", fileName: "a.ts", additions: 3, deletions: 1 }),
++          item(6, "r2", {
++            type: "assistant_message",
++            text: "Done",
++            messageId: "m3",
++            streaming: true,
++          }),
++        ],
++        [{ id: "m2", text: "**Found** two issues" }],
++      ),
++      runs,
++    );
++    expect(entries.map((entry) => entry.kind)).toEqual([
++      "turn",
++      "user",
++      "tool",
++      "assistant",
++      "turn",
++      "tool",
++      "assistant",
++    ]);
++    expect(entries[2]).toMatchObject({ label: "pnpm test", failed: true, detail: "exit 1" });
++    expect(entries[3]).toMatchObject({ text: "**Found** two issues" });
++    expect(entries[5]).toMatchObject({ label: "a.ts", detail: "+3 −1" });
++    expect(entries[6]).toMatchObject({ text: "Done", streaming: true });
++  });
++
++  it("leaves out dividers for a single turn and hides a workflow script's text", () => {
++    const entries = buildStepTranscript(
++      projection(
++        [run("r1", 1)],
++        [item(0, "r1", { type: "user_message", text: "script", workflowScript: true })],
++      ),
++      [run("r1", 1)],
++    );
++    expect(entries).toEqual([{ kind: "user", id: "item-0", text: "", script: true }]);
++  });
++
++  it("shows the newest page and counts the rest", () => {
++    const entries = Array.from({ length: 5 }, (_, index) => ({
++      kind: "error" as const,
++      id: String(index),
++      text: "x",
++    }));
++    const page = pageTranscript(entries, 3);
++    expect(page.hidden).toBe(2);
++    expect(page.shown.map((entry) => entry.id)).toEqual(["2", "3", "4"]);
++    expect(pageTranscript(entries, 10).hidden).toBe(0);
++  });
++});
++
++describe("what stands in for a step's turns", () => {
++  it("prefers what the agent said, then its result", () => {
++    expect(stepFallbackText(step("s", 0, 1, { said: "Bye", result: "x" }))).toBe("Bye");
++    expect(stepFallbackText(step("s", 0, 1, { result: "Reply" }))).toBe("Reply");
++    expect(stepFallbackText(step("s", 0, 1, { result: { ok: true } }))).toContain('"ok": true');
++    expect(stepFallbackText(step("s", 0, 1))).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6d9945bf15537e38d64505083bc2050eb61489f4
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
+@@ -0,0 +1,223 @@
++import type { OrchestrationV2ThreadProjection, WorkflowStep } from "@t3tools/contracts";
++import * as DateTime from "effect/DateTime";
++
++/** Clocks of the workflow's server and the thread's can disagree by this much. */
++const CLOCK_SKEW_MS = 2_000;
++/** Entries shown before "show earlier", so a long run does not render every turn at once. */
++export const TRANSCRIPT_PAGE = 40;
++
++/** What the transcript reads of a thread. */
++export type TranscriptProjection = Pick<
++  OrchestrationV2ThreadProjection,
++  "runs" | "messages" | "visibleTurnItems"
++>;
++type Run = TranscriptProjection["runs"][number];
++type TurnItem = TranscriptProjection["visibleTurnItems"][number]["item"];
++
++export type TranscriptToolKind = "command" | "file" | "search" | "tool" | "subagent";
++
++export type TranscriptEntry =
++  | {
++      readonly kind: "turn";
++      readonly id: string;
++      /** Which of the step's turns this is, from 1. */
++      readonly index: number;
++      readonly requestedAt: string;
++    }
++  | {
++      readonly kind: "user";
++      readonly id: string;
++      readonly text: string;
++      /** The message is a workflow script, not prose. */
++      readonly script: boolean;
++    }
++  | {
++      readonly kind: "assistant";
++      readonly id: string;
++      readonly text: string;
++      readonly streaming: boolean;
++    }
++  | {
++      readonly kind: "tool";
++      readonly id: string;
++      readonly tool: TranscriptToolKind;
++      readonly label: string;
++      readonly detail: string | null;
++      readonly running: boolean;
++      readonly failed: boolean;
++    }
++  | { readonly kind: "error"; readonly id: string; readonly text: string };
++
++const ms = (iso: string) => Date.parse(iso);
++const stepEnvironment = (step: WorkflowStep, owner: string) => step.environmentId ?? owner;
++
++/**
++ * The runs of `step`'s thread that belong to it. A thread a workflow reuses holds several steps'
++ * turns; each step owns the runs requested between its start and its end, or the next step on the
++ * same thread when it is still going. Continuations of an owned run stay with it.
++ */
++export function selectStepRuns(
++  step: WorkflowStep,
++  steps: ReadonlyArray<WorkflowStep>,
++  runs: ReadonlyArray<Run>,
++  ownerEnvironmentId: string,
++): ReadonlyArray<Run> {
++  if (step.threadId === null) return [];
++  const environment = stepEnvironment(step, ownerEnvironmentId);
++  const start = ms(step.startedAt);
++  const sameThread = steps.filter(
++    (other) =>
++      other !== step &&
++      other.threadId === step.threadId &&
++      stepEnvironment(other, ownerEnvironmentId) === environment,
++  );
++  let lower = start - CLOCK_SKEW_MS;
++  let upper = step.endedAt === null ? Infinity : ms(step.endedAt) + CLOCK_SKEW_MS;
++  for (const other of sameThread) {
++    const otherStart = ms(other.startedAt);
++    if (otherStart < start && other.endedAt !== null) lower = Math.max(lower, ms(other.endedAt));
++    if (otherStart > start) upper = Math.min(upper, otherStart);
++  }
++  const owned = new Set<string>();
++  const sorted = runs.toSorted(
++    (a, b) => DateTime.toEpochMillis(a.requestedAt) - DateTime.toEpochMillis(b.requestedAt),
++  );
++  for (const run of sorted) {
++    const at = DateTime.toEpochMillis(run.requestedAt);
++    const continued =
++      run.restartContinuationOfRunId ??
++      run.manualContinuationOfRunId ??
++      run.usageLimitContinuationOfRunId;
++    if ((at >= lower && at < upper) || (continued !== undefined && owned.has(continued))) {
++      owned.add(run.id);
++    }
++  }
++  return sorted.filter((run) => owned.has(run.id));
++}
++
++function firstLine(text: string): string {
++  const line = text.trim().split("\n", 1)[0] ?? "";
++  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
++}
++
++function messageText(
++  projection: TranscriptProjection,
++  item: TurnItem & { readonly messageId: string },
++) {
++  if (!("text" in item)) return "";
++  if (item.text !== "" || item.textOmitted === undefined) return item.text;
++  return projection.messages.find((message) => message.id === item.messageId)?.text ?? "";
++}
++
++function toolEntry(item: TurnItem): Extract<TranscriptEntry, { kind: "tool" }> | null {
++  const running =
++    item.status === "running" || item.status === "pending" || item.status === "waiting";
++  const base = { kind: "tool" as const, id: item.id, running, failed: item.status === "failed" };
++  switch (item.type) {
++    case "command_execution":
++      return {
++        ...base,
++        tool: "command",
++        label: firstLine(item.title ?? item.input),
++        detail: item.exitCode === undefined ? null : `exit ${item.exitCode}`,
++        failed: base.failed || (item.exitCode !== undefined && item.exitCode !== 0),
++      };
++    case "file_change": {
++      const counts = [
++        item.additions === undefined ? null : `+${item.additions}`,
++        item.deletions === undefined ? null : `−${item.deletions}`,
++      ].filter((part) => part !== null);
++      return {
++        ...base,
++        tool: "file",
++        label: item.fileName,
++        detail: counts.length === 0 ? null : counts.join(" "),
++      };
++    }
++    case "file_search":
++      return { ...base, tool: "search", label: item.title ?? item.pattern ?? "", detail: null };
++    case "web_search":
++      return {
++        ...base,
++        tool: "search",
++        label: item.title ?? item.patterns?.join(", ") ?? "",
++        detail: null,
++      };
++    case "dynamic_tool":
++      return { ...base, tool: "tool", label: item.title ?? item.toolName ?? "", detail: null };
++    case "subagent":
++      return {
++        ...base,
++        tool: "subagent",
++        label: item.title ?? firstLine(item.prompt),
++        detail: null,
++      };
++    default:
++      return null;
++  }
++}
++
++/** What the step's turns said and did, in the order the thread shows them. */
++export function buildStepTranscript(
++  projection: TranscriptProjection,
++  runs: ReadonlyArray<Run>,
++): ReadonlyArray<TranscriptEntry> {
++  if (runs.length === 0) return [];
++  const runIds = new Map(runs.map((run, index) => [run.id as string, index]));
++  const entries: Array<TranscriptEntry> = [];
++  let currentRun: number | null = null;
++  const items = projection.visibleTurnItems
++    .filter((row) => row.visibility !== "inherited" && row.item.runId !== null)
++    .filter((row) => runIds.has(row.item.runId as string))
++    .toSorted((a, b) => a.position - b.position);
++  for (const { item } of items) {
++    const runIndex = runIds.get(item.runId as string)!;
++    if (runs.length > 1 && runIndex !== currentRun) {
++      const run = runs[runIndex]!;
++      entries.push({
++        kind: "turn",
++        id: `turn:${run.id}`,
++        index: runIndex + 1,
++        requestedAt: DateTime.formatIso(run.requestedAt),
++      });
++    }
++    currentRun = runIndex;
++    if (item.type === "user_message") {
++      const script = item.workflowScript === true;
++      entries.push({
++        kind: "user",
++        id: item.id,
++        text: script ? "" : messageText(projection, item),
++        script,
++      });
++    } else if (item.type === "assistant_message") {
++      const text = messageText(projection, item);
++      if (text.trim() !== "" || item.streaming) {
++        entries.push({ kind: "assistant", id: item.id, text, streaming: item.streaming });
++      }
++    } else if (item.type === "error") {
++      entries.push({ kind: "error", id: item.id, text: item.failure.message });
++    } else {
++      const tool = toolEntry(item);
++      if (tool !== null && tool.label !== "") entries.push(tool);
++    }
++  }
++  return entries;
++}
++
++/** The newest `limit` entries, and how many earlier ones that leaves out. */
++export function pageTranscript(
++  entries: ReadonlyArray<TranscriptEntry>,
++  limit: number,
++): { readonly shown: ReadonlyArray<TranscriptEntry>; readonly hidden: number } {
++  if (entries.length <= limit) return { shown: entries, hidden: 0 };
++  return { shown: entries.slice(entries.length - limit), hidden: entries.length - limit };
++}
++
++/** The step's result as text to show when its turns are not there: what it said, else its value. */
++export function stepFallbackText(step: WorkflowStep): string | null {
++  if (step.said !== null && step.said.trim() !== "") return step.said;
++  if (step.result === null) return null;
++  if (typeof step.result === "string") return step.result.trim() === "" ? null : step.result;
++  return `\`\`\`json\n${JSON.stringify(step.result, null, 2)}\n\`\`\``;
++}
 diff --git a/apps/web/src/components/workflows/workflowAttention.logic.test.ts b/apps/web/src/components/workflows/workflowAttention.logic.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..9e55d51917a027b4e2bdb62d3df3b5b769a9416f
@@ -11877,6 +13200,227 @@ index 0000000000000000000000000000000000000000..f65c7b1487cd10bf4e69795f77f7dc2b
 +export function useWorkflowAttention() {
 +  return useAtomValue(workflowAttentionAtom);
 +}
+diff --git a/apps/web/src/components/workflows/workflowConversationLayout.test.ts b/apps/web/src/components/workflows/workflowConversationLayout.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1932268ba5e494440979e38054be038122876b8b
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowConversationLayout.test.ts
+@@ -0,0 +1,125 @@
++import type { WorkflowStep } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { workflowConversationLayout } from "./workflowConversationLayout";
++
++const at = (seconds: number) => new Date(Date.UTC(2026, 11, 15, 9, 0, seconds)).toISOString();
++
++function step(name: string, start: number | string, end: number | string | null): WorkflowStep {
++  return {
++    name,
++    kind: "step",
++    status: end === null ? "running" : "completed",
++    attempts: 1,
++    detail: null,
++    threadId: null,
++    environmentId: null,
++    result: null,
++    said: null,
++    startedAt: typeof start === "number" ? at(start) : start,
++    endedAt: end === null ? null : typeof end === "number" ? at(end) : end,
++  };
++}
++
++const names = (regions: WorkflowStep[][][]) =>
++  regions.map((region) => region.map((lane) => lane.map((s) => s.name)));
++
++describe("the conversation layout", () => {
++  it("is empty for a run with no steps", () => {
++    expect(workflowConversationLayout([])).toEqual([]);
++  });
++
++  it("gives each serial step its own region, and a step ending as the next starts is serial", () => {
++    const layout = workflowConversationLayout([
++      step("a", 0, 5),
++      step("b", 5, 9),
++      step("c", 12, 20),
++    ]);
++    expect(names(layout)).toEqual([[["a"]], [["b"]], [["c"]]]);
++  });
++
++  it("puts overlapping steps side by side and orders regions by time, not input order", () => {
++    const layout = workflowConversationLayout([
++      step("late", 30, 31),
++      step("b", 2, 8),
++      step("a", 0, 6),
++    ]);
++    expect(names(layout)).toEqual([[["a"], ["b"]], [["late"]]]);
++  });
++
++  it("joins a chain of overlaps into one region and reuses a lane once it is free", () => {
++    // a overlaps b, b overlaps c, a and c do not: two lanes are enough.
++    const layout = workflowConversationLayout([step("a", 0, 4), step("b", 3, 8), step("c", 5, 9)]);
++    expect(names(layout)).toEqual([[["a", "c"], ["b"]]]);
++  });
++
++  it("uses as many lanes as the most steps running at once", () => {
++    const layout = workflowConversationLayout([
++      step("long", 0, 20),
++      step("x", 1, 5),
++      step("y", 2, 6),
++      step("z", 6, 9),
++      step("w", 7, 8),
++    ]);
++    expect(names(layout)).toEqual([[["long"], ["x", "z"], ["y", "w"]]]);
++  });
++
++  it("treats running steps as open, so they overlap each other and everything after", () => {
++    const layout = workflowConversationLayout([
++      step("before", 0, 1),
++      step("agent", 2, null),
++      step("watch", 3, null),
++      step("later", 50, 51),
++    ]);
++    expect(names(layout)).toEqual([[["before"]], [["agent"], ["watch"], ["later"]]]);
++  });
++
++  it("keeps synchronous steps logged at the same instant serial", () => {
++    const layout = workflowConversationLayout([step("a", 4, 4), step("b", 4, 4), step("c", 4, 4)]);
++    expect(names(layout)).toEqual([[["a"]], [["b"]], [["c"]]]);
++  });
++
++  it("puts an instant at a span's start before the span, and one strictly inside beside it", () => {
++    const layout = workflowConversationLayout([
++      step("agent", 0, 10),
++      step("starter", 0, 0),
++      step("inside", 5, 5),
++      step("atEnd", 10, 10),
++    ]);
++    expect(names(layout)).toEqual([[["starter"]], [["agent"], ["inside"]], [["atEnd"]]]);
++  });
++
++  it("reads a finished step without a usable end as an instant", () => {
++    const missing = { ...step("missing", 2, null), status: "completed" as const };
++    const layout = workflowConversationLayout([
++      step("a", 0, 1),
++      missing,
++      step("garbled", 3, "not a time"),
++      step("backwards", 6, 4),
++      step("b", 7, 8),
++    ]);
++    expect(names(layout)).toEqual([
++      [["a"]],
++      [["missing"]],
++      [["garbled"]],
++      [["backwards"]],
++      [["b"]],
++    ]);
++  });
++
++  it("shows a step with an unreadable start alone after the region of the step before it", () => {
++    const layout = workflowConversationLayout([
++      step("first", "nope", null),
++      step("a", 0, 6),
++      step("broken", "nope", 3),
++      step("b", 2, 8),
++      step("c", 9, 10),
++    ]);
++    expect(names(layout)).toEqual([[["first"]], [["a"], ["b"]], [["broken"]], [["c"]]]);
++  });
++
++  it("keeps the input order for steps that start together", () => {
++    const input = [step("b", 0, 5), step("a", 0, 5), step("c", 0, 5)];
++    expect(names(workflowConversationLayout(input))).toEqual([[["b"], ["a"], ["c"]]]);
++  });
++});
+diff --git a/apps/web/src/components/workflows/workflowConversationLayout.ts b/apps/web/src/components/workflows/workflowConversationLayout.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..6031a300b4aea2756024be0405b6653b0d42f667
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowConversationLayout.ts
+@@ -0,0 +1,84 @@
++import type { WorkflowStep } from "@t3tools/contracts";
++
++/** Regions contain non-overlapping lanes. Timestamps are half-open, with instants only overlapping strictly inside a span. */
++export function workflowConversationLayout(steps: readonly WorkflowStep[]): WorkflowStep[][][] {
++  const timed: Timed[] = [];
++  const untimed: { step: WorkflowStep; after: number }[] = [];
++  let lastTimed = -1;
++  steps.forEach((step, index) => {
++    const start = Date.parse(step.startedAt);
++    if (!Number.isFinite(start)) {
++      untimed.push({ step, after: lastTimed });
++      return;
++    }
++    timed.push({ step, index, start, end: spanEnd(step, start) });
++    lastTimed = index;
++  });
++
++  timed.sort(
++    (a, b) =>
++      a.start - b.start || Number(a.end > a.start) - Number(b.end > b.start) || a.index - b.index,
++  );
++
++  const clusters: Timed[][] = [];
++  const clusterOf = new Map<number, number>();
++  for (const item of timed) {
++    const current = clusters.at(-1);
++    if (current && current.some((member) => overlaps(member, item))) current.push(item);
++    else clusters.push([item]);
++    clusterOf.set(item.index, clusters.length - 1);
++  }
++
++  const before: WorkflowStep[][][] = [];
++  const after = new Map<number, WorkflowStep[][][]>();
++  for (const { step, after: predecessor } of untimed) {
++    const region = [[step]];
++    if (predecessor < 0) {
++      before.push(region);
++      continue;
++    }
++    const cluster = clusterOf.get(predecessor)!;
++    const list = after.get(cluster) ?? [];
++    list.push(region);
++    after.set(cluster, list);
++  }
++
++  const regions = [...before];
++  clusters.forEach((cluster, index) => {
++    regions.push(lanes(cluster));
++    regions.push(...(after.get(index) ?? []));
++  });
++  return regions;
++}
++
++interface Timed {
++  readonly step: WorkflowStep;
++  readonly index: number;
++  readonly start: number;
++  readonly end: number;
++}
++
++function spanEnd(step: WorkflowStep, start: number): number {
++  if (step.endedAt === null) return step.status === "running" ? Number.POSITIVE_INFINITY : start;
++  const end = Date.parse(step.endedAt);
++  return Number.isFinite(end) && end >= start ? end : start;
++}
++
++function overlaps(a: Timed, b: Timed): boolean {
++  const aInstant = a.end === a.start;
++  const bInstant = b.end === b.start;
++  if (aInstant && bInstant) return false;
++  if (aInstant) return b.start < a.start && a.start < b.end;
++  if (bInstant) return a.start < b.start && b.start < a.end;
++  return a.start < b.end && b.start < a.end;
++}
++
++function lanes(cluster: readonly Timed[]): WorkflowStep[][] {
++  const result: Timed[][] = [];
++  for (const item of cluster) {
++    const lane = result.find((candidate) => !candidate.some((other) => overlaps(other, item)));
++    if (lane) lane.push(item);
++    else result.push([item]);
++  }
++  return result.map((lane) => lane.map((item) => item.step));
++}
 diff --git a/apps/web/src/components/workflows/workflowDecision.logic.test.ts b/apps/web/src/components/workflows/workflowDecision.logic.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..fe66cac93e44013b2b96b0919a044298da0fd45a
@@ -12153,6 +13697,26 @@ index 0000000000000000000000000000000000000000..6e2e149c4496f8b3660c3c5eb6bbea4a
 +
 +  return { draft, locked, canAnswer, edit, submit, recheck: () => check(draft, draft.error) };
 +}
+diff --git a/apps/web/src/components/workflows/workflowDisplayName.ts b/apps/web/src/components/workflows/workflowDisplayName.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed5027570b6fb566a98ab5b96693532158722a65
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowDisplayName.ts
+@@ -0,0 +1,14 @@
++const acronyms = new Set(["api", "ci", "cd", "ui", "ipd", "pr", "f8y", "t3", "sql", "db", "ai"]);
++
++export function readableName(value: string) {
++  const words = value.replace(/[-_]+/g, " ").trim().split(/\s+/);
++  return words
++    .map((word, i) =>
++      acronyms.has(word)
++        ? word.toUpperCase()
++        : i === 0
++          ? word.charAt(0).toUpperCase() + word.slice(1)
++          : word,
++    )
++    .join(" ");
++}
 diff --git a/apps/web/src/components/workflows/workflowInbox.logic.test.ts b/apps/web/src/components/workflows/workflowInbox.logic.test.ts
 index e4ccb7107790b5bb74b8e9fa4794b13d415d0c6d..a39ebcd12902e16f7feb7ded82b7f555aa5afcce 100644
 --- a/apps/web/src/components/workflows/workflowInbox.logic.test.ts
@@ -12354,7 +13918,7 @@ index c7766b8ef6f039fc5dea1723d29fb563808f8bf1..39e0f081c38d77a334c5e83e8004e3e9
      const wasPoppedOut = isThreadPoppedOut(threadRef);
      const items = buildThreadActionMenuItems({
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..68a58062547bb642e2aeb2c5486a0ffde89285a7 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..4ee9957d027b8f5fd169b9ab2167968c0976493d 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -12510,7 +14074,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..68a58062547bb642e2aeb2c5486a0ffd
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23424,138 @@
+@@ -23491,5 +23424,146 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -12644,6 +14208,14 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..68a58062547bb642e2aeb2c5486a0ffd
 +  "0b69bf00af5a3397": [["workflow"], " zeigt die verlorene Beobachtung als handlungsbedürftig an."],
 +  "8fb0fb0b2036b099": "Abonnement behalten",
 +  "1c0a4b2cc4332c52": "Abonnement kündigen",
++  "4f1eb9ce99c9cc77": ["Frühere anzeigen (", ["hidden"], ")"],
++  "d37280ea86d43320": "Workflow-Skript",
++  "6d27414854f6d0ff": ["Runde ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Transkript wird geladen…",
++  "0d36babbf367b64f": "Diese Runden sind älter als der geladene Verlauf. Öffne den Thread, um sie zu lesen.",
++  "b1f5a4bfd796ee23": "Für diesen Schritt ist kein Transkript verfügbar.",
++  "edbbd6fdd4c543c2": "Noch keine Schritte",
++  "dd1c4e735e4b3d96": "Parallele Schritte",
 +  "f3145295bc34ea19": "Hook für die Abonnementsteuerung",
 +  "a8f5a3c389c3f116": "Füge den Pfad zu subscription-control.apply aus t3 workflow hooks ein. Dieser Desktop speichert ihn lokal, um Abonnements zu pausieren, fortzusetzen oder zu kündigen.",
 +  "f00c0ab0d5d2b43d": "Der Hook für die Abonnementsteuerung konnte nicht gespeichert werden. Prüfe den Pfad und den lokalen Speicher.",
@@ -12651,7 +14223,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..68a58062547bb642e2aeb2c5486a0ffd
 +  "7956bca9d8fcdc2c": "Dieser Thread enthält zu viele Beobachtungen, um diese hier zu prüfen."
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..041f367cd4ea6c2e94e2b6eb4fbd71a980f77cde 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ac9d72eb9b2f0b98760a1e8ba5c759c29a52998a 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -12807,7 +14379,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..041f367cd4ea6c2e94e2b6eb4fbd71a9
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23054,138 @@
+@@ -23121,5 +23054,146 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -12941,6 +14513,14 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..041f367cd4ea6c2e94e2b6eb4fbd71a9
 +  "0b69bf00af5a3397": [["workflow"], " will show the lost watch as needing attention."],
 +  "8fb0fb0b2036b099": "Keep subscription",
 +  "1c0a4b2cc4332c52": "Cancel subscription",
++  "4f1eb9ce99c9cc77": ["Show earlier (", ["hidden"], ")"],
++  "d37280ea86d43320": "Workflow script",
++  "6d27414854f6d0ff": ["Turn ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Loading the transcript…",
++  "0d36babbf367b64f": "These turns are older than what is loaded. Open the thread to read them.",
++  "b1f5a4bfd796ee23": "No transcript is available for this step.",
++  "edbbd6fdd4c543c2": "No steps yet",
++  "dd1c4e735e4b3d96": "Parallel steps",
 +  "f3145295bc34ea19": "Subscription control hook",
 +  "a8f5a3c389c3f116": "Paste the subscription-control.apply path from t3 workflow hooks. This desktop stores it locally to pause, resume or cancel subscriptions.",
 +  "f00c0ab0d5d2b43d": "Could not save the subscription control hook. Check the path and local storage.",
@@ -12948,7 +14528,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..041f367cd4ea6c2e94e2b6eb4fbd71a9
 +  "7956bca9d8fcdc2c": "Too many watches in this thread to check this one."
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..62cf8e45fa9ee295f067511faa2cce0063249dff 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..338ed2145b625509759878d68daddfd52792f0e9 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -13104,7 +14684,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..62cf8e45fa9ee295f067511faa2cce00
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23354,141 @@
+@@ -23421,5 +23354,149 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -13241,6 +14821,14 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..62cf8e45fa9ee295f067511faa2cce00
 +  ],
 +  "8fb0fb0b2036b099": "Mantener suscripción",
 +  "1c0a4b2cc4332c52": "Cancelar suscripción",
++  "4f1eb9ce99c9cc77": ["Mostrar anteriores (", ["hidden"], ")"],
++  "d37280ea86d43320": "Script del flujo de trabajo",
++  "6d27414854f6d0ff": ["Turno ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Cargando la transcripción…",
++  "0d36babbf367b64f": "Estos turnos son anteriores al historial cargado. Abre el hilo para leerlos.",
++  "b1f5a4bfd796ee23": "No hay transcripción para este paso.",
++  "edbbd6fdd4c543c2": "Aún no hay pasos",
++  "dd1c4e735e4b3d96": "Pasos en paralelo",
 +  "f3145295bc34ea19": "Hook de control de suscripciones",
 +  "a8f5a3c389c3f116": "Pega la ruta de subscription-control.apply de t3 workflow hooks. Este escritorio la guarda localmente para pausar, reanudar o cancelar suscripciones.",
 +  "f00c0ab0d5d2b43d": "No se pudo guardar el hook de control de suscripciones. Comprueba la ruta y el almacenamiento local.",
@@ -13248,7 +14836,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..62cf8e45fa9ee295f067511faa2cce00
 +  "7956bca9d8fcdc2c": "Hay demasiados seguimientos en este hilo para comprobar este."
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..0cc8cdd13d49b43c83e00f6162b0b6ef08b1e0c2 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..e8bd3c7f6c7ee703b333b37216dd236a0e746fb2 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -13404,7 +14992,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..0cc8cdd13d49b43c83e00f6162b0b6ef
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23461,141 @@
+@@ -23528,5 +23461,149 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -13541,6 +15129,14 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..0cc8cdd13d49b43c83e00f6162b0b6ef
 +  ],
 +  "8fb0fb0b2036b099": "Conserver l’abonnement",
 +  "1c0a4b2cc4332c52": "Annuler l’abonnement",
++  "4f1eb9ce99c9cc77": ["Afficher les précédents (", ["hidden"], ")"],
++  "d37280ea86d43320": "Script du workflow",
++  "6d27414854f6d0ff": ["Tour ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Chargement de la transcription…",
++  "0d36babbf367b64f": "Ces tours précèdent l’historique chargé. Ouvrez le fil pour les lire.",
++  "b1f5a4bfd796ee23": "Aucune transcription disponible pour cette étape.",
++  "edbbd6fdd4c543c2": "Aucune étape pour le moment",
++  "dd1c4e735e4b3d96": "Étapes en parallèle",
 +  "f3145295bc34ea19": "Hook de contrôle des abonnements",
 +  "a8f5a3c389c3f116": "Collez le chemin de subscription-control.apply indiqué par t3 workflow hooks. Ce poste le stocke localement pour mettre en pause, reprendre ou annuler des abonnements.",
 +  "f00c0ab0d5d2b43d": "Impossible d’enregistrer le hook de contrôle des abonnements. Vérifiez le chemin et le stockage local.",
@@ -13548,7 +15144,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..0cc8cdd13d49b43c83e00f6162b0b6ef
 +  "7956bca9d8fcdc2c": "Trop de suivis dans ce fil pour vérifier celui-ci."
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d76075a0a0572f1e77825bd86c2163f33d16fcef 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..5c52703359b28ef7c9ab6f3b6f16b87ffa259f54 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -13714,7 +15310,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d76075a0a0572f1e77825bd86c2163f3
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22324,138 @@
+@@ -22382,5 +22324,146 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -13848,6 +15444,14 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d76075a0a0572f1e77825bd86c2163f3
 +  "0b69bf00af5a3397": [["workflow"], " では、失われた監視が要対応として表示されます。"],
 +  "8fb0fb0b2036b099": "サブスクリプションを維持",
 +  "1c0a4b2cc4332c52": "サブスクリプションをキャンセル",
++  "4f1eb9ce99c9cc77": ["前の履歴を表示 (", ["hidden"], ")"],
++  "d37280ea86d43320": "ワークフロースクリプト",
++  "6d27414854f6d0ff": ["ターン ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "会話履歴を読み込み中…",
++  "0d36babbf367b64f": "これらのターンは読み込まれた履歴より前のものです。スレッドを開いて確認してください。",
++  "b1f5a4bfd796ee23": "このステップの会話履歴はありません。",
++  "edbbd6fdd4c543c2": "まだステップがありません",
++  "dd1c4e735e4b3d96": "並列ステップ",
 +  "f3145295bc34ea19": "サブスクリプション操作フック",
 +  "a8f5a3c389c3f116": "t3 workflow hooks に表示される subscription-control.apply のパスを貼り付けてください。このデスクトップはサブスクリプションの一時停止・再開・キャンセルのため、パスをローカルに保存します。",
 +  "f00c0ab0d5d2b43d": "サブスクリプション操作フックを保存できませんでした。パスとローカルストレージを確認してください。",
@@ -13855,7 +15459,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..d76075a0a0572f1e77825bd86c2163f3
 +  "7956bca9d8fcdc2c": "このスレッドの監視対象が多すぎるため、確認できません。"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..ec6be12c149062e11a6eeeaa95aa99adac7433b0 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..a4190387d247048419f18d537968cd8ee8b26293 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -14022,7 +15626,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..ec6be12c149062e11a6eeeaa95aa99ad
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22156,138 @@
+@@ -22215,5 +22156,146 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -14156,6 +15760,14 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..ec6be12c149062e11a6eeeaa95aa99ad
 +  "0b69bf00af5a3397": [["workflow"], "에서 잃어버린 지켜보기를 확인 필요로 표시합니다."],
 +  "8fb0fb0b2036b099": "구독 유지",
 +  "1c0a4b2cc4332c52": "구독 취소",
++  "4f1eb9ce99c9cc77": ["이전 항목 표시 (", ["hidden"], ")"],
++  "d37280ea86d43320": "워크플로 스크립트",
++  "6d27414854f6d0ff": ["턴 ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "대화 기록을 불러오는 중…",
++  "0d36babbf367b64f": "불러온 기록보다 이전의 턴입니다. 스레드를 열어 확인하세요.",
++  "b1f5a4bfd796ee23": "이 단계의 대화 기록이 없습니다.",
++  "edbbd6fdd4c543c2": "아직 단계가 없습니다",
++  "dd1c4e735e4b3d96": "병렬 단계",
 +  "f3145295bc34ea19": "구독 제어 훅",
 +  "a8f5a3c389c3f116": "t3 workflow hooks의 subscription-control.apply 경로를 붙여넣으세요. 이 데스크톱은 구독을 일시 중지, 재개 또는 취소하기 위해 이 경로를 로컬에 저장합니다.",
 +  "f00c0ab0d5d2b43d": "구독 제어 훅을 저장할 수 없습니다. 경로와 로컬 저장소를 확인하세요.",
@@ -14163,7 +15775,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..ec6be12c149062e11a6eeeaa95aa99ad
 +  "7956bca9d8fcdc2c": "이 스레드에 감시 항목이 너무 많아 이 항목을 확인할 수 없습니다."
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..cc039f270aa19e7253424250ae20033f83fef06d 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..01904939f0e36b76e28b197d81302d12f63911f3 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -14315,7 +15927,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..cc039f270aa19e7253424250ae20033f
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24996,138 @@
+@@ -25067,5 +24996,146 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -14449,6 +16061,14 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..cc039f270aa19e7253424250ae20033f
 +  "0b69bf00af5a3397": [["workflow"], " pokaże utraconą obserwację jako wymagającą uwagi."],
 +  "8fb0fb0b2036b099": "Zachowaj subskrypcję",
 +  "1c0a4b2cc4332c52": "Anuluj subskrypcję",
++  "4f1eb9ce99c9cc77": ["Pokaż wcześniejsze (", ["hidden"], ")"],
++  "d37280ea86d43320": "Skrypt przepływu pracy",
++  "6d27414854f6d0ff": ["Tura ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Wczytywanie transkrypcji…",
++  "0d36babbf367b64f": "Te tury są starsze niż wczytana historia. Otwórz wątek, aby je przeczytać.",
++  "b1f5a4bfd796ee23": "Brak transkrypcji tego kroku.",
++  "edbbd6fdd4c543c2": "Nie ma jeszcze kroków",
++  "dd1c4e735e4b3d96": "Kroki równoległe",
 +  "f3145295bc34ea19": "Hook sterowania subskrypcjami",
 +  "a8f5a3c389c3f116": "Wklej ścieżkę subscription-control.apply z t3 workflow hooks. Ten komputer zapisuje ją lokalnie, aby wstrzymywać, wznawiać lub anulować subskrypcje.",
 +  "f00c0ab0d5d2b43d": "Nie udało się zapisać hooka sterowania subskrypcjami. Sprawdź ścieżkę i pamięć lokalną.",
@@ -14456,7 +16076,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..cc039f270aa19e7253424250ae20033f
 +  "7956bca9d8fcdc2c": "W tym wątku jest za dużo obserwacji, aby sprawdzić tę."
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..b394ae36a7501e18327075d47c831bcd40b67aaf 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..13a980df6cdf981b4ecb14ff556840cae48560c5 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -14612,7 +16232,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..b394ae36a7501e18327075d47c831bcd
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23362,141 @@
+@@ -23429,5 +23362,149 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -14749,6 +16369,14 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..b394ae36a7501e18327075d47c831bcd
 +  ],
 +  "8fb0fb0b2036b099": "Manter assinatura",
 +  "1c0a4b2cc4332c52": "Cancelar assinatura",
++  "4f1eb9ce99c9cc77": ["Mostrar anteriores (", ["hidden"], ")"],
++  "d37280ea86d43320": "Script do fluxo de trabalho",
++  "6d27414854f6d0ff": ["Turno ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Carregando transcrição…",
++  "0d36babbf367b64f": "Esses turnos são anteriores ao histórico carregado. Abra a conversa para lê-los.",
++  "b1f5a4bfd796ee23": "Não há transcrição para esta etapa.",
++  "edbbd6fdd4c543c2": "Ainda não há etapas",
++  "dd1c4e735e4b3d96": "Etapas paralelas",
 +  "f3145295bc34ea19": "Hook de controle de assinaturas",
 +  "a8f5a3c389c3f116": "Cole o caminho de subscription-control.apply exibido por t3 workflow hooks. Este desktop o armazena localmente para pausar, retomar ou cancelar assinaturas.",
 +  "f00c0ab0d5d2b43d": "Não foi possível salvar o hook de controle de assinaturas. Verifique o caminho e o armazenamento local.",
@@ -14756,7 +16384,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..b394ae36a7501e18327075d47c831bcd
 +  "7956bca9d8fcdc2c": "Há muitos monitoramentos nesta conversa para verificar este."
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..1730dcd0cd27af08179eecf91a654452c58be6ba 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..39519ba946bceaa81aed6214e054efff440f438b 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -14910,7 +16538,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..1730dcd0cd27af08179eecf91a654452
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24840,138 @@
+@@ -24913,5 +24840,146 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -15044,6 +16672,14 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..1730dcd0cd27af08179eecf91a654452
 +  "0b69bf00af5a3397": [["workflow"], " покажет потерянное отслеживание как требующее внимания."],
 +  "8fb0fb0b2036b099": "Оставить подписку",
 +  "1c0a4b2cc4332c52": "Отменить подписку",
++  "4f1eb9ce99c9cc77": ["Показать предыдущие (", ["hidden"], ")"],
++  "d37280ea86d43320": "Скрипт процесса",
++  "6d27414854f6d0ff": ["Ход ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Загрузка переписки…",
++  "0d36babbf367b64f": "Эти ходы предшествуют загруженной истории. Откройте ветку, чтобы прочитать их.",
++  "b1f5a4bfd796ee23": "Для этого шага нет переписки.",
++  "edbbd6fdd4c543c2": "Шагов пока нет",
++  "dd1c4e735e4b3d96": "Параллельные шаги",
 +  "f3145295bc34ea19": "Хук управления подписками",
 +  "a8f5a3c389c3f116": "Вставьте путь subscription-control.apply из t3 workflow hooks. Этот компьютер хранит его локально, чтобы приостанавливать, возобновлять и отменять подписки.",
 +  "f00c0ab0d5d2b43d": "Не удалось сохранить хук управления подписками. Проверьте путь и локальное хранилище.",
@@ -15051,7 +16687,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..1730dcd0cd27af08179eecf91a654452
 +  "7956bca9d8fcdc2c": "В этой ветке слишком много подписок, чтобы проверить эту."
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..31a8c8e285ea55f9594fd29e6d91fbd460225a80 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..e5a3b9ff7d68b0b53bf8625549b12841fcbfe2cd 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -15207,7 +16843,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..31a8c8e285ea55f9594fd29e6d91fbd4
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23195,141 @@
+@@ -23262,5 +23195,149 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -15344,6 +16980,14 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..31a8c8e285ea55f9594fd29e6d91fbd4
 +  ],
 +  "8fb0fb0b2036b099": "Behåll prenumerationen",
 +  "1c0a4b2cc4332c52": "Avbryt prenumerationen",
++  "4f1eb9ce99c9cc77": ["Visa tidigare (", ["hidden"], ")"],
++  "d37280ea86d43320": "Arbetsflödesskript",
++  "6d27414854f6d0ff": ["Tur ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "Läser in utskriften…",
++  "0d36babbf367b64f": "Dessa turer är äldre än den inlästa historiken. Öppna tråden för att läsa dem.",
++  "b1f5a4bfd796ee23": "Ingen utskrift finns för det här steget.",
++  "edbbd6fdd4c543c2": "Inga steg ännu",
++  "dd1c4e735e4b3d96": "Parallella steg",
 +  "f3145295bc34ea19": "Hook för prenumerationsstyrning",
 +  "a8f5a3c389c3f116": "Klistra in sökvägen till subscription-control.apply från t3 workflow hooks. Den här datorn sparar den lokalt för att pausa, återuppta eller avbryta prenumerationer.",
 +  "f00c0ab0d5d2b43d": "Kunde inte spara hooken för prenumerationsstyrning. Kontrollera sökvägen och den lokala lagringen.",
@@ -15351,7 +16995,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..31a8c8e285ea55f9594fd29e6d91fbd4
 +  "7956bca9d8fcdc2c": "Tråden har för många bevakningar för att kontrollera denna."
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..0963cd0ae9d876253f5e24a72610b7c4f64b2458 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d5833ab67ab5a5bcf536627b095dc5bfc87ffc02 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -15522,7 +17166,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..0963cd0ae9d876253f5e24a72610b7c4
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21779,134 @@
+@@ -21838,5 +21779,142 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
@@ -15652,6 +17296,14 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..0963cd0ae9d876253f5e24a72610b7c4
 +  "0b69bf00af5a3397": [["workflow"], " 会将丢失的关注显示为需要处理。"],
 +  "8fb0fb0b2036b099": "保留订阅",
 +  "1c0a4b2cc4332c52": "取消订阅",
++  "4f1eb9ce99c9cc77": ["显示更早的记录 (", ["hidden"], ")"],
++  "d37280ea86d43320": "工作流脚本",
++  "6d27414854f6d0ff": ["轮次 ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "8aa074d78b4c32e1": "正在加载对话记录…",
++  "0d36babbf367b64f": "这些轮次早于已加载的历史记录。打开会话即可查看。",
++  "b1f5a4bfd796ee23": "此步骤没有对话记录。",
++  "edbbd6fdd4c543c2": "暂无步骤",
++  "dd1c4e735e4b3d96": "并行步骤",
 +  "f3145295bc34ea19": "订阅控制钩子",
 +  "a8f5a3c389c3f116": "粘贴 t3 workflow hooks 中的 subscription-control.apply 路径。此桌面端会将其保存在本地，用于暂停、恢复或取消订阅。",
 +  "f00c0ab0d5d2b43d": "无法保存订阅控制钩子。请检查路径和本地存储。",
@@ -15882,10 +17534,10 @@ index 0000000000000000000000000000000000000000..8b5780ce8d9196ebcf10ebe059ddbcf6
 +  }
 +}
 diff --git a/apps/web/src/routes/_chat.workflows.tsx b/apps/web/src/routes/_chat.workflows.tsx
-index a7b0d9e7a5d068ae31b3c6b2142c1d6a8052f94c..4dbcb4ddaa059b04a4f0101aac97238e818ee2cf 100644
+index a7b0d9e7a5d068ae31b3c6b2142c1d6a8052f94c..18571483f158b755fbdfc09c24feccdaa05be279 100644
 --- a/apps/web/src/routes/_chat.workflows.tsx
 +++ b/apps/web/src/routes/_chat.workflows.tsx
-@@ -27,16 +27,26 @@ const sliceParam = (value: unknown) => {
+@@ -27,16 +27,29 @@ const sliceParam = (value: unknown) => {
  };
  
  export const Route = createFileRoute("/_chat/workflows")({
@@ -15914,6 +17566,9 @@ index a7b0d9e7a5d068ae31b3c6b2142c1d6a8052f94c..4dbcb4ddaa059b04a4f0101aac97238e
 +      question: typeof raw.question === "string" && raw.question ? raw.question : undefined,
 +      filter: typeof raw.filter === "string" ? raw.filter : undefined,
 +      ...readWorkflowPane(raw.pane, raw.tab),
++      ...(raw.view === "conversation" && run && sliceParam(raw.env)
++        ? { view: "conversation" as const }
++        : {}),
 +      ...(raw.view === "queue" ? { view: "queue" as const } : {}),
 +      ...(raw.detail === "run" ? { detail: "run" as const } : {}),
 +      ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
