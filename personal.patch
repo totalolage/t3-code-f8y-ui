@@ -2152,10 +2152,10 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..afac46772706d8017fcd203d34ef30ffda3f8f0d
+index 0000000000000000000000000000000000000000..cfeb97f5274285aaf21812ab2d93512de45c5d49
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,210 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2263,16 +2263,19 @@ index 0000000000000000000000000000000000000000..afac46772706d8017fcd203d34ef30ff
 +  const row = {
 +    id: "sub_mock",
 +    connector: "sample",
-+    subject: "longsubjectwithoutanybreaksorwhitespace",
-+    state: { _tag: "Expired" },
-+    expiresAt: "2000-01-01T00:00:00Z",
++    subject: "slack:" + "a".repeat(64),
++    displayName: "#launch",
++    label: "longsubjectwithoutanybreaksorwhitespace",
++    icon: { mediaType: "image/svg+xml", data: btoa('<svg xmlns="http://www.w3.org/2000/svg"/>') },
++    state: { _tag: "Paused" },
++    expiresAt: "2099-01-01T00:00:00Z",
 +    wakeTarget: { harness: "t3", sessionId: thread.threadId },
 +  };
 +  const body = new ReadableStream<Uint8Array>({
 +    start(controller) {
 +      controller.enqueue(
 +        new TextEncoder().encode(
-+          `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: [row] })}\n\n`,
++          `event: subscriptions\ndata: ${JSON.stringify({ subscriptions: [row, { ...row, id: "done", state: { _tag: "Ended" } }, { ...row, id: "old", state: { _tag: "Cancelled" } }, { ...row, id: "late", expiresAt: "2000-01-01T00:00:00Z" }] })}\n\n`,
 +        ),
 +      );
 +    },
@@ -2297,13 +2300,23 @@ index 0000000000000000000000000000000000000000..afac46772706d8017fcd203d34ef30ff
 +  try {
 +    await using screen = await render(panel(thread));
 +    const item = screen.getByRole("listitem");
-+    await expect.element(screen.getByText("Expired")).toBeVisible();
++    await expect.element(screen.getByText("Paused")).toBeVisible();
++    await expect.element(screen.getByText("#launch")).toBeVisible();
++    expect(screen.container.querySelectorAll("li")).toHaveLength(1);
++    expect(screen.container.querySelector("img")?.src).toBe(
++      "data:image/svg+xml;base64," + row.icon.data,
++    );
++    expect(screen.container.textContent).not.toContain(row.subject);
++    await expect.element(screen.getByRole("heading", { name: "Subscriptions" })).toBeVisible();
++    await screen.rerender(panel({ ...thread }));
++    expect(requests).toHaveLength(1);
++    await expect.element(item).toBeVisible();
 +    await userEvent.tab();
 +    await expect.element(item).toHaveFocus();
 +    expect(item.element().scrollWidth).toBeLessThanOrEqual(item.element().clientWidth);
 +    await screen.rerender(panel({ ...thread, threadId: ThreadId.make("next") }));
 +    expect(requests[0]?.signal?.aborted).toBe(true);
-+    expect(screen.container.textContent).not.toContain(row.subject);
++    expect(screen.container.textContent).not.toContain(row.label);
 +    await expect.element(screen.getByText("Rejected auth")).toBeVisible();
 +    await screen.rerender(panel({ ...thread, environmentId: EnvironmentId.make("remote") }));
 +    expect(screen.container.textContent).toBe("");
@@ -2312,12 +2325,53 @@ index 0000000000000000000000000000000000000000..afac46772706d8017fcd203d34ef30ff
 +    saveWatchingConfig(null);
 +  }
 +});
++
++it("stays hidden while connecting or empty and shows Offline once the API fails", async () => {
++  saveWatchingConfig(watchingConfig("http://127.0.0.1:8123", "synthetic"));
++  const original = window.fetch.bind(window);
++  const replies = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
++  let calls = 0;
++  using _fetch = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
++    if (!String(input).startsWith("http://127.0.0.1:8123/")) return original(input, init);
++    const reply = replies[calls++];
++    return reply ? reply.promise : new Promise<Response>(() => {});
++  });
++  using _local = vi.spyOn(localEnvironmentIdAtom, "read").mockReturnValue(thread.environmentId);
++  try {
++    await using screen = await render(
++      <RegistryProvider>
++        <ThreadWatchingSection threadRef={thread} />
++      </RegistryProvider>,
++    );
++    await vi.waitFor(() => expect(calls).toBe(1));
++    expect(screen.container.textContent).toBe("");
++    replies[0]!.resolve(
++      new Response(
++        new ReadableStream({
++          start(controller) {
++            controller.enqueue(
++              new TextEncoder().encode(`event: subscriptions\ndata: {"subscriptions":[]}\n\n`),
++            );
++            controller.close();
++          },
++        }),
++      ),
++    );
++    await vi.waitFor(() => expect(calls).toBe(2), { timeout: 3000 });
++    expect(screen.container.textContent).toBe("");
++    replies[1]!.reject(new TypeError("Failed to fetch"));
++    await expect.element(screen.getByText("Offline")).toBeVisible();
++    expect(screen.container.querySelectorAll('[role="status"]')).toHaveLength(1);
++  } finally {
++    saveWatchingConfig(null);
++  }
++});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..a56f6c84aa4e5dcbe82f6efb71759d60d62ec51c
+index 0000000000000000000000000000000000000000..2dfc96d1b7a7ae7d0f49ce463b777a647765cdef
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,163 @@
+@@ -0,0 +1,211 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -2330,6 +2384,7 @@ index 0000000000000000000000000000000000000000..a56f6c84aa4e5dcbe82f6efb71759d60
 +import { isLocalClient, useWatchingConfig } from "../../watching/settings";
 +import { subscriptionStatus, watchingStore, type Subscription } from "../../watching/stream";
 +import { RenderErrorBoundary } from "../RenderErrorBoundary";
++import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 +import { useWorkflowAttention } from "../workflows/workflowAttention";
 +import { WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "../workflows/WorkflowRunProgress";
 +import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -2410,72 +2465,119 @@ index 0000000000000000000000000000000000000000..a56f6c84aa4e5dcbe82f6efb71759d60
 +  return (
 +    <RenderErrorBoundary
 +      resetKeys={[local, threadRef.threadId]}
-+      fallback={<p className={noteClass}>{gt`Watching unavailable`}</p>}
++      fallback={<p className={noteClass}>{gt`Subscriptions unavailable`}</p>}
 +    >
-+      <LocalWatching threadRef={threadRef} />
++      <LocalSubscriptions threadRef={threadRef} />
 +    </RenderErrorBoundary>
 +  );
 +}
 +
-+function LocalWatching({ threadRef: { environmentId, threadId } }: Props) {
++function LocalSubscriptions({ threadRef: { environmentId, threadId } }: Props) {
 +  const gt = useGT();
 +  const heading = useId();
 +  const local = useAtomValue(localEnvironmentIdAtom);
 +  const config = useWatchingConfig();
-+  const store = watchingStore({ environmentId, threadId }, local, config);
++  const baseUrl = config?.baseUrl;
++  const token = config?.token;
++  // The config decodes to a fresh object on every render, so key the connection by its fields.
++  const store = watchingStore(
++    { environmentId, threadId },
++    local,
++    baseUrl === undefined || token === undefined ? null : { baseUrl, token },
++  );
 +  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
-+  if (state.kind === "unconfigured") return null;
++  const now = Date.parse(`${useNowMinute()}Z`);
++  const current =
++    state.kind === "list"
++      ? state.rows.filter((row) => {
++          const status = subscriptionStatus(row, now);
++          return status === "Active" || status === "Paused";
++        })
++      : [];
++  if (state.kind === "list" && current.length === 0) return null;
++  if (state.kind === "unconfigured" || state.kind === "connecting" || state.kind === "empty") {
++    return null;
++  }
 +  return (
-+    <ThreadDetailsSection headingId={heading} title={gt`Watching`} separated={false}>
++    <ThreadDetailsSection headingId={heading} title={gt`Subscriptions`} separated={false}>
 +      {state.kind === "list" ? (
-+        <Subscriptions rows={state.rows} />
++        <Subscriptions rows={current} />
 +      ) : (
 +        <p role="status" className={noteClass}>
-+          {
-+            {
-+              connecting: gt`Connecting…`,
-+              offline: gt`Offline`,
-+              rejected: gt`Rejected auth`,
-+              empty: gt`No subscriptions`,
-+            }[state.kind]
-+          }
++          {state.kind === "offline" ? gt`Offline` : gt`Rejected auth`}
 +        </p>
 +      )}
 +    </ThreadDetailsSection>
 +  );
 +}
 +
++function readable(value?: string) {
++  const text = value?.trim().replace(/^issue:/, "");
++  return text && !/^(?:[\w-]+:|scope-)?[a-f\d]{32,}$/i.test(text) ? text : undefined;
++}
++
 +function Subscriptions({ rows }: { rows: readonly Subscription[] }) {
 +  const gt = useGT();
 +  const locale = useLocale();
-+  const now = Date.parse(`${useNowMinute()}Z`);
 +  const date = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" });
-+  const labels = {
-+    Active: gt`Active`,
-+    Paused: gt`Paused`,
-+    Expired: gt`Expired`,
-+    Ended: gt`Ended`,
-+    Cancelled: gt`Cancelled`,
-+  };
 +  return (
-+    <ul>
++    <ul className="space-y-0.5">
 +      {rows.map((row) => {
-+        const status = subscriptionStatus(row, now);
++        const connector = connectorLabels.get(row.connector) ?? row.connector;
++        const subject = readable(row.renamed) ?? readable(row.subject);
++        const title = readable(row.label) ?? readable(row.displayName) ?? subject ?? connector;
++        const detail = [
++          subject,
++          readable(row.displayName),
++          readable(row.intent),
++          row.eventTypes?.join(", "),
++          connector,
++        ].find((value) => value && value !== title);
++        const expiry = gt`Expiry ${{ time: date.format(Date.parse(row.expiresAt)) }}`;
++        const icon = row.icon;
 +        return (
-+          <li key={row.id} tabIndex={0} className={rowClass}>
-+            <span className="flex flex-wrap justify-between gap-x-2 text-2xs text-muted-foreground">
-+              <span>{connectorLabels.get(row.connector) ?? row.connector}</span>
-+              <span
-+                className={status === "Expired" ? "font-medium text-warning-foreground" : undefined}
-+              >
-+                {labels[status]}
++          <Tooltip key={row.id}>
++            <TooltipTrigger render={<li tabIndex={0} className={rowClass} />}>
++              <span className="flex min-w-0 items-start gap-2">
++                {icon && icon.data.length <= 43692 && /^[A-Za-z0-9+/]+=*$/.test(icon.data) ? (
++                  <img
++                    className="mt-0.5 size-4 shrink-0 object-contain"
++                    src={`data:${icon.mediaType};base64,${icon.data}`}
++                    alt={connector}
++                  />
++                ) : null}
++                <span className="min-w-0 flex-1">
++                  <span className="flex items-center gap-1.5">
++                    <span className="line-clamp-2 min-w-0 flex-1 font-medium">{title}</span>
++                    {row.state._tag === "Paused" ? (
++                      <span className="text-2xs text-warning-foreground">{gt`Paused`}</span>
++                    ) : (
++                      <span
++                        role="img"
++                        aria-label={gt`Active`}
++                        className="size-1.5 shrink-0 rounded-full bg-success"
++                      />
++                    )}
++                  </span>
++                  {detail && (
++                    <span className="line-clamp-2 text-2xs text-muted-foreground">{detail}</span>
++                  )}
++                  <time className="sr-only" dateTime={row.expiresAt}>
++                    {expiry}
++                  </time>
++                </span>
 +              </span>
-+            </span>
-+            <span className="font-medium">{row.renamed || row.subject}</span>
-+            <time className="text-2xs text-muted-foreground" dateTime={row.expiresAt}>
-+              {gt`Expiry ${{ time: date.format(Date.parse(row.expiresAt)) }}`}
-+            </time>
-+          </li>
++            </TooltipTrigger>
++            <TooltipPopup className="max-w-72 whitespace-pre-line [overflow-wrap:anywhere]">
++              {Array.from(
++                new Set(
++                  [title, detail, readable(row.intent), row.eventTypes?.join(", "), expiry].filter(
++                    Boolean,
++                  ),
++                ),
++              ).join("\n")}
++            </TooltipPopup>
++          </Tooltip>
 +        );
 +      })}
 +    </ul>
@@ -2873,14 +2975,14 @@ index 7d0beb78f8979a052f1f879af906dbb98a9d2f27..cd43722328577dfbb154ce341433c002
    );
    return (
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..42e37ad931033898387470c414d99f2e3b3967a7 100644
+index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..ba1ee68afa59e278811df166a8033201728ba5c8 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 @@ -44,6 +44,7 @@ import { useClientSettings } from "../../hooks/useSettings";
  import { useProject, useServerConfigs } from "../../state/entities";
  import { filesystemEnvironment } from "../../state/filesystem";
  import { useEnvironmentQuery } from "../../state/query";
-+import { ThreadWorkflowSection, ThreadWatchingSection } from "./ThreadActivitySections";
++import { ThreadWatchingSection, ThreadWorkflowSection } from "./ThreadActivitySections";
  import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
  import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
  import { cn } from "../../lib/utils";
@@ -3110,7 +3212,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17d57f76bd 100644
+index 0f99901b30a81c72cb09d71708deb3df913a7742..3974a40c9c817275eb01e69db121b0f18a6c790d 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -15,6 +15,7 @@ import "~/index.css";
@@ -3181,12 +3283,12 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
    const child = screen.getByRole("button", { name: /Idle child/ });
    await expect.element(child).toBeEnabled();
    const panelRef = scopeThreadRef(environmentId, projection.thread.id);
-@@ -280,3 +299,274 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+@@ -280,3 +299,284 @@ it("opens an idle child beside the thread, and in its place with the modifier",
    );
    expect(panel().surfaces).toHaveLength(1);
  });
 +
-+it("keeps live descendants visible and stacks finished siblings independently by width and count", async () => {
++it("keeps live descendants visible, folds failed roots with completed ones and stacks finished siblings independently by width and count", async () => {
 +  setup();
 +  const projection = makeThreadProjectionFixture();
 +  state.projection = projection;
@@ -3206,6 +3308,8 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
 +  const parent = child("Parent", root);
 +  const bridge = child("Bridge", parent.id);
 +  const running = child("Running leaf", bridge.id, "running");
++  const failedCoordinator = child("Failed coordinator", root, "failed");
++  const brokenParent = child("Broken parent", root);
 +  state.relatedShells = [parent];
 +  state.family = {
 +    snapshotSequence: 1,
@@ -3213,6 +3317,10 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
 +      parent,
 +      bridge,
 +      running,
++      failedCoordinator,
++      child("Live helper", failedCoordinator.id, "running"),
++      brokenParent,
++      child("Broken child", brokenParent.id, "failed"),
 +      child("Failed review", root, "failed"),
 +      ...Array.from({ length: 7 }, (_, i) => child("Direct " + i, root)),
 +      ...Array.from({ length: 5 }, (_, i) => child("Inner " + i, bridge.id)),
@@ -3233,18 +3341,22 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
 +  );
 +  await expect.element(screen.getByText("Running leaf", { exact: true })).toBeVisible();
 +  const section = screen.container.querySelector<HTMLElement>("[data-thread-relationships-panel]")!;
-+  await expect.element(screen.getByText("Failed review", { exact: true })).toBeVisible();
-+  expect(section.textContent!.indexOf("Parent")).toBeLessThan(
-+    section.textContent!.indexOf("Failed review"),
-+  );
-+  const history = screen.getByRole("button", { name: /Previous agents.*7/ });
-+  await expect.element(history.getByText("7", { exact: true })).toBeVisible();
++  await expect.element(screen.getByText("Live helper", { exact: true })).toBeVisible();
++  await expect.element(screen.getByText("Failed coordinator", { exact: true })).toBeVisible();
++  expect(section.textContent).not.toContain("Failed review");
++  expect(section.textContent).not.toContain("Broken parent");
++  const history = screen.getByRole("button", { name: "Previous agents · 9 · 2 failed" });
++  await expect.element(history.getByText("9", { exact: true })).toBeVisible();
++  expect(history.element().querySelector(".bg-destructive")).not.toBeNull();
 +  expect(section.textContent).not.toContain("Direct 0");
 +  await history.click();
 +  for (let i = 0; i < 7; i++)
 +    await expect.element(screen.getByText("Direct " + i, { exact: true })).toBeInTheDocument();
++  await expect.element(screen.getByText("Failed review", { exact: true })).toBeVisible();
++  await expect.element(screen.getByText("Broken parent", { exact: true })).toBeVisible();
 +  await history.click();
 +  expect(section.textContent).not.toContain("Direct 0");
++  expect(section.textContent).not.toContain("Failed review");
 +  const inner = screen.getByRole("button", { name: /Previous agents.*Bridge/ });
 +  const outer = screen.getByRole("button", { name: /Previous agents.*Parent/ });
 +  await expect.element(outer.getByText("6", { exact: true })).toBeVisible();
@@ -3457,7 +3569,7 @@ index 0f99901b30a81c72cb09d71708deb3df913a7742..a6ee3923ad7a595c8154b0825a84be17
 +  },
 +);
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d36712d7389a 100644
+index ae2f3058423652052f72653adecf397382440ebd..f6488e0f56960b8e11e4548ea602cfec8bcb02a3 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,14 +1,17 @@
@@ -3570,7 +3682,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
        >
          {props.children}
        </ul>
-@@ -165,77 +179,124 @@ type RemoteSubagent = OrchestrationV2Subagent & {
+@@ -165,77 +179,127 @@ type RemoteSubagent = OrchestrationV2Subagent & {
    readonly remoteChild: OrchestrationV2RemoteTaskChild;
  };
  
@@ -3600,19 +3712,13 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +    </ThreadLineageRowList>
 +  );
 +}
- 
--const isFinishedAgentStatus = (status: string | null | undefined) =>
--  ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
++
 +function workflowMembers(group: SubagentWorkflowGroup) {
 +  return [...group.phases.flatMap((phase) => phase.members), ...group.unphasedMembers];
 +}
  
--function ThreadLineageGroup<Row extends LineageRow>(props: {
--  readonly label: string | null;
--  readonly rows: ReadonlyArray<Row>;
--  readonly expanded: boolean;
--  readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
--  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
+-const isFinishedAgentStatus = (status: string | null | undefined) =>
+-  ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
 +function AgentIcons<Row extends { readonly key: string }>({
 +  rows,
 +  renderIcon,
@@ -3621,16 +3727,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +  rows: ReadonlyArray<Row>;
 +  highlight?: (row: Row) => boolean;
 +  renderIcon: (row: Row) => ReactNode;
- }) {
--  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
--  const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
--  const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
--  const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
--  const failedCount = props.rows.filter((row) => {
--    const status = lineageRowStatus(row);
--    return status === "failed" || status === "error";
--  }).length;
--  if (props.rows.length === 0) return null;
++}) {
 +  const ref = useRef<HTMLSpanElement>(null);
 +  const [narrow, setNarrow] = useState(false);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the stack in sync with the available sidebar width.
@@ -3646,10 +3743,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +  const front = (highlight && rows.find(highlight)) ?? rows[0];
 +  const shown =
 +    stacked && front ? [...rows.filter((row) => row !== front).slice(0, 2), front] : rows;
-   return (
--    <div>
--      {props.label ? (
--        <ThreadDetailsControl
++  return (
 +    <span ref={ref} className={cn("flex min-w-0 flex-1 items-center", !highlight && "justify-end")}>
 +      <span className={cn("flex items-center pr-1", stacked ? "-space-x-2" : "gap-2")}>
 +        {shown.map((row, index) => (
@@ -3671,7 +3765,13 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +    </span>
 +  );
 +}
-+
+ 
+-function ThreadLineageGroup<Row extends LineageRow>(props: {
+-  readonly label: string | null;
+-  readonly rows: ReadonlyArray<Row>;
+-  readonly expanded: boolean;
+-  readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
+-  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 +function AgentHistory({
 +  rows,
 +  parent,
@@ -3684,10 +3784,22 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +  children: () => ReactNode;
 +  icons: ReactNode;
 +  failedCount: number;
-+}) {
+ }) {
+-  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
+-  const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
+-  const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
+-  const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
+-  const failedCount = props.rows.filter((row) => {
+-    const status = lineageRowStatus(row);
+-    return status === "failed" || status === "error";
+-  }).length;
+-  if (props.rows.length === 0) return null;
 +  const gt = useGT();
 +  const [expanded, setExpanded] = useState(false);
-+  return (
+   return (
+-    <div>
+-      {props.label ? (
+-        <ThreadDetailsControl
 +    <>
 +      <li>
 +        <button
@@ -3741,9 +3853,12 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +            {gt`Previous agents`}
 +            {parent ? ` · ${parent}` : ""} · {rows.length}
 +            {failedCount > 0 ? (
-+              <T>
-+                <Var>{failedCount}</Var> failed
-+              </T>
++              <>
++                {" · "}
++                <T>
++                  <Var>{failedCount}</Var> failed
++                </T>
++              </>
 +            ) : null}
 +          </span>
 +          <span aria-hidden className="flex min-w-0 flex-1">
@@ -3756,7 +3871,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
    );
  }
  
-@@ -559,9 +620,9 @@ export function ThreadRelationshipsPanel(props: {
+@@ -559,9 +623,9 @@ export function ThreadRelationshipsPanel(props: {
    const mergeErrorToastId = useRef<string | null>(null);
    const detachErrorToastId = useRef<string | null>(null);
    const [stoppingId, setStoppingId] = useState<string | null>(null);
@@ -3768,7 +3883,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
    // Derive graphs after hooks to preserve their compiler cache.
    const providers = providersByEnvironment.get(props.environmentId);
    const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
-@@ -577,7 +638,32 @@ export function ThreadRelationshipsPanel(props: {
+@@ -577,7 +641,32 @@ export function ThreadRelationshipsPanel(props: {
      ? deriveProviderSubagentStatus(parentProjection)?.status
      : undefined;
    const projected = projection?.subagents ?? [];
@@ -3802,7 +3917,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
    const byId = new Map(runtimeSubagents.map((agent) => [agent.id, agent]));
    const subagentsByThreadId = new Map(
      [...selectLatestSubagentsByChildThread(projected).entries()].map(
-@@ -624,17 +710,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -624,17 +713,7 @@ export function ThreadRelationshipsPanel(props: {
      mergeTargetThreadId,
    })
      // The graph rebuilds missing parents from lineage, so filter the rows it returns.
@@ -3821,7 +3936,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
    const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
    const unlistedThreadIds = relationshipRows
      .filter(
-@@ -665,90 +741,89 @@ export function ThreadRelationshipsPanel(props: {
+@@ -665,90 +744,89 @@ export function ThreadRelationshipsPanel(props: {
    );
    const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
  
@@ -3840,12 +3955,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +    if (isParentThreadRelationship(edge, props.threadId)) return "related";
 +    if (graph.nodes.get(threadId)?.thread?.lineage.sideChat === true) return "sideChats";
 +    return edge.kind === "subagent" ? "agents" : "related";
-   });
--  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
--  const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
--    rows.some(({ threadId, edge }) => {
--      if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
--        return false;
++  });
 +  const overview = deriveThreadSubagentsOverview({
 +    currentThreadId: props.threadId,
 +    projection,
@@ -3853,7 +3963,12 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +    reopenedRemoteTaskIds: reopened,
 +    isThreadHidden: isHiddenRelation,
 +    resolve: m,
-+  });
+   });
+-  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
+-  const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
+-    rows.some(({ threadId, edge }) => {
+-      if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
+-        return false;
 +  const localRows = [
 +    ...overview.rows.map((row) => {
 +      const group = row.workflowGroup && workflowGroupsById.get(row.workflowGroup.workflow.id);
@@ -3986,7 +4101,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
        (canDetach && sideChats.length > 0));
    const sideChatsVisible = props.showSideChats && sideChats.length > 0;
    const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
-@@ -867,13 +942,12 @@ export function ThreadRelationshipsPanel(props: {
+@@ -867,13 +945,12 @@ export function ThreadRelationshipsPanel(props: {
          ? null
          : (graph.nodes.get(mergeTargetThreadId)?.thread?.title ?? null);
  
@@ -4005,7 +4120,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
      const isSubagent = edge.kind === "subagent";
      const isMergeTarget = threadId === mergeTargetThreadId;
      const isParent = isParentThreadRelationship(edge, props.threadId);
-@@ -934,7 +1008,12 @@ export function ThreadRelationshipsPanel(props: {
+@@ -934,7 +1011,12 @@ export function ThreadRelationshipsPanel(props: {
        : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -4019,7 +4134,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -962,6 +1041,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -962,6 +1044,7 @@ export function ThreadRelationshipsPanel(props: {
      ) : (
        <LineageTooltipContent title={threadTitle} hint={hint} />
      );
@@ -4027,7 +4142,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
      const relationshipContent = (
        <>
          <ThreadRelationshipIcon
-@@ -976,14 +1056,14 @@ export function ThreadRelationshipsPanel(props: {
+@@ -976,14 +1059,14 @@ export function ThreadRelationshipsPanel(props: {
              {threadTitle}
            </span>
          </span>
@@ -4045,7 +4160,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
            </span>
          ) : !isMergeTarget ? (
            <span
-@@ -1016,26 +1096,7 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1016,26 +1099,7 @@ export function ThreadRelationshipsPanel(props: {
          <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
        </Tooltip>
      );
@@ -4073,7 +4188,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
      return (
        <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
          {isMergeTarget ? (
-@@ -1128,32 +1189,238 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1128,32 +1192,238 @@ export function ThreadRelationshipsPanel(props: {
      );
    };
  
@@ -4124,9 +4239,9 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
 +  for (const row of allRows.toReversed()) {
 +    if (failedBranch(row)) failedBranches.add(row.parentThreadId);
 +  }
-+  // Fold only successful roots. A finished coordinator can still have work or a failure beneath it.
++  // Failed roots fold with completed ones; the fold marks them. Live work beneath any root keeps it out.
 +  const { visible = [], completed = [] } = groupBy(roots, (row) =>
-+    row.status === "completed" && !row.subtreeActive && !failedBranch(row)
++    !row.subtreeActive && (row.status === "completed" || failedBranch(row))
 +      ? "completed"
 +      : "visible",
 +  );
@@ -4332,7 +4447,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
            }
            data-thread-relationships-panel
            actions={
-@@ -1212,36 +1479,20 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1212,36 +1482,20 @@ export function ThreadRelationshipsPanel(props: {
                />
              </ThreadLineageRowList>
            )}
@@ -4383,7 +4498,7 @@ index ae2f3058423652052f72653adecf397382440ebd..f671f8726f07010eecfc93ea1ca6d367
          </ThreadDetailsSection>
        ) : null}
        {sideChatsVisible ? (
-@@ -1252,14 +1503,11 @@ export function ThreadRelationshipsPanel(props: {
+@@ -1252,14 +1506,11 @@ export function ThreadRelationshipsPanel(props: {
            }
            data-thread-side-chats-panel
          >
@@ -4440,7 +4555,7 @@ index 9e067bfcb64f96e7cf70686c9413a3b627727b75..57961e88f3a712b9a60901d42261676f
        "automations",
      ]);
 diff --git a/apps/web/src/components/chat/threadDetailsItems.ts b/apps/web/src/components/chat/threadDetailsItems.ts
-index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..57dc54fc0fd657dc9a4604abfa91ff12d0bd31be 100644
+index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..648e4d6f78ed11f4891011603d3105142492afd9 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.ts
 +++ b/apps/web/src/components/chat/threadDetailsItems.ts
 @@ -10,6 +10,8 @@ export const THREAD_DETAILS_ITEMS = [
@@ -4448,7 +4563,7 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..57dc54fc0fd657dc9a4604abfa91ff12
    { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
    { id: "repositories", label: msg("Repositories"), defaultVisible: true },
 +  { id: "workflow", label: msg("Workflow"), defaultVisible: true },
-+  { id: "watching", label: msg("Watching"), defaultVisible: true },
++  { id: "watching", label: msg("Subscriptions"), defaultVisible: true },
    {
      id: "changes",
      label: msg({ context: "thread details item: version control changes" })`Changes`,
@@ -4466,7 +4581,7 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..57dc54fc0fd657dc9a4604abfa91ff12
    { id: "git", group: "versionControl", label: msg("Git actions") },
    { id: "repositories", group: "versionControl", label: msg("Repositories") },
 +  { id: "workflow", group: null, label: msg("Workflow") },
-+  { id: "watching", group: null, label: msg("Watching") },
++  { id: "watching", group: null, label: msg("Subscriptions") },
    {
      id: "servers",
      group: null,
@@ -4634,7 +4749,7 @@ index c2db4b4e94f6a5fc8c964dbf485b425df3019a99..62daaa9677f6b8ca6ce9645982abd905
          <SimlockHostsRow />
 diff --git a/apps/web/src/components/settings/WatchingSettings.tsx b/apps/web/src/components/settings/WatchingSettings.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ed022a6a20e915f7d92c89d25ebee3d23e675e6
+index 0000000000000000000000000000000000000000..3001b019139e7c12cf700b40586b80b8aab4bdfa
 --- /dev/null
 +++ b/apps/web/src/components/settings/WatchingSettings.tsx
 @@ -0,0 +1,105 @@
@@ -4693,7 +4808,7 @@ index 0000000000000000000000000000000000000000..9ed022a6a20e915f7d92c89d25ebee3d
 +  return (
 +    <SettingsRow
 +      devicePreference
-+      title={gt`Watching`}
++      title={gt`Subscriptions`}
 +      description={gt`Show Exangelos subscriptions in local thread details. The token stays in this client’s local storage and goes only to the loopback API.`}
 +      status={saved ? gt`Configured` : undefined}
 +    >
@@ -10522,7 +10637,7 @@ index c7766b8ef6f039fc5dea1723d29fb563808f8bf1..39e0f081c38d77a334c5e83e8004e3e9
      const wasPoppedOut = isThreadPoppedOut(threadRef);
      const items = buildThreadActionMenuItems({
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..9757771b8300c68f86f430c23c61161a38f1ad75 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..97cafcbb3371fb7d5a07b1f83c41b8bf4cc7af8c 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -10759,9 +10874,9 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..9757771b8300c68f86f430c23c61161a
 +  "c01f83570cb733d7": "Die Antwort konnte nicht bestätigt werden.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Abonnements nicht verfügbar",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Abonnements",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -10772,7 +10887,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..9757771b8300c68f86f430c23c61161a
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..d2a70715d248f62ea464ba5fab80842880b930e0 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..66aab7ca28483fc33906adaf0e024a1013e68736 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -11009,9 +11124,9 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..d2a70715d248f62ea464ba5fab808428
 +  "c01f83570cb733d7": "Could not confirm the answer.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Subscriptions unavailable",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Subscriptions",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -11022,7 +11137,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..d2a70715d248f62ea464ba5fab808428
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..d2a72113adb249a3e723de04a5b96def8a422c54 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..fdfbc43f9ef043a43af6d30892865eca993a4810 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -11259,9 +11374,9 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d2a72113adb249a3e723de04a5b96def
 +  "c01f83570cb733d7": "No se pudo confirmar la respuesta.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Suscripciones no disponibles",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Suscripciones",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -11272,7 +11387,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..d2a72113adb249a3e723de04a5b96def
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..8bdb23dd86d07b0adb0ef7614e7fb1341e7be38b 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..bcb6bab7a8d66de0352da349b85e00bf963f58f8 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -11509,9 +11624,9 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..8bdb23dd86d07b0adb0ef7614e7fb134
 +  "c01f83570cb733d7": "Impossible de confirmer la réponse.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Abonnements indisponibles",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Abonnements",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -11522,7 +11637,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..8bdb23dd86d07b0adb0ef7614e7fb134
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..32ea3e6f9f38465df997cbeb61242b114ff18e82 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..0743c6073edbf5f214bd5f4f54c79a72d590a163 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -11769,9 +11884,9 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..32ea3e6f9f38465df997cbeb61242b11
 +  "c01f83570cb733d7": "回答を確認できませんでした。",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "サブスクリプションを表示できません",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "サブスクリプション",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -11782,7 +11897,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..32ea3e6f9f38465df997cbeb61242b11
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..377fe08987e3b3b9a08646fd7b93b040b5f17c27 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..3946736f665435b5a56b691f964d7e3acf5333a0 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -12030,9 +12145,9 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..377fe08987e3b3b9a08646fd7b93b040
 +  "c01f83570cb733d7": "답변을 확인하지 못했습니다.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "구독을 불러올 수 없습니다",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "구독",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -12043,7 +12158,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..377fe08987e3b3b9a08646fd7b93b040
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..743265ac90876b74154eb4dda6f5e9abbcc57126 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..f2a4525af4bc24ae49b50d0ff5c2531b48f46202 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -12276,9 +12391,9 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..743265ac90876b74154eb4dda6f5e9ab
 +  "c01f83570cb733d7": "Nie udało się potwierdzić odpowiedzi.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Subskrypcje są niedostępne",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Subskrypcje",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -12289,7 +12404,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..743265ac90876b74154eb4dda6f5e9ab
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..f1e47f3d626419744761bb844b0be799dd7d4907 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..9cc6a335c48f3d92ea023d696c08b511d3c6b13f 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -12526,9 +12641,9 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..f1e47f3d626419744761bb844b0be799
 +  "c01f83570cb733d7": "Não foi possível confirmar a resposta.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Assinaturas indisponíveis",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Assinaturas",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -12539,7 +12654,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..f1e47f3d626419744761bb844b0be799
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..a68f2ac5c5f416db6bc516d8184acdb0125cc7b5 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..0196dfd8183a9f2d763d4de65d7f6e07296c0bb7 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -12774,9 +12889,9 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..a68f2ac5c5f416db6bc516d8184acdb0
 +  "c01f83570cb733d7": "Не удалось подтвердить ответ.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Подписки недоступны",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Подписки",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -12787,7 +12902,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..a68f2ac5c5f416db6bc516d8184acdb0
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..5ba1e856f2d16511dd08e27c492a72492221f4a3 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..0aa9272960b92ad1fd2a2d595c2840da03b7c7d9 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -13024,9 +13139,9 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..5ba1e856f2d16511dd08e27c492a7249
 +  "c01f83570cb733d7": "Det gick inte att bekräfta svaret.",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "Prenumerationer är inte tillgängliga",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "Prenumerationer",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -13037,7 +13152,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..5ba1e856f2d16511dd08e27c492a7249
 +  "c692c133fd042255": "Disconnect"
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..66ff9d92b8154fcf403ef1f8c05be51b72206538 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..1b7a0ef3f594b3e529e2c1ef5439bbf1e99b62a5 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -13285,9 +13400,9 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..66ff9d92b8154fcf403ef1f8c05be51b
 +  "c01f83570cb733d7": "无法确认回答。",
 +  "4b485636da736258": "Workflow unavailable",
 +  "27a46c3c0f02aaaf": "Workflows disabled",
-+  "baa46db9e0086c3b": "Watching unavailable",
++  "18b49cb9badd1512": "订阅不可用",
 +  "dee6c735b5db81e8": "Rejected auth",
-+  "71b26337290cb0eb": "No subscriptions",
++  "7b09352f3267f212": "订阅",
 +  "0325345a208bc875": "Active",
 +  "0e10096093dfcd5c": ["Expiry ", ["time"]],
 +  "6717aafdb9513c6d": "Enter the local API URL with its port and paste the token.",
@@ -13900,10 +14015,10 @@ index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc93
 +}
 diff --git a/apps/web/src/watching/stream.test.ts b/apps/web/src/watching/stream.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..bbe630118e4cd1005832f29ba38e7b4e054b53e8
+index 0000000000000000000000000000000000000000..1dc1d362d4269f43d7a9e0fb73f9336268f7cf0f
 --- /dev/null
 +++ b/apps/web/src/watching/stream.test.ts
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,182 @@
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
 +
@@ -14043,12 +14158,55 @@ index 0000000000000000000000000000000000000000..bbe630118e4cd1005832f29ba38e7b4e
 +  expect(String(fetch.mock.calls[1]![0])).toContain("session=gamma");
 +  close();
 +});
++
++it("keeps the last snapshot through one dropped stream and reports Offline only once", async () => {
++  vi.useFakeTimers();
++  using fetch = vi
++    .spyOn(globalThis, "fetch")
++    .mockResolvedValueOnce(new Response(frame(row)))
++    .mockRejectedValue(new Error());
++  const notify = vi.fn();
++  const store = watchingStore(thread, thread.environmentId, config());
++  const stop = store.subscribe(notify);
++  try {
++    await vi.advanceTimersByTimeAsync(0);
++    expect(store.getSnapshot()).toEqual({ kind: "list", rows: [row] });
++    expect(notify).toHaveBeenCalledTimes(1);
++    await vi.advanceTimersByTimeAsync(1000);
++    expect(fetch).toHaveBeenCalledTimes(2);
++    expect(store.getSnapshot().kind).toBe("offline");
++    await vi.advanceTimersByTimeAsync(1000 + 2000 + 4000);
++    expect(fetch).toHaveBeenCalledTimes(5);
++    expect(notify).toHaveBeenCalledTimes(2);
++  } finally {
++    stop();
++    vi.useRealTimers();
++  }
++});
++
++it("recovers an empty snapshot after a dropped stream without showing Offline", async () => {
++  vi.useFakeTimers();
++  using _fetch = vi
++    .spyOn(globalThis, "fetch")
++    .mockResolvedValueOnce(new Response(frame()))
++    .mockResolvedValueOnce(new Response(frame(row)));
++  const seen: string[] = [];
++  const store = watchingStore(thread, thread.environmentId, config());
++  const stop = store.subscribe(() => seen.push(store.getSnapshot().kind));
++  try {
++    await vi.advanceTimersByTimeAsync(1000);
++    expect(seen).toEqual(["empty", "list"]);
++  } finally {
++    stop();
++    vi.useRealTimers();
++  }
++});
 diff --git a/apps/web/src/watching/stream.ts b/apps/web/src/watching/stream.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7a8ea1193
+index 0000000000000000000000000000000000000000..5aacff5c4620a041ab6e18ac7ec30814ffe25eeb
 --- /dev/null
 +++ b/apps/web/src/watching/stream.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,150 @@
 +import * as Schema from "effect/Schema";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +
@@ -14058,6 +14216,16 @@ index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7
 +  id: Schema.String,
 +  connector: Schema.String,
 +  subject: Schema.String,
++  label: Schema.optionalKey(Schema.String),
++  intent: Schema.optionalKey(Schema.String),
++  displayName: Schema.optionalKey(Schema.String),
++  eventTypes: Schema.optionalKey(Schema.Array(Schema.String)),
++  icon: Schema.optionalKey(
++    Schema.Struct({
++      mediaType: Schema.Literals(["image/png", "image/svg+xml"]),
++      data: Schema.String,
++    }),
++  ),
 +  renamed: Schema.optionalKey(Schema.String),
 +  expiresAt: Schema.String,
 +  state: Schema.Struct({
@@ -14128,6 +14296,8 @@ index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7
 +      const url = `${config.baseUrl}/v1/subscriptions/stream?${query}`;
 +      let delay = 1000;
 +      let retry: ReturnType<typeof setTimeout> | undefined;
++      // A single drop after a good snapshot keeps it; only a failed reconnect shows Offline.
++      let graced = false;
 +      const update = (next: WatchingState) => {
 +        if (signal.aborted) return;
 +        state = next;
@@ -14150,6 +14320,7 @@ index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7
 +          if (response.ok && response.body) {
 +            const feed = subscriptionFrames(thread.threadId, (next) => {
 +              delay = 1000;
++              graced = false;
 +              update(next);
 +            });
 +            const reader = response.body.getReader();
@@ -14160,14 +14331,20 @@ index 0000000000000000000000000000000000000000..e7b83e1968f0ccef2a4a439d4b6246f7
 +                feed(chunk.value);
 +              }
 +            } finally {
-+              await reader.cancel();
++              await reader.cancel().catch(() => {});
 +            }
 +          }
 +        } catch {
 +          // A network failure and EOF both need a fresh snapshot.
 +        }
 +        if (signal.aborted) return;
-+        update({ kind: "offline" });
++        const good = state.kind === "list" || state.kind === "empty";
++        if (good && !graced) {
++          graced = true;
++          retry = setTimeout(() => void connect(), 1000);
++          return;
++        }
++        if (state.kind !== "offline") update({ kind: "offline" });
 +        retry = setTimeout(() => void connect(), delay);
 +        delay = Math.min(delay * 2, 30000);
 +      };
