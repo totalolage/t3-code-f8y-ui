@@ -2152,10 +2152,10 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d88ac682ebd6485d49743b625216aea1509aca02
+index 0000000000000000000000000000000000000000..19293e97e3916e745663f20d97228686768d7693
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,240 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2369,15 +2369,42 @@ index 0000000000000000000000000000000000000000..d88ac682ebd6485d49743b625216aea1
 +    saveWatchingConfig(null);
 +  }
 +});
++
++it("links a workflow conversation to its originating step outside the recent snapshot", async () => {
++  using _attention = vi
++    .spyOn(workflowAttentionAtom, "read")
++    .mockReturnValue({ items: [], total: 0, incomplete: false, owners: [] });
++  const origin = {
++    environmentId: EnvironmentId.make("remote"),
++    runId: "older",
++    workflow: "Example",
++    step: "inspect",
++  };
++  await using screen = await render(
++    <RegistryProvider>
++      <ThreadWorkflowSection threadRef={thread} origin={origin} />
++    </RegistryProvider>,
++  );
++  await expect.element(screen.getByText("inspect")).toBeVisible();
++  const url = new URL(
++    screen.getByRole("link").element().getAttribute("href")!,
++    window.location.href,
++  );
++  expect(Object.fromEntries(url.searchParams)).toMatchObject({
++    env: "remote",
++    run: "older",
++    detail: "run",
++  });
++});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5041ff00ad63c01c31432c097b71d176700ae8b7
+index 0000000000000000000000000000000000000000..ef88cadee6dc5b1cb2a9de3e1ed44f14e903bfdb
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,248 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
-+import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { OrchestrationV2WorkflowOrigin, ScopedThreadRef } from "@t3tools/contracts";
 +import { Link } from "@tanstack/react-router";
 +import { useGT, useLocale, useMessages } from "gt-react";
 +import { useId, useSyncExternalStore } from "react";
@@ -2402,29 +2429,50 @@ index 0000000000000000000000000000000000000000..5041ff00ad63c01c31432c097b71d176
 +  "grid min-w-0 gap-1 rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none";
 +const noteClass = "px-2.5 py-1 text-xs text-muted-foreground";
 +
-+export function ThreadWorkflowSection({ threadRef }: Props) {
++type WorkflowProps = Props & { origin?: OrchestrationV2WorkflowOrigin | null | undefined };
++
++export function ThreadWorkflowSection({ threadRef, origin }: WorkflowProps) {
 +  const gt = useGT();
 +  return (
 +    <RenderErrorBoundary
 +      resetKeys={[threadRef.environmentId, threadRef.threadId]}
 +      fallback={<p className={noteClass}>{gt`Workflow unavailable`}</p>}
 +    >
-+      <WorkflowRuns threadRef={threadRef} />
++      <WorkflowRuns threadRef={threadRef} origin={origin} />
 +    </RenderErrorBoundary>
 +  );
 +}
 +
-+function WorkflowRuns({ threadRef }: Props) {
++function WorkflowRuns({ threadRef, origin }: WorkflowProps) {
 +  const gt = useGT();
 +  const m = useMessages();
 +  const heading = useId();
-+  const owner = useWorkflowAttention().owners.find((entry) => entry.id === threadRef.environmentId);
-+  if (!owner || owner.status === "loading") return null;
-+  const rows = owner.snapshot ? ownedWorkflows(threadRef, owner.snapshot) : null;
-+  if (rows?.length === 0) return null;
++  const { owners } = useWorkflowAttention();
++  const owner = owners.find((entry) => entry.id === threadRef.environmentId);
++  const rows = owners.flatMap((entry) =>
++    entry.snapshot && (entry.id === threadRef.environmentId || entry.id === origin?.environmentId)
++      ? ownedWorkflows(threadRef, entry.snapshot, origin, entry.id)
++      : [],
++  );
++  const missing =
++    origin &&
++    !rows.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
++  if (!origin && (!owner || owner.status === "loading" || (owner.snapshot && rows.length === 0)))
++    return null;
 +  return (
 +    <ThreadDetailsSection headingId={heading} title={gt`Workflow`} separated={false}>
-+      {rows === null ? (
++      {origin && missing && (
++        <Link
++          to="/workflows"
++          search={{ env: origin.environmentId, run: origin.runId, detail: "run" }}
++          preload={false}
++          className={rowClass}
++        >
++          <span className="font-medium">{origin.workflow}</span>
++          <span>{origin.step}</span>
++        </Link>
++      )}
++      {!origin && owner && !owner.snapshot ? (
 +        <p className={noteClass}>
 +          {owner.status === "disabled" ? gt`Workflows disabled` : gt`Unavailable`}
 +        </p>
@@ -2432,7 +2480,11 @@ index 0000000000000000000000000000000000000000..5041ff00ad63c01c31432c097b71d176
 +        rows.map(({ key, search, node }) => {
 +          const { run } = node;
 +          const { word, tone } = workflowRunState(node, m);
-+          const step = run.progress?.step?.name;
++          const step =
++            run.progress?.step?.name ??
++            (origin?.environmentId === search.env && origin.runId === run.runId
++              ? origin.step
++              : undefined);
 +          return (
 +            <Link
 +              key={key}
@@ -2990,24 +3042,36 @@ index 7d0beb78f8979a052f1f879af906dbb98a9d2f27..cd43722328577dfbb154ce341433c002
    );
    return (
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..ba1ee68afa59e278811df166a8033201728ba5c8 100644
+index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..624c029695e1b5f8fadb84df8a5d7f325818bc3b 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
-@@ -44,6 +44,7 @@ import { useClientSettings } from "../../hooks/useSettings";
- import { useProject, useServerConfigs } from "../../state/entities";
+@@ -41,9 +41,10 @@ import {
+ } from "./threadDetailsItems";
+ import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
+ import { useClientSettings } from "../../hooks/useSettings";
+-import { useProject, useServerConfigs } from "../../state/entities";
++import { useProject, useServerConfigs, useThreadShell } from "../../state/entities";
  import { filesystemEnvironment } from "../../state/filesystem";
  import { useEnvironmentQuery } from "../../state/query";
 +import { ThreadWatchingSection, ThreadWorkflowSection } from "./ThreadActivitySections";
  import { ThreadDetailsThreadIssueRows } from "./ThreadDetailsIssueRows";
  import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
  import { cn } from "../../lib/utils";
-@@ -263,6 +264,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -110,6 +111,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+     props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+   );
+   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
++  const origin = useThreadShell(props.isServerThread ? activeThreadRef : null)?.workflowRun;
+   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
+   const serverConfig = useServerConfigs().get(props.environmentId);
+   const tracksFolders = (project?.trackedFolders?.length ?? 0) > 0;
+@@ -263,6 +265,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                  ) : null}
                </>
              ) : null,
 +          workflow:
 +            props.isServerThread && visible.workflow ? (
-+              <ThreadWorkflowSection threadRef={activeThreadRef} />
++              <ThreadWorkflowSection threadRef={activeThreadRef} origin={origin} />
 +            ) : null,
 +          watching:
 +            props.isServerThread && visible.watching ? (
@@ -3016,7 +3080,7 @@ index 321a0fc2fb9e24cdddd74bc5b254264eaf08d0e9..ba1ee68afa59e278811df166a8033201
            git:
              show.git && props.gitCwd ? (
                <GitActionsControl
-@@ -328,7 +337,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
+@@ -328,7 +338,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
          };
          return (
            <>
@@ -4619,10 +4683,10 @@ index 70a0db7a014d58e0b0fb35e30db5c8b4578e17ae..648e4d6f78ed11f4891011603d310514
    { id: "context", group: null, label: msg("Context window") },
 diff --git a/apps/web/src/components/chat/threadWorkflows.test.ts b/apps/web/src/components/chat/threadWorkflows.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e952fea5414a7a27701afa03135ce2cb12391afa
+index 0000000000000000000000000000000000000000..e7ae2c82fae86fd82c55beb08359706ad7ea65b5
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflows.test.ts
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,108 @@
 +import { EnvironmentId, ThreadId, type WorkflowRun } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
 +
@@ -4692,30 +4756,83 @@ index 0000000000000000000000000000000000000000..e952fea5414a7a27701afa03135ce2cb
 +  expect(rows.map((row) => row.node.run.runId)).toEqual(["shared"]);
 +  expect(rows[0]?.node.children.map((node) => node.run.runId)).toEqual(["child"]);
 +});
++
++it("matches workflow conversations by run and owner environment, even after completion", () => {
++  const remote = EnvironmentId.make("remote");
++  const origin = { environmentId: remote, runId: run.runId, step: "check", workflow: "sample" };
++  const snapshot = {
++    workflows: [],
++    questions: [],
++    runs: [
++      { ...run, tags: [], endedAt: start, status: "completed" as const },
++      { ...run, runId: "unrelated" },
++    ],
++  };
++  const rows = ownedWorkflows(first, snapshot, origin, remote);
++  expect(rows.map(({ search }) => search)).toEqual([
++    { env: remote, run: run.runId, detail: "run" },
++  ]);
++  expect(ownedWorkflows(first, snapshot, origin).map(({ search }) => search.run)).toEqual([
++    "unrelated",
++  ]);
++});
++
++it("matches a thread subject and deduplicates a tagged step", () => {
++  const subject = {
++    kind: "thread",
++    key: "alpha",
++    address: { threadId: first.threadId },
++    title: "",
++    url: null,
++  };
++  const snapshot = { workflows: [], questions: [], runs: [{ ...run, subject, tags: [] }] };
++  expect(ownedWorkflows(first, snapshot)).toHaveLength(1);
++  expect(
++    ownedWorkflows(
++      first,
++      { ...snapshot, runs: [run] },
++      { ...first, runId: run.runId, workflow: "sample", step: "check" },
++    ),
++  ).toHaveLength(1);
++});
 diff --git a/apps/web/src/components/chat/threadWorkflows.ts b/apps/web/src/components/chat/threadWorkflows.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fd7c8bdf640433bc79082d1215d0624ae78ef647
+index 0000000000000000000000000000000000000000..d7cacfefa6a0e0478b18e3538e4a6d601244cd6d
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflows.ts
-@@ -0,0 +1,21 @@
-+import { allWorkflowRunNodes, groupWorkflowRuns } from "@t3tools/client-runtime/workflows";
-+import type { ScopedThreadRef, WorkflowRunsSnapshot } from "@t3tools/contracts";
+@@ -0,0 +1,35 @@
++import {
++  allWorkflowRunNodes,
++  groupWorkflowRuns,
++  workflowReferenceThreadId,
++} from "@t3tools/client-runtime/workflows";
++import type {
++  OrchestrationV2WorkflowOrigin,
++  ScopedThreadRef,
++  WorkflowRunsSnapshot,
++} from "@t3tools/contracts";
 +
 +export function ownedWorkflows(
 +  { environmentId, threadId }: ScopedThreadRef,
 +  snapshot: WorkflowRunsSnapshot,
++  origin?: OrchestrationV2WorkflowOrigin | null,
++  owner = environmentId,
 +) {
 +  const tag = `owner:${threadId}`;
 +  const owned = (run: WorkflowRunsSnapshot["runs"][number]) =>
-+    run.endedAt === null && run.tags?.includes(tag) === true;
++    (origin?.environmentId === owner && origin.runId === run.runId) ||
++    (owner === environmentId &&
++      run.endedAt === null &&
++      (run.tags?.includes(tag) === true ||
++        (run.subject && workflowReferenceThreadId(run.subject) === threadId)));
 +  if (!snapshot.runs.some(owned)) return [];
 +  // Group every run so untagged children still drive their owned parent's state.
 +  const nodes = allWorkflowRunNodes(groupWorkflowRuns([], snapshot.runs, snapshot.questions));
 +  return nodes
 +    .filter((node) => owned(node.run))
 +    .map((node) => ({
-+      key: JSON.stringify([environmentId, node.run.runId]),
-+      search: { env: environmentId, run: node.run.runId, detail: "run" as const },
++      key: JSON.stringify([owner, node.run.runId]),
++      search: { env: owner, run: node.run.runId, detail: "run" as const },
 +      node,
 +    }));
 +}
