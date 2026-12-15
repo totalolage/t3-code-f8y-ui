@@ -7759,10 +7759,10 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ae698d90a51dc646494ba434111dd19e0b38cc3a
+index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b64747d000
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,146 @@
 +import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
@@ -7794,16 +7794,32 @@ index 0000000000000000000000000000000000000000..ae698d90a51dc646494ba434111dd19e
 +  } satisfies WorkflowStep as WorkflowStep;
 +}
 +
-+const run = (id: string, minute: number) => ({ id, requestedAt: DateTime.makeUnsafe(at(minute)) });
++const opus = {
++  instanceId: "claude",
++  model: "claude-opus-5-5",
++  options: [{ id: "effort", value: "high" }],
++};
++const run = (id: string, minute: number, modelSelection: object = opus) => ({
++  id,
++  requestedAt: DateTime.makeUnsafe(at(minute)),
++  modelSelection,
++});
 +const row = (position: number, runId: string, item: Record<string, unknown>) => ({
 +  position,
 +  visibility: "local",
 +  item: { id: `item-${position}`, runId, status: "completed", title: null, ...item },
 +});
 +
-+function thread(extra: ReadonlyArray<ReturnType<typeof row>> = []): TranscriptProjection {
++function thread(
++  extra: ReadonlyArray<ReturnType<typeof row>> = [],
++  lastModel: object = opus,
++): TranscriptProjection {
 +  return {
-+    runs: [run("r1", 1), run("r2", 13), run("r3", 15)],
++    runs: [
++      run("r1", 1, { instanceId: "claude", model: "claude-haiku-5-5" }),
++      run("r2", 13),
++      run("r3", 15, lastModel),
++    ],
 +    messages: [],
 +    visibleTurnItems: [
 +      row(0, "r1", { type: "user_message", text: "Draft the notes", messageId: "m1" }),
@@ -7858,6 +7874,23 @@ index 0000000000000000000000000000000000000000..ae698d90a51dc646494ba434111dd19e
 +  expect(screen.container.querySelector("strong")?.textContent).toBe("Revised");
 +});
 +
++it("names the model and effort of the step's own turns, and marks where they change", async () => {
++  await using screen = await render(view({}));
++  const models = () => screen.container.querySelector("[data-workflow-transcript-models]");
++  await expect.element(screen.getByText(/Turn 2/)).toBeVisible();
++  // The first step's turn ran on another model; it does not label this step.
++  expect(models()?.textContent).not.toMatch(/haiku/i);
++  expect(models()?.textContent).toMatch(/opus/i);
++  expect(models()?.textContent).toContain("high");
++  expect(screen.container.querySelector("[data-workflow-turn-model]")).toBeNull();
++
++  const low = { ...opus, options: [{ id: "effort", value: "low" }] };
++  await screen.rerender(view({ projection: thread([], low) }));
++  await expect.element(screen.getByText(/→/).first()).toBeVisible();
++  expect(models()?.textContent).toMatch(/high → .*low/i);
++  expect(screen.container.querySelector("[data-workflow-turn-model]")?.textContent).toMatch(/low/);
++});
++
 +it("waits for the thread, then stands in with what the agent said when it is gone", async () => {
 +  const done = step("draft", 0, 10, { said: "All done" });
 +  await using screen = await render(
@@ -7878,12 +7911,24 @@ index 0000000000000000000000000000000000000000..ae698d90a51dc646494ba434111dd19e
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc7eec46fc
+index 0000000000000000000000000000000000000000..7ace125a8e8a27f6199458882d9daf8dd672126d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,301 @@
+@@ -0,0 +1,377 @@
++import { useAtomValue } from "@effect/atom-react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-+import { EnvironmentId, ThreadId, type WorkflowStep } from "@t3tools/contracts";
++import {
++  formatSubagentEffort,
++  readSelectedEffortValue,
++} from "@t3tools/client-runtime/state/thread-execution";
++import {
++  EnvironmentId,
++  ThreadId,
++  type ModelSelection,
++  type ServerProvider,
++  type WorkflowStep,
++} from "@t3tools/contracts";
++import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 +import { T, useGT, Var } from "gt-react";
 +import {
 +  BotIcon,
@@ -7898,9 +7943,11 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +import { linkedThreadSurface } from "../../linkedThreadSurface";
 +import { useThreadHistory, useThreadProjection, useThreadStatus } from "../../state/entities";
 +import { useLinkedThreadView } from "../../state/linkedThreadView";
++import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 +import { formatShortTimestamp } from "../../timestampFormat";
 +import { cn } from "../../lib/utils";
 +import ChatMarkdown from "../ChatMarkdown";
++import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 +import { Spinner } from "../ui/spinner";
 +import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 +import {
@@ -7908,6 +7955,7 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +  pageTranscript,
 +  selectStepRuns,
 +  stepFallbackText,
++  stepModelSelections,
 +  TRANSCRIPT_PAGE,
 +  type TranscriptEntry,
 +  type TranscriptProjection,
@@ -8036,6 +8084,10 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +  const page = pageTranscript(entries, limit);
 +  return (
 +    <div className="flex flex-col gap-3 text-sm" data-workflow-transcript>
++      <StepModels
++        selections={stepModelSelections(runs)}
++        environmentId={props.threadEnvironmentId}
++      />
 +      {page.hidden > 0 ? (
 +        <ShowEarlier hidden={page.hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
 +      ) : null}
@@ -8067,7 +8119,14 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +  const { entry } = props;
 +  switch (entry.kind) {
 +    case "turn":
-+      return <TurnDivider index={entry.index} requestedAt={entry.requestedAt} />;
++      return (
++        <TurnDivider
++          index={entry.index}
++          requestedAt={entry.requestedAt}
++          switchedTo={entry.switchedTo}
++          environmentId={props.environmentId}
++        />
++      );
 +    case "user":
 +      return (
 +        <div className="max-w-[85%] self-end rounded-xl bg-muted px-3 py-2">
@@ -8109,7 +8168,54 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +  }
 +}
 +
-+function TurnDivider(props: { readonly index: number; readonly requestedAt: string }) {
++/** Named as the composer names them; the raw slug and stated effort when the catalog lacks the model. */
++function describeModel(
++  selection: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++): string {
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  const slug =
++    provider === undefined
++      ? selection.model
++      : (resolveSelectableModel(provider.driver, selection.model, provider.models) ??
++        selection.model);
++  const model = provider?.models.find((candidate) => candidate.slug === slug);
++  const name = model
++    ? getTriggerDisplayModelName(model, provider?.driver)
++    : formatModelSlugName(selection.model);
++  const effort =
++    provider === undefined
++      ? readSelectedEffortValue(selection)
++      : formatSubagentEffort({ modelSlug: slug, modelSelection: selection, provider });
++  return effort === null ? name : `${name} ${effort}`;
++}
++
++function useProviders(environmentId: EnvironmentId) {
++  return (
++    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS
++  );
++}
++
++function StepModels(props: {
++  readonly selections: ReadonlyArray<ModelSelection>;
++  readonly environmentId: EnvironmentId;
++}) {
++  const providers = useProviders(props.environmentId);
++  if (props.selections.length === 0) return null;
++  return (
++    <p className="truncate text-xs text-muted-foreground" data-workflow-transcript-models>
++      {props.selections.map((selection) => describeModel(selection, providers)).join(" → ")}
++    </p>
++  );
++}
++
++function TurnDivider(props: {
++  readonly index: number;
++  readonly requestedAt: string;
++  readonly switchedTo: ModelSelection | null;
++  readonly environmentId: EnvironmentId;
++}) {
++  const providers = useProviders(props.environmentId);
 +  const index = props.index;
 +  const time = formatShortTimestamp(props.requestedAt, "locale");
 +  return (
@@ -8120,6 +8226,9 @@ index 0000000000000000000000000000000000000000..6d75efb3a919728d8c86a098a5b2e5cc
 +          Turn <Var>{index}</Var> · <Var>{time}</Var>
 +        </T>
 +      </time>
++      {props.switchedTo === null ? null : (
++        <span data-workflow-turn-model>→ {describeModel(props.switchedTo, providers)}</span>
++      )}
 +      <span className="h-px flex-1 bg-border/60" />
 +    </div>
 +  );
@@ -8269,15 +8378,16 @@ index 0000000000000000000000000000000000000000..bfb0491e0ab79906adcd24e226676d83
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2c2dfeb5317d69d64f2e7ced829cab1f1b31c77
+index 0000000000000000000000000000000000000000..3ca1c29ae0f2899a141bf6dfca1f958feba0d164
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.browser.test.tsx
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,114 @@
 +import "../../index.css";
 +import { EnvironmentId, type WorkflowRunDetail, type WorkflowStep } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
++import { observeResize } from "../../lib/observeResize";
 +import { render } from "../../../test/render";
-+import { WorkflowHistory } from "./WorkflowConversation";
++import { WorkflowHistory, WorkflowConversationViewport } from "./WorkflowConversation";
 +
 +const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 1, 0, second)).toISOString();
 +
@@ -8348,12 +8458,50 @@ index 0000000000000000000000000000000000000000..f2c2dfeb5317d69d64f2e7ced829cab1
 +    detail: "run",
 +  });
 +});
++
++it("follows new content until the reader scrolls up and can jump back to live", async () => {
++  const view = (height: number) => (
++    <div className="flex h-64 flex-col">
++      <WorkflowConversationViewport>
++        <div style={{ height }} />
++      </WorkflowConversationViewport>
++    </div>
++  );
++  await using screen = await render(view(900));
++  const port = screen.getByRole("region", { name: "Conversation" }).element();
++  const gap = () => port.scrollHeight - port.scrollTop - port.clientHeight;
++  expect(port.scrollHeight).toBeGreaterThan(port.clientHeight);
++  await expect.poll(gap).toBeLessThan(2);
++  await screen.rerender(view(1300));
++  await expect.poll(gap).toBeLessThan(2);
++  port.scrollTop = 120;
++  const jump = screen.getByRole("button", { name: "Scroll to end" });
++  await expect.element(jump).toBeVisible();
++  await screen.rerender(view(1700));
++  await new Promise<void>((resolve) => {
++    const stop = observeResize(port, () => {
++      stop();
++      resolve();
++    });
++  });
++  expect(port.scrollTop).toBe(120);
++  await jump.click();
++  await expect.poll(gap).toBeLessThan(2);
++  await screen.rerender(view(2100));
++  await expect.poll(gap).toBeLessThan(2);
++  port.scrollTop = 0;
++  await expect.element(jump).toBeVisible();
++  port.scrollTop = port.scrollHeight;
++  await expect.element(jump).not.toBeInTheDocument();
++  await screen.rerender(view(2500));
++  await expect.poll(gap).toBeLessThan(2);
++});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..362b422b3bb22f494a4f821cc5f2dda2bdbfbb70
+index 0000000000000000000000000000000000000000..dc2a99e46f428b3fc3343d21323fa10b089b9514
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,326 @@
+@@ -0,0 +1,389 @@
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import {
 +  EnvironmentId,
@@ -8373,8 +8521,12 @@ index 0000000000000000000000000000000000000000..362b422b3bb22f494a4f821cc5f2dda2
 +  WorkflowIcon,
 +  XIcon,
 +} from "lucide-react";
++import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
++import { resolveTimelineIsAtEnd } from "../chat/MessagesTimeline.logic";
++import { ScrollToEndButton } from "../chat/TimelineOverlays";
 +import { isElectron } from "../../env";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
++import { observeResize } from "../../lib/observeResize";
 +import { cn } from "../../lib/utils";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
@@ -8432,11 +8584,7 @@ index 0000000000000000000000000000000000000000..362b422b3bb22f494a4f821cc5f2dda2
 +          <ArrowUpRightIcon aria-hidden className="size-3.5" />
 +        </Link>
 +      </WorkspacePageHeader>
-+      <div
-+        className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
-+        role="region"
-+        aria-label={gt`Conversation`}
-+      >
++      <WorkflowConversationViewport>
 +        {query.error ? (
 +          <p role="alert" className="mx-auto max-w-3xl text-sm text-muted-foreground">
 +            {query.error}{" "}
@@ -8450,8 +8598,71 @@ index 0000000000000000000000000000000000000000..362b422b3bb22f494a4f821cc5f2dda2
 +            <p className="text-center text-sm text-muted-foreground">{gt`Loading...`}</p>
 +          )
 +        )}
-+      </div>
++      </WorkflowConversationViewport>
 +    </>
++  );
++}
++
++export function WorkflowConversationViewport({ children }: { children: ReactNode }) {
++  const gt = useGT();
++  const viewport = useRef<HTMLDivElement>(null);
++  const content = useRef<HTMLDivElement>(null);
++  const pinnedTop = useRef<number | null>(0);
++  const [showJump, setShowJump] = useState(false);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the scroll node at the live end as deferred transcripts and the viewport resize
++  useLayoutEffect(() => {
++    const port = viewport.current!;
++    const body = content.current!;
++    const followEnd = () => {
++      if (pinnedTop.current !== null) {
++        port.scrollTop = port.scrollHeight;
++        pinnedTop.current = port.scrollTop;
++      }
++    };
++    followEnd();
++    return observeResize([body, port], followEnd);
++  }, []);
++
++  return (
++    <div className="relative min-h-0 flex-1">
++      <div
++        ref={viewport}
++        className="scrollbar-gutter-both h-full overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
++        role="region"
++        aria-label={gt`Conversation`}
++        onScroll={({ currentTarget: port }) => {
++          if (port.scrollTop === pinnedTop.current) return;
++          const atEnd =
++            resolveTimelineIsAtEnd({
++              contentLength: port.scrollHeight,
++              scroll: port.scrollTop,
++              scrollLength: port.clientHeight,
++            }) === true;
++          pinnedTop.current = atEnd ? port.scrollTop : null;
++          setShowJump(!atEnd);
++        }}
++      >
++        <div ref={content} className="flow-root">
++          {children}
++        </div>
++      </div>
++      {showJump && (
++        <ScrollToEndButton
++          bottom={4}
++          summary={null}
++          onScrollToEnd={() => {
++            const port = viewport.current!;
++            port.scrollTo({
++              top: port.scrollHeight,
++              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
++                ? "instant"
++                : "smooth",
++            });
++          }}
++        />
++      )}
++    </div>
 +  );
 +}
 +
@@ -12512,10 +12723,10 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..c9b66744ebfd7cf9474d27284c06af4b
        </div>
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d755a63a1
+index 0000000000000000000000000000000000000000..ea6eba199624f66b036927dc8aaafe1df5be6f6f
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,228 @@
 +import type { WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
@@ -12525,6 +12736,7 @@ index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d
 +  pageTranscript,
 +  selectStepRuns,
 +  stepFallbackText,
++  stepModelSelections,
 +} from "./workflowAgentTranscript.logic";
 +
 +type Projection = Parameters<typeof buildStepTranscript>[0];
@@ -12549,10 +12761,17 @@ index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d
 +  } satisfies WorkflowStep as WorkflowStep;
 +}
 +
++const opusHigh = {
++  instanceId: "claude",
++  model: "claude-opus-5-5",
++  options: [{ id: "effort", value: "high" }],
++};
++
 +function run(id: string, minute: number, patch: Partial<Run> = {}): Run {
 +  return {
 +    id,
 +    requestedAt: DateTime.makeUnsafe(at(minute)),
++    modelSelection: opusHigh,
 +    ...patch,
 +  } as unknown as Run;
 +}
@@ -12686,6 +12905,48 @@ index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d
 +  });
 +});
 +
++describe("the models a step's turns ran with", () => {
++  const opusLow = { ...opusHigh, options: [{ id: "effort", value: "low" }] };
++  const sonnet = { instanceId: "claude", model: "claude-sonnet-5-5" };
++
++  it("lists each stretch of turns once, counting an effort change as a change", () => {
++    const runs = [
++      run("r1", 1),
++      run("r2", 2),
++      run("r3", 3, { modelSelection: opusLow } as never),
++      run("r4", 4, { modelSelection: sonnet } as never),
++      run("r5", 5),
++    ];
++    expect(stepModelSelections(runs)).toEqual([opusHigh, opusLow, sonnet, opusHigh]);
++    expect(stepModelSelections([])).toEqual([]);
++  });
++
++  it("ignores options other than effort", () => {
++    const fast = { ...opusHigh, options: [...opusHigh.options, { id: "fastMode", value: true }] };
++    expect(
++      stepModelSelections([run("r1", 1), run("r2", 2, { modelSelection: fast } as never)]),
++    ).toEqual([opusHigh]);
++  });
++
++  it("marks the turn where the model changes, from that turn's own run", () => {
++    const runs = [run("r1", 1), run("r2", 2), run("r3", 3, { modelSelection: sonnet } as never)];
++    const entries = buildStepTranscript(
++      projection(
++        runs,
++        runs.map((r, index) =>
++          item(index, r.id, { type: "user_message", text: "go", messageId: `m${index}` }),
++        ),
++      ),
++      runs,
++    );
++    expect(entries.flatMap((entry) => (entry.kind === "turn" ? [entry.switchedTo] : []))).toEqual([
++      null,
++      null,
++      sonnet,
++    ]);
++  });
++});
++
 +describe("what stands in for a step's turns", () => {
 +  it("prefers what the agent said, then its result", () => {
 +    expect(stepFallbackText(step("s", 0, 1, { said: "Bye", result: "x" }))).toBe("Bye");
@@ -12696,11 +12957,16 @@ index 0000000000000000000000000000000000000000..430070b03e1232864d9d70b64c77fe6d
 +});
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6d9945bf15537e38d64505083bc2050eb61489f4
+index 0000000000000000000000000000000000000000..56c4c7aa7ebb3c012f4e7feaedeec2127a02a1b5
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
-@@ -0,0 +1,223 @@
-+import type { OrchestrationV2ThreadProjection, WorkflowStep } from "@t3tools/contracts";
+@@ -0,0 +1,253 @@
++import { readSelectedEffortValue } from "@t3tools/client-runtime/state/thread-execution";
++import type {
++  ModelSelection,
++  OrchestrationV2ThreadProjection,
++  WorkflowStep,
++} from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +
 +/** Clocks of the workflow's server and the thread's can disagree by this much. */
@@ -12725,6 +12991,8 @@ index 0000000000000000000000000000000000000000..6d9945bf15537e38d64505083bc2050e
 +      /** Which of the step's turns this is, from 1. */
 +      readonly index: number;
 +      readonly requestedAt: string;
++      /** The turn's model and effort, set only when they differ from the step's previous turn. */
++      readonly switchedTo: ModelSelection | null;
 +    }
 +  | {
 +      readonly kind: "user";
@@ -12795,6 +13063,24 @@ index 0000000000000000000000000000000000000000..6d9945bf15537e38d64505083bc2050e
 +    }
 +  }
 +  return sorted.filter((run) => owned.has(run.id));
++}
++
++const selectionKey = (selection: ModelSelection) =>
++  `${selection.instanceId}\u0000${selection.model}\u0000${readSelectedEffortValue(selection) ?? ""}`;
++
++/**
++ * The models and efforts the step's turns ran with, in order, each once per stretch of turns that
++ * kept it. Each run records its own selection, so a later change to the thread does not relabel it.
++ */
++export function stepModelSelections(runs: ReadonlyArray<Run>): ReadonlyArray<ModelSelection> {
++  const selections: Array<ModelSelection> = [];
++  for (const run of runs) {
++    const previous = selections.at(-1);
++    if (previous === undefined || selectionKey(previous) !== selectionKey(run.modelSelection)) {
++      selections.push(run.modelSelection);
++    }
++  }
++  return selections;
 +}
 +
 +function firstLine(text: string): string {
@@ -12876,11 +13162,16 @@ index 0000000000000000000000000000000000000000..6d9945bf15537e38d64505083bc2050e
 +    const runIndex = runIds.get(item.runId as string)!;
 +    if (runs.length > 1 && runIndex !== currentRun) {
 +      const run = runs[runIndex]!;
++      const previous = runIndex === 0 ? null : runs[runIndex - 1]!;
++      const switched =
++        previous !== null &&
++        selectionKey(previous.modelSelection) !== selectionKey(run.modelSelection);
 +      entries.push({
 +        kind: "turn",
 +        id: `turn:${run.id}`,
 +        index: runIndex + 1,
 +        requestedAt: DateTime.formatIso(run.requestedAt),
++        switchedTo: switched ? run.modelSelection : null,
 +      });
 +    }
 +    currentRun = runIndex;
