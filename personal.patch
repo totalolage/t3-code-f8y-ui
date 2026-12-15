@@ -2152,10 +2152,10 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..cfeb97f5274285aaf21812ab2d93512de45c5d49
+index 0000000000000000000000000000000000000000..d88ac682ebd6485d49743b625216aea1509aca02
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,213 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2306,6 +2306,9 @@ index 0000000000000000000000000000000000000000..cfeb97f5274285aaf21812ab2d93512d
 +    expect(screen.container.querySelector("img")?.src).toBe(
 +      "data:image/svg+xml;base64," + row.icon.data,
 +    );
++    screen.container.querySelector("img")!.dispatchEvent(new Event("error"));
++    await expect.element(screen.getByText("sample", { exact: true })).toBeVisible();
++    expect(screen.container.querySelector("img")?.hidden).toBe(true);
 +    expect(screen.container.textContent).not.toContain(row.subject);
 +    await expect.element(screen.getByRole("heading", { name: "Subscriptions" })).toBeVisible();
 +    await screen.rerender(panel({ ...thread }));
@@ -2368,10 +2371,10 @@ index 0000000000000000000000000000000000000000..cfeb97f5274285aaf21812ab2d93512d
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2dfc96d1b7a7ae7d0f49ce463b777a647765cdef
+index 0000000000000000000000000000000000000000..5041ff00ad63c01c31432c097b71d176700ae8b7
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,223 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -2543,7 +2546,11 @@ index 0000000000000000000000000000000000000000..2dfc96d1b7a7ae7d0f49ce463b777a64
 +                  <img
 +                    className="mt-0.5 size-4 shrink-0 object-contain"
 +                    src={`data:${icon.mediaType};base64,${icon.data}`}
-+                    alt={connector}
++                    alt=""
++                    onError={(event) => {
++                      event.currentTarget.hidden = true;
++                    }}
++                    key={icon.data}
 +                  />
 +                ) : null}
 +                <span className="min-w-0 flex-1">
@@ -2559,8 +2566,16 @@ index 0000000000000000000000000000000000000000..2dfc96d1b7a7ae7d0f49ce463b777a64
 +                      />
 +                    )}
 +                  </span>
-+                  {detail && (
-+                    <span className="line-clamp-2 text-2xs text-muted-foreground">{detail}</span>
++                  {(detail || connector !== title) && (
++                    <span className="line-clamp-2 text-2xs text-muted-foreground">
++                      {connector !== title && <span>{connector}</span>}
++                      {detail && detail !== connector && (
++                        <>
++                          {connector !== title && " · "}
++                          <span>{detail}</span>
++                        </>
++                      )}
++                    </span>
 +                  )}
 +                  <time className="sr-only" dateTime={row.expiresAt}>
 +                    {expiry}
