@@ -16473,10 +16473,10 @@ index 0000000000000000000000000000000000000000..2bfd010fb755521581782d0cd491fc93
 +}
 diff --git a/apps/web/src/watching/subscriptionFeed.test.ts b/apps/web/src/watching/subscriptionFeed.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8af44dae316142f08255d37dbfb07a24ed1b5536
+index 0000000000000000000000000000000000000000..3dc4595606243e0a08b4e7e38a8ba24f7c3de535
 --- /dev/null
 +++ b/apps/web/src/watching/subscriptionFeed.test.ts
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,381 @@
 +import { expect, it, vi } from "vite-plus/test";
 +
 +import { watchingConfig } from "./settings";
@@ -16808,12 +16808,62 @@ index 0000000000000000000000000000000000000000..8af44dae316142f08255d37dbfb07a24
 +    stop();
 +  }
 +});
++
++it.each([true, false])(
++  "keeps the newest successful overlapping refresh (later succeeds: %s)",
++  async (success) => {
++    const stream = streamOf();
++    const first = Promise.withResolvers<Response>();
++    const second = Promise.withResolvers<Response>();
++    const reads = [first, second];
++    using _net = routed((url) =>
++      url.pathname === "/v1/health"
++        ? health()
++        : url.pathname === "/v1/subscriptions"
++          ? reads.shift()!.promise
++          : new Response(stream.body),
++    );
++    const feed = subscriptionFeed(config(), [direct]);
++    const stop = feed.subscribe(() => {});
++    try {
++      stream.push(frame(row()));
++      await until(feed, (s) => s.kind === "ready");
++      feed.supersede("sub_1", "r1");
++      const a = feed.refresh();
++      const b = feed.refresh();
++      const paused = row({
++        revision: "r2",
++        state: { _tag: "Paused" },
++        health: { status: "paused" },
++      });
++      const cancelled = row({
++        revision: "r3",
++        state: { _tag: "Cancelled" },
++        health: { status: "cancelled" },
++        actions: [],
++      });
++      if (success) {
++        second.resolve(Response.json({ subscriptions: [cancelled] }));
++        expect(await b).toBe(true);
++      }
++      first.resolve(Response.json({ subscriptions: [paused] }));
++      expect(await a).toBe(true);
++      if (!success) {
++        second.resolve(new Response(null, { status: 503 }));
++        expect(await b).toBe(false);
++      }
++      expect(feed.getSnapshot()).toMatchObject({ rows: [success ? cancelled : paused] });
++    } finally {
++      stop();
++    }
++  },
++);
 diff --git a/apps/web/src/watching/subscriptionFeed.ts b/apps/web/src/watching/subscriptionFeed.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773344c22e8
+index 0000000000000000000000000000000000000000..789c0ca89c6a8754240af58236bcf01606e36d11
 --- /dev/null
 +++ b/apps/web/src/watching/subscriptionFeed.ts
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,441 @@
 +import * as Schema from "effect/Schema";
 +
 +import type { WatchingConfig } from "./settings";
@@ -17046,7 +17096,9 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +  let delay = 1000;
 +  let retry: ReturnType<typeof setTimeout> | undefined;
 +  let graced = false;
-+  let generation = 0;
++  let sequence = 0;
++  let accepted = 0;
++  const changedAt = new Map<string, number>();
 +
 +  const entry: Entry = {
 +    state: connecting,
@@ -17061,16 +17113,17 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +      const set = superseded.get(id) ?? new Set();
 +      set.add(revision);
 +      superseded.set(id, set);
++      changedAt.set(id, ++sequence);
 +      latest.delete(id);
 +      if (entry.state.kind === "ready") {
-+        update({ ...entry.state, rows: entry.state.rows.flatMap(guard) });
++        update({ ...entry.state, rows: entry.state.rows.flatMap(guard) }, accepted);
 +      }
 +    },
 +  };
 +
-+  function update(next: FeedState) {
++  function update(next: FeedState, order = ++sequence) {
 +    if (signal.aborted) return;
-+    generation += 1;
++    accepted = order;
 +    entry.state = next;
 +    for (const notify of entry.listeners) notify();
 +  }
@@ -17097,7 +17150,8 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +    return newer === null ? [] : [newer];
 +  }
 +
-+  function apply(json: string, authoritative: boolean) {
++  function apply(json: string, read?: number) {
++    const authoritative = (id: string) => read !== undefined && read > (changedAt.get(id) ?? 0);
 +    const listed = decodeList(json).subscriptions;
 +    const seen = new Set<string>();
 +    const rows: SubscriptionRow[] = [];
@@ -17108,7 +17162,7 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +      const old = superseded.get(row.id);
 +      if (old && row.revision !== undefined) {
 +        if (!old.has(row.revision)) latest.set(row.id, row);
-+        else if (authoritative) {
++        else if (authoritative(row.id)) {
 +          // Read after the control finished: the revision really did not change.
 +          old.delete(row.revision);
 +          latest.delete(row.id);
@@ -17116,18 +17170,21 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +      }
 +      rows.push(row);
 +    }
-+    if (authoritative) {
-+      for (const id of superseded.keys()) if (!seen.has(id)) latest.set(id, null);
++    for (const id of superseded.keys()) {
++      if (authoritative(id) && !seen.has(id)) latest.set(id, null);
 +    }
 +    const guarded = rows.flatMap(guard);
-+    update({
-+      kind: "ready",
-+      api: api ?? 1,
-+      control,
-+      targets: readable().map(targetKey),
-+      rows: guarded,
-+      stale: false,
-+    });
++    update(
++      {
++        kind: "ready",
++        api: api ?? 1,
++        control,
++        targets: readable().map(targetKey),
++        rows: guarded,
++        stale: false,
++      },
++      read,
++    );
 +  }
 +
 +  async function probe() {
@@ -17150,7 +17207,7 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +  async function refresh() {
 +    if (signal.aborted || api === undefined || readable().length === 0) return false;
 +    try {
-+      const started = ++generation;
++      const started = ++sequence;
 +      const response = await fetch(`${config.baseUrl}/v1/subscriptions?${query()}`, {
 +        ...network,
 +        signal,
@@ -17159,8 +17216,8 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +      if (!response.ok) return false;
 +      const json = await response.text();
 +      if (signal.aborted) return false;
-+      if (started !== generation) return entry.state.kind === "ready" && !entry.state.stale;
-+      apply(json, true);
++      if (started < accepted) return entry.state.kind === "ready" && !entry.state.stale;
++      apply(json, started);
 +      return true;
 +    } catch {
 +      return false;
@@ -17190,7 +17247,7 @@ index 0000000000000000000000000000000000000000..f32ae4fe624d87754edde18ca1794773
 +        const feed = frames((json) => {
 +          delay = 1000;
 +          graced = false;
-+          apply(json, false);
++          apply(json);
 +        });
 +        const reader = response.body.getReader();
 +        try {
