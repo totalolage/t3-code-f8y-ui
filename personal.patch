@@ -2353,6 +2353,61 @@ index abcff6b4d82ef17b754fc1881ccd40f2153ba09b..b8e015df0ffc80a34e75750c2d0127d7
  function isComposerEditorElement(target: EventTarget | null): boolean {
    return (
      target instanceof Element &&
+diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
+index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b0490469e 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.tsx
++++ b/apps/web/src/components/chat/MessagesTimeline.tsx
+@@ -60,6 +60,7 @@ import {
+   useEffect,
+   useEffectEvent,
+   useRef,
++  Fragment,
+   useState,
+   type ReactNode,
+   type SyntheticEvent,
+@@ -253,6 +254,8 @@ export interface MessagesTimelineHistoryControls {
+ }
+ 
+ interface MessagesTimelineProps {
++  /** Render within an existing scroll surface. Limit mounted rows until older work is requested. */
++  inline?: { readonly limit: number; readonly renderEarlier: (hidden: number) => ReactNode };
+   pendingApprovals?: ReadonlyArray<PendingApproval>;
+   heldApprovalRequestIds?: ReadonlySet<string> | undefined;
+   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
+@@ -395,6 +398,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
+ }
+ 
+ const ConversationTimeline = memo(function ConversationTimeline({
++  inline,
+   pendingApprovals = EMPTY_PENDING_APPROVALS,
+   heldApprovalRequestIds,
+   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
+@@ -1682,6 +1686,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
+     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
+   };
+ 
++  if (inline) {
++    // Keep the toggle mounted if opening a group adds more rows than the page holds.
++    const expanded =
++      paintedExpandedRunIds.size ||
++      paintedExpandedWorkGroupIds.size ||
++      paintedExpandedAttemptIds.size;
++    const hidden = expanded ? 0 : Math.max(0, rows.length - inline.limit);
++    return (
++      <TooltipProvider>
++        <TimelineRowActivityCtx value={activityState}>
++          {hidden > 0 ? inline.renderEarlier(hidden) : null}
++          {rows.slice(hidden).map((item) => (
++            <Fragment key={item.id}>{renderItem({ item })}</Fragment>
++          ))}
++        </TimelineRowActivityCtx>
++      </TooltipProvider>
++    );
++  }
++
+   if (showsEmptyState) {
+     return (
+       <>
 diff --git a/apps/web/src/components/chat/QuestionOption.tsx b/apps/web/src/components/chat/QuestionOption.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5d8dc7c16
@@ -2448,6 +2503,60 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +    </span>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
+index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513206e0dc3 100644
+--- a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
++++ b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
+@@ -43,14 +43,19 @@ export function ReadOnlyThreadTimeline(props: {
+   readonly projection: OrchestrationV2ThreadProjection;
+   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+   /** Where expanded rows read an item's detail. */
+-  readonly turnItemSource: TurnItemSource;
++  readonly turnItemSource: TurnItemSource | undefined;
++  readonly inline?: {
++    readonly environmentId: EnvironmentId;
++    readonly limit: number;
++    readonly renderEarlier: (hidden: number) => ReactNode;
++  };
+   /** Preview URLs for the messages' attachments, keyed by attachment id. */
+   readonly attachmentUrls: (
+     items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+   ) => ReadonlyMap<string, string>;
+   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
+   readonly onFileOpen: (file: ChatFileAttachment) => void;
+-  readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
++  readonly renderHtmlRender?: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
+   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
+   /** What stands below the timeline, where the composer would. */
+   readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
+@@ -93,7 +98,7 @@ export function ReadOnlyThreadTimeline(props: {
+   });
+   return (
+     <>
+-      <div className="relative min-h-0 flex-1">
++      <div className={props.inline ? "min-w-0" : "relative min-h-0 flex-1"}>
+         <SideThreadsOpenContext value={false}>
+           <MessagesTimeline
+             listRef={listRef}
+@@ -115,7 +120,8 @@ export function ReadOnlyThreadTimeline(props: {
+             renderHtmlRender={props.renderHtmlRender}
+             turnItemSource={props.turnItemSource}
+             historyControls={props.historyControls}
+-            activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
++            {...(props.inline ? { inline: props.inline } : {})}
++            activeThreadEnvironmentId={props.inline?.environmentId ?? NO_ENVIRONMENT_ID}
+             markdownCwd={undefined}
+             resolvedTheme={resolvedTheme}
+             timestampFormat="locale"
+@@ -132,7 +138,7 @@ export function ReadOnlyThreadTimeline(props: {
+             footer={props.renderFooter?.(items) ?? null}
+           />
+         </SideThreadsOpenContext>
+-        {follow.showScrollToBottom ? (
++        {!props.inline && follow.showScrollToBottom ? (
+           <ScrollToEndButton
+             summary={null}
+             bottom={4}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..c613cc3c402348a8abef0ce52dbdb5b00c2de924
@@ -8083,10 +8192,10 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b64747d000
+index 0000000000000000000000000000000000000000..c644c1d8479b82d589307a99f6d0949e94459bd9
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,184 @@
 +import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
@@ -8096,7 +8205,8 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +  WorkflowAgentTranscriptView,
 +  type WorkflowAgentTranscriptViewProps,
 +} from "./WorkflowAgentTranscript";
-+import type { TranscriptProjection } from "./workflowAgentTranscript.logic";
++import { makeThreadProjectionFixture } from "../../test-fixtures";
++type TranscriptProjection = ReturnType<typeof makeThreadProjectionFixture>;
 +
 +const owner = EnvironmentId.make("laptop");
 +const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -8125,13 +8235,34 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +};
 +const run = (id: string, minute: number, modelSelection: object = opus) => ({
 +  id,
++  status: id === "r3" ? "running" : "completed",
++  startedAt: DateTime.makeUnsafe(at(minute)),
++  completedAt: id === "r3" ? null : DateTime.makeUnsafe(at(minute)),
++  activeAttemptId: null,
 +  requestedAt: DateTime.makeUnsafe(at(minute)),
 +  modelSelection,
 +});
 +const row = (position: number, runId: string, item: Record<string, unknown>) => ({
 +  position,
 +  visibility: "local",
-+  item: { id: `item-${position}`, runId, status: "completed", title: null, ...item },
++  sourceThreadId: "thread-1",
++  sourceItemId: `item-${position}`,
++  item: {
++    id: `item-${position}`,
++    runId,
++    threadId: "thread-1",
++    ordinal: position,
++    startedAt: DateTime.makeUnsafe(at(position)),
++    updatedAt: DateTime.makeUnsafe(at(position)),
++    completedAt: DateTime.makeUnsafe(at(position)),
++    attachments: [],
++    inputIntent: "turn_start",
++    createdBy: "user",
++    creationSource: "web",
++    status: "completed",
++    title: null,
++    ...item,
++  },
 +});
 +
 +function thread(
@@ -8139,6 +8270,7 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +  lastModel: object = opus,
 +): TranscriptProjection {
 +  return {
++    ...makeThreadProjectionFixture(),
 +    runs: [
 +      run("r1", 1, { instanceId: "claude", model: "claude-haiku-5-5" }),
 +      run("r2", 13),
@@ -8148,7 +8280,12 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +    visibleTurnItems: [
 +      row(0, "r1", { type: "user_message", text: "Draft the notes", messageId: "m1" }),
 +      row(1, "r1", { type: "assistant_message", text: "Draft ready", messageId: "m2" }),
-+      row(2, "r2", { type: "user_message", text: "Revise them", messageId: "m3" }),
++      row(2, "r2", {
++        type: "user_message",
++        text: "Revise them",
++        messageId: "m3",
++        modelSwitch: { from: { instanceId: "claude", model: "claude-haiku-5-5" }, to: opus },
++      }),
 +      row(3, "r2", { type: "command_execution", input: "git diff", exitCode: 0 }),
 +      row(4, "r3", { type: "user_message", text: "Also add a summary", messageId: "m5" }),
 +      ...extra,
@@ -8178,8 +8315,10 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +it("shows only the step's own turns of a reused thread, as markdown, and follows new ones", async () => {
 +  await using screen = await render(view({}));
 +  await expect.element(screen.getByText("Revise them")).toBeVisible();
-+  await expect.element(screen.getByText("git diff")).toBeVisible();
-+  await expect.element(screen.getByText(/Turn 2/)).toBeVisible();
++  expect(screen.container.querySelector("[data-timeline-root]")).not.toBeNull();
++  await expect
++    .poll(() => screen.container.querySelector('[data-timeline-row-kind="working"]'))
++    .not.toBeNull();
 +  expect(screen.container.textContent).not.toContain("Draft the notes");
 +
 +  await screen.rerender(
@@ -8198,21 +8337,29 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +  expect(screen.container.querySelector("strong")?.textContent).toBe("Revised");
 +});
 +
++it("keeps a completed step idle while a later step uses the same thread", async () => {
++  await using screen = await render(view({ step: first }));
++  await expect.element(screen.getByText("Draft ready")).toBeVisible();
++  expect(screen.container.querySelector('[data-timeline-row-kind="working"]')).toBeNull();
++  expect(screen.container.textContent).not.toContain("Revise them");
++});
++
 +it("names the model and effort of the step's own turns, and marks where they change", async () => {
 +  await using screen = await render(view({}));
 +  const models = () => screen.container.querySelector("[data-workflow-transcript-models]");
-+  await expect.element(screen.getByText(/Turn 2/)).toBeVisible();
++  await expect
++    .poll(() => screen.container.querySelector('[data-timeline-row-kind="working"]'))
++    .not.toBeNull();
 +  // The first step's turn ran on another model; it does not label this step.
-+  expect(models()?.textContent).not.toMatch(/haiku/i);
++  expect(screen.container.textContent).not.toMatch(/haiku/i);
 +  expect(models()?.textContent).toMatch(/opus/i);
 +  expect(models()?.textContent).toContain("high");
-+  expect(screen.container.querySelector("[data-workflow-turn-model]")).toBeNull();
 +
 +  const low = { ...opus, options: [{ id: "effort", value: "low" }] };
 +  await screen.rerender(view({ projection: thread([], low) }));
 +  await expect.element(screen.getByText(/→/).first()).toBeVisible();
 +  expect(models()?.textContent).toMatch(/high → .*low/i);
-+  expect(screen.container.querySelector("[data-workflow-turn-model]")?.textContent).toMatch(/low/);
++  await expect.element(screen.getByText(/^high → low$/i)).toBeVisible();
 +});
 +
 +it("waits for the thread, then stands in with what the agent said when it is gone", async () => {
@@ -8235,10 +8382,10 @@ index 0000000000000000000000000000000000000000..9017177b3235e4844025e7873330b5b6
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a736822e00f82
+index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbba8937381
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,271 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import {
@@ -8247,41 +8394,30 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +  type ModelSelection,
 +  type ServerProvider,
 +  type WorkflowStep,
++  type OrchestrationV2ThreadProjection,
 +} from "@t3tools/contracts";
 +import { formatModelSlugName } from "@t3tools/shared/model";
-+import { T, useGT, Var } from "gt-react";
-+import {
-+  BotIcon,
-+  CircleAlertIcon,
-+  FilePenIcon,
-+  SearchIcon,
-+  SquareTerminalIcon,
-+  WrenchIcon,
-+} from "lucide-react";
++import { T, useGT } from "gt-react";
++import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
++import type { TurnItemSource } from "../chat/timelineRowContext";
 +import { useState, type ReactNode } from "react";
 +
 +import { linkedThreadSurface } from "../../linkedThreadSurface";
 +import { useThreadHistory, useThreadProjection, useThreadStatus } from "../../state/entities";
-+import { useLinkedThreadView } from "../../state/linkedThreadView";
++import { linkedThreadItemSource, useLinkedThreadView } from "../../state/linkedThreadView";
 +import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-+import { formatShortTimestamp } from "../../timestampFormat";
-+import { cn } from "../../lib/utils";
 +import ChatMarkdown from "../ChatMarkdown";
 +import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 +import { Spinner } from "../ui/spinner";
 +import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
 +import {
-+  buildStepTranscript,
++  stepProjection,
 +  findSelectionModel,
-+  pageTranscript,
 +  resolveSelectionEffort,
 +  selectStepRuns,
 +  stepFallbackText,
 +  stepModelSelections,
 +  TRANSCRIPT_PAGE,
-+  type TranscriptEntry,
-+  type TranscriptProjection,
-+  type TranscriptToolKind,
 +} from "./workflowAgentTranscript.logic";
 +
 +export interface WorkflowAgentTranscriptProps {
@@ -8368,11 +8504,16 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +    label: props.label,
 +    title: null,
 +  });
++  const gt = useGT();
++  const label = props.label;
++  const [source] = useState(() => linkedThreadItemSource(surface));
 +  const { view, error } = useLinkedThreadView(null, surface, true);
 +  const projection = view?.thread.projection ?? null;
 +  return (
 +    <WorkflowAgentTranscriptView
 +      {...props}
++      turnItemSource={source}
++      remoteVisual={gt`Open this thread on ${{ label }} to see this visual.`}
 +      projection={projection}
 +      state={projection !== null ? "ready" : error !== null ? "gone" : "loading"}
 +      partial={view !== null && view.thread.historyCursor !== null}
@@ -8382,7 +8523,9 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +
 +export interface WorkflowAgentTranscriptViewProps extends ThreadSourceProps {
 +  /** The thread as loaded so far, or null before it is. */
-+  readonly projection: TranscriptProjection | null;
++  readonly projection: OrchestrationV2ThreadProjection | null;
++  readonly turnItemSource?: TurnItemSource;
++  readonly remoteVisual?: string;
 +  /** `gone`: the thread is deleted or cannot be read. */
 +  readonly state: "loading" | "ready" | "gone";
 +  /** The thread has older turns than the ones loaded. */
@@ -8391,6 +8534,7 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +
 +/** The transcript drawn from a thread already in hand. */
 +export function WorkflowAgentTranscriptView(props: WorkflowAgentTranscriptViewProps) {
++  const gt = useGT();
 +  const [limit, setLimit] = useState(TRANSCRIPT_PAGE);
 +  const providers = useProviders(props.threadEnvironmentId);
 +  const { projection, step } = props;
@@ -8398,30 +8542,41 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
 +  }
 +  const runs = selectStepRuns(step, props.steps, projection.runs, props.environmentId);
-+  const entries = buildStepTranscript(projection, runs, providers);
-+  if (entries.length === 0) {
++  const scoped = stepProjection(projection, runs, gt`Workflow script`);
++  if (scoped.visibleTurnItems.length === 0 && !runs.some((run) => run.status === "running")) {
 +    // A running step's turn may not have reached the thread yet.
 +    if (step.status === "running" && !props.partial) return <TranscriptLoading />;
 +    return <TranscriptFallback step={step} older={props.partial} />;
 +  }
-+  const page = pageTranscript(entries, limit);
++
 +  return (
 +    <div className="flex flex-col gap-3 text-sm" data-workflow-transcript>
 +      <StepModels selections={stepModelSelections(runs, providers)} providers={providers} />
-+      {page.hidden > 0 ? (
-+        <ShowEarlier hidden={page.hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
-+      ) : null}
-+      {page.shown.map((entry) => (
-+        <TranscriptRow
-+          key={entry.id}
-+          entry={entry}
-+          environmentId={props.threadEnvironmentId}
-+          providers={providers}
-+        />
-+      ))}
++      <ReadOnlyThreadTimeline
++        threadKey={`workflow-${encodeURIComponent(JSON.stringify([props.threadEnvironmentId, props.threadId, step.name, step.startedAt]))}`}
++        projection={scoped}
++        historyControls={undefined}
++        turnItemSource={props.turnItemSource}
++        inline={{
++          environmentId: props.threadEnvironmentId,
++          limit,
++          renderEarlier: (hidden) => (
++            <ShowEarlier hidden={hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
++          ),
++        }}
++        attachmentUrls={() => noAttachments}
++        onImageExpand={ignore}
++        onFileOpen={ignore}
++        {...(props.remoteVisual ? { renderHtmlRender: () => props.remoteVisual } : {})}
++      >
++        {() => null}
++      </ReadOnlyThreadTimeline>
 +    </div>
 +  );
 +}
++
++const noAttachments: ReadonlyMap<string, string> = new Map();
++const ignore = () => {};
 +
 +function ShowEarlier(props: { readonly hidden: number; readonly onShow: () => void }) {
 +  const gt = useGT();
@@ -8435,63 +8590,6 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +      {gt`Show earlier (${{ hidden }})`}
 +    </button>
 +  );
-+}
-+
-+function TranscriptRow(props: {
-+  readonly entry: TranscriptEntry;
-+  readonly environmentId: EnvironmentId;
-+  readonly providers: ReadonlyArray<ServerProvider>;
-+}) {
-+  const { entry } = props;
-+  switch (entry.kind) {
-+    case "turn":
-+      return (
-+        <TurnDivider
-+          index={entry.index}
-+          requestedAt={entry.requestedAt}
-+          switchedTo={entry.switchedTo}
-+          providers={props.providers}
-+        />
-+      );
-+    case "user":
-+      return (
-+        <div className="max-w-[85%] self-end rounded-xl bg-muted px-3 py-2">
-+          {entry.script ? (
-+            <span className="text-xs text-muted-foreground">
-+              <T>Workflow script</T>
-+            </span>
-+          ) : (
-+            <ChatMarkdown
-+              text={entry.text}
-+              cwd={undefined}
-+              environmentId={props.environmentId}
-+              lineBreaks
-+              className="text-sm"
-+            />
-+          )}
-+        </div>
-+      );
-+    case "assistant":
-+      return (
-+        <ChatMarkdown
-+          text={entry.text}
-+          cwd={undefined}
-+          environmentId={props.environmentId}
-+          isStreaming={entry.streaming}
-+          streamingId={entry.streaming ? entry.id : undefined}
-+          className="text-sm"
-+        />
-+      );
-+    case "tool":
-+      return <ToolRow entry={entry} />;
-+    case "error":
-+      return (
-+        <p className="flex gap-1.5 text-sm text-destructive">
-+          <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-+          <span className="break-words whitespace-pre-wrap">{entry.text}</span>
-+        </p>
-+      );
-+  }
 +}
 +
 +/** Named as the composer names them, with the effort the chat's switch row shows. */
@@ -8523,55 +8621,6 @@ index 0000000000000000000000000000000000000000..e48f3beb6eda9e385e16fc52566a7368
 +    <p className="truncate text-xs text-muted-foreground" data-workflow-transcript-models>
 +      {props.selections.map((selection) => describeModel(selection, providers)).join(" → ")}
 +    </p>
-+  );
-+}
-+
-+function TurnDivider(props: {
-+  readonly index: number;
-+  readonly requestedAt: string;
-+  readonly switchedTo: ModelSelection | null;
-+  readonly providers: ReadonlyArray<ServerProvider>;
-+}) {
-+  const index = props.index;
-+  const time = formatShortTimestamp(props.requestedAt, "locale");
-+  return (
-+    <div className="flex items-center gap-2 text-xs text-muted-foreground" role="separator">
-+      <span className="h-px flex-1 bg-border/60" />
-+      <time dateTime={props.requestedAt}>
-+        <T>
-+          Turn <Var>{index}</Var> · <Var>{time}</Var>
-+        </T>
-+      </time>
-+      {props.switchedTo === null ? null : (
-+        <span data-workflow-turn-model>→ {describeModel(props.switchedTo, props.providers)}</span>
-+      )}
-+      <span className="h-px flex-1 bg-border/60" />
-+    </div>
-+  );
-+}
-+
-+const TOOL_ICONS: Record<TranscriptToolKind, typeof WrenchIcon> = {
-+  command: SquareTerminalIcon,
-+  file: FilePenIcon,
-+  search: SearchIcon,
-+  tool: WrenchIcon,
-+  subagent: BotIcon,
-+};
-+
-+function ToolRow(props: { readonly entry: Extract<TranscriptEntry, { kind: "tool" }> }) {
-+  const { entry } = props;
-+  const Icon = TOOL_ICONS[entry.tool];
-+  return (
-+    <div
-+      className={cn(
-+        "flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground",
-+        entry.failed && "text-destructive",
-+      )}
-+    >
-+      {entry.running ? <Spinner size="sm" /> : <Icon aria-hidden className="size-3.5 shrink-0" />}
-+      <span className="min-w-0 truncate font-mono">{entry.label}</span>
-+      {entry.detail === null ? null : <span className="shrink-0">{entry.detail}</span>}
-+    </div>
 +  );
 +}
 +
@@ -13089,29 +13138,29 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..c9b66744ebfd7cf9474d27284c06af4b
        </div>
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a6a7731ac
+index 0000000000000000000000000000000000000000..8b13dd53214f920a1fc989f2a1c9cd614307054d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,273 @@
 +import {
 +  ProviderInstanceId,
 +  type ModelSelection,
 +  type ServerProvider,
 +  type WorkflowStep,
 +} from "@t3tools/contracts";
++import { makeThreadProjectionFixture } from "../../test-fixtures";
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
-+  buildStepTranscript,
-+  pageTranscript,
++  stepProjection,
 +  resolveSelectionEffort,
 +  selectStepRuns,
 +  stepFallbackText,
 +  stepModelSelections,
 +} from "./workflowAgentTranscript.logic";
 +
-+type Projection = Parameters<typeof buildStepTranscript>[0];
++type Projection = Parameters<typeof stepProjection>[0];
 +type Run = Projection["runs"][number];
 +
 +const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00.000Z`;
@@ -13159,9 +13208,14 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +function projection(
 +  runs: ReadonlyArray<Run>,
 +  items: ReadonlyArray<ReturnType<typeof item>>,
-+  messages: ReadonlyArray<{ id: string; text: string }> = [],
++  messages: ReadonlyArray<{ id: string; text: string; runId: string }> = [],
 +): Projection {
-+  return { runs, messages, visibleTurnItems: items } as unknown as Projection;
++  return {
++    ...makeThreadProjectionFixture(),
++    runs,
++    messages,
++    visibleTurnItems: items,
++  } as unknown as Projection;
 +}
 +
 +const ENV = "env-owner";
@@ -13209,74 +13263,23 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +});
 +
 +describe("the transcript of a step's turns", () => {
-+  it("shows messages and tools of its runs only, with a divider per turn", () => {
++  it("keeps live and completed work from the selected runs, including omitted text", () => {
 +    const runs = [run("r1", 1), run("r2", 5)];
-+    const entries = buildStepTranscript(
-+      projection(
-+        [...runs, run("r0", 0)],
-+        [
-+          item(0, "r0", { type: "user_message", text: "earlier", messageId: "m0" }),
-+          item(1, "r1", { type: "user_message", text: "Review it", messageId: "m1" }),
-+          item(2, "r1", { type: "command_execution", input: "pnpm test\n--watch", exitCode: 1 }),
-+          item(3, "r1", { type: "reasoning", text: "thinking" }),
-+          item(4, "r1", {
-+            type: "assistant_message",
-+            text: "",
-+            textOmitted: true,
-+            messageId: "m2",
-+            streaming: false,
-+          }),
-+          item(5, "r2", { type: "file_change", fileName: "a.ts", additions: 3, deletions: 1 }),
-+          item(6, "r2", {
-+            type: "assistant_message",
-+            text: "Done",
-+            messageId: "m3",
-+            streaming: true,
-+          }),
-+        ],
-+        [{ id: "m2", text: "**Found** two issues" }],
-+      ),
++    const all = projection(
 +      runs,
-+      [],
++      [
++        item(0, "r1", { type: "user_message", text: "earlier" }),
++        item(1, "r2", { type: "command_execution", input: "test", status: "running" }),
++        item(2, "r2", { type: "assistant_message", messageId: "m", text: "", textOmitted: true }),
++      ],
++      [{ id: "m", text: "Reply", runId: "r2" }],
 +    );
-+    expect(entries.map((entry) => entry.kind)).toEqual([
-+      "turn",
-+      "user",
-+      "tool",
-+      "assistant",
-+      "turn",
-+      "tool",
-+      "assistant",
++    const scoped = stepProjection(all, runs.slice(1), "Workflow script");
++    expect(scoped.runs).toEqual(runs.slice(1));
++    expect(scoped.visibleTurnItems.map((row) => row.item)).toMatchObject([
++      { input: "test", status: "running" },
++      { text: "Reply" },
 +    ]);
-+    expect(entries[2]).toMatchObject({ label: "pnpm test", failed: true, detail: "exit 1" });
-+    expect(entries[3]).toMatchObject({ text: "**Found** two issues" });
-+    expect(entries[5]).toMatchObject({ label: "a.ts", detail: "+3 −1" });
-+    expect(entries[6]).toMatchObject({ text: "Done", streaming: true });
-+  });
-+
-+  it("leaves out dividers for a single turn and hides a workflow script's text", () => {
-+    const entries = buildStepTranscript(
-+      projection(
-+        [run("r1", 1)],
-+        [item(0, "r1", { type: "user_message", text: "script", workflowScript: true })],
-+        [],
-+      ),
-+      [run("r1", 1)],
-+      [],
-+    );
-+    expect(entries).toEqual([{ kind: "user", id: "item-0", text: "", script: true }]);
-+  });
-+
-+  it("shows the newest page and counts the rest", () => {
-+    const entries = Array.from({ length: 5 }, (_, index) => ({
-+      kind: "error" as const,
-+      id: String(index),
-+      text: "x",
-+    }));
-+    const page = pageTranscript(entries, 3);
-+    expect(page.hidden).toBe(2);
-+    expect(page.shown.map((entry) => entry.id)).toEqual(["2", "3", "4"]);
-+    expect(pageTranscript(entries, 10).hidden).toBe(0);
 +  });
 +});
 +
@@ -13301,25 +13304,6 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +    expect(
 +      stepModelSelections([run("r1", 1), run("r2", 2, { modelSelection: fast } as never)], []),
 +    ).toEqual([opusHigh]);
-+  });
-+
-+  it("marks the turn where the model changes, from that turn's own run", () => {
-+    const runs = [run("r1", 1), run("r2", 2), run("r3", 3, { modelSelection: sonnet } as never)];
-+    const entries = buildStepTranscript(
-+      projection(
-+        runs,
-+        runs.map((r, index) =>
-+          item(index, r.id, { type: "user_message", text: "go", messageId: `m${index}` }),
-+        ),
-+      ),
-+      runs,
-+      [],
-+    );
-+    expect(entries.flatMap((entry) => (entry.kind === "turn" ? [entry.switchedTo] : []))).toEqual([
-+      null,
-+      null,
-+      sonnet,
-+    ]);
 +  });
 +});
 +
@@ -13385,28 +13369,12 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +    const runs = selections.map((modelSelection, index) =>
 +      run(`r${index}`, index + 1, { modelSelection } as never),
 +    );
-+    const entries = buildStepTranscript(
-+      projection(
-+        runs,
-+        runs.map((r, index) =>
-+          item(index, r.id, { type: "user_message", text: "go", messageId: `m${index}` }),
-+        ),
-+      ),
-+      runs,
-+      providers,
-+    );
-+    return {
-+      selections: stepModelSelections(runs, providers),
-+      switchedTo: entries.flatMap((entry) => (entry.kind === "turn" ? [entry.switchedTo] : [])),
-+    };
++    return stepModelSelections(runs, providers);
 +  };
 +
 +  it("counts Pi's thinking level as the effort, with the catalog and without it", () => {
 +    for (const providers of [[piProvider], []]) {
-+      expect(turns([piHigh, piLow], providers)).toEqual({
-+        selections: [piHigh, piLow],
-+        switchedTo: [null, piLow],
-+      });
++      expect(turns([piHigh, piLow], providers)).toEqual([piHigh, piLow]);
 +    }
 +    expect(resolveSelectionEffort(piLow, [piProvider])).toEqual({ value: "low", label: "Low" });
 +    expect(resolveSelectionEffort(piLow, [])).toEqual({ value: "low", label: "low" });
@@ -13414,10 +13382,7 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +
 +  it("keeps an unset effort unset rather than reading the catalog's default", () => {
 +    expect(resolveSelectionEffort(piUnset, [piProvider])).toBeNull();
-+    expect(turns([piHigh, piUnset], [piProvider])).toEqual({
-+      selections: [piHigh, piUnset],
-+      switchedTo: [null, piUnset],
-+    });
++    expect(turns([piHigh, piUnset], [piProvider])).toEqual([piHigh, piUnset]);
 +  });
 +
 +  it("states a recorded effort the catalog model has no control for", () => {
@@ -13426,7 +13391,7 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +      models: [{ ...piProvider.models[0]!, capabilities: { optionDescriptors: [] } }],
 +    } as unknown as ServerProvider;
 +    expect(resolveSelectionEffort(piLow, [bare])).toEqual({ value: "low", label: "low" });
-+    expect(turns([piHigh, piLow], [bare]).switchedTo).toEqual([null, piLow]);
++    expect(turns([piHigh, piLow], [bare])).toEqual([piHigh, piLow]);
 +    expect(resolveSelectionEffort(opus, [bare])?.label).toBe("high");
 +  });
 +
@@ -13438,7 +13403,7 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +    });
 +    expect(resolveSelectionEffort(opus, [claudeProvider])?.label).toBe("High");
 +    expect(resolveSelectionEffort(xhigh, [])?.label).toBe("xhigh");
-+    expect(turns([opus, xhigh], [claudeProvider]).switchedTo).toEqual([null, xhigh]);
++    expect(turns([opus, xhigh], [claudeProvider])).toEqual([opus, xhigh]);
 +  });
 +});
 +
@@ -13452,10 +13417,10 @@ index 0000000000000000000000000000000000000000..8a49e550573052deb97d2bdb87b6ad4a
 +});
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3d5f7cecce54d6c3d210821fd9e8727906f1e84e
+index 0000000000000000000000000000000000000000..8a28da7a8b6e027ce0a2a205fbe867d045f8fee8
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowAgentTranscript.logic.ts
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,191 @@
 +import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
 +import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 +import type {
@@ -13476,50 +13441,7 @@ index 0000000000000000000000000000000000000000..3d5f7cecce54d6c3d210821fd9e87279
 +/** Entries shown before "show earlier", so a long run does not render every turn at once. */
 +export const TRANSCRIPT_PAGE = 40;
 +
-+/** What the transcript reads of a thread. */
-+export type TranscriptProjection = Pick<
-+  OrchestrationV2ThreadProjection,
-+  "runs" | "messages" | "visibleTurnItems"
-+>;
-+type Run = TranscriptProjection["runs"][number];
-+type TurnItem = TranscriptProjection["visibleTurnItems"][number]["item"];
-+
-+export type TranscriptToolKind = "command" | "file" | "search" | "tool" | "subagent";
-+
-+export type TranscriptEntry =
-+  | {
-+      readonly kind: "turn";
-+      readonly id: string;
-+      /** Which of the step's turns this is, from 1. */
-+      readonly index: number;
-+      readonly requestedAt: string;
-+      /** The turn's model and effort, set only when they differ from the step's previous turn. */
-+      readonly switchedTo: ModelSelection | null;
-+    }
-+  | {
-+      readonly kind: "user";
-+      readonly id: string;
-+      readonly text: string;
-+      /** The message is a workflow script, not prose. */
-+      readonly script: boolean;
-+    }
-+  | {
-+      readonly kind: "assistant";
-+      readonly id: string;
-+      readonly text: string;
-+      readonly streaming: boolean;
-+    }
-+  | {
-+      readonly kind: "tool";
-+      readonly id: string;
-+      readonly tool: TranscriptToolKind;
-+      readonly label: string;
-+      readonly detail: string | null;
-+      readonly running: boolean;
-+      readonly failed: boolean;
-+    }
-+  | { readonly kind: "error"; readonly id: string; readonly text: string };
-+
++type Run = OrchestrationV2ThreadProjection["runs"][number];
 +const ms = (iso: string) => Date.parse(iso);
 +const stepEnvironment = (step: WorkflowStep, owner: string) => step.environmentId ?? owner;
 +
@@ -13633,130 +13555,54 @@ index 0000000000000000000000000000000000000000..3d5f7cecce54d6c3d210821fd9e87279
 +  return selections;
 +}
 +
-+function firstLine(text: string): string {
-+  const line = text.trim().split("\n", 1)[0] ?? "";
-+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
-+}
-+
-+function messageText(
-+  projection: TranscriptProjection,
-+  item: TurnItem & { readonly messageId: string },
-+) {
-+  if (!("text" in item)) return "";
-+  if (item.text !== "" || item.textOmitted === undefined) return item.text;
-+  return projection.messages.find((message) => message.id === item.messageId)?.text ?? "";
-+}
-+
-+function toolEntry(item: TurnItem): Extract<TranscriptEntry, { kind: "tool" }> | null {
-+  const running =
-+    item.status === "running" || item.status === "pending" || item.status === "waiting";
-+  const base = { kind: "tool" as const, id: item.id, running, failed: item.status === "failed" };
-+  switch (item.type) {
-+    case "command_execution":
-+      return {
-+        ...base,
-+        tool: "command",
-+        label: firstLine(item.title ?? item.input),
-+        detail: item.exitCode === undefined ? null : `exit ${item.exitCode}`,
-+        failed: base.failed || (item.exitCode !== undefined && item.exitCode !== 0),
-+      };
-+    case "file_change": {
-+      const counts = [
-+        item.additions === undefined ? null : `+${item.additions}`,
-+        item.deletions === undefined ? null : `−${item.deletions}`,
-+      ].filter((part) => part !== null);
-+      return {
-+        ...base,
-+        tool: "file",
-+        label: item.fileName,
-+        detail: counts.length === 0 ? null : counts.join(" "),
-+      };
-+    }
-+    case "file_search":
-+      return { ...base, tool: "search", label: item.title ?? item.pattern ?? "", detail: null };
-+    case "web_search":
-+      return {
-+        ...base,
-+        tool: "search",
-+        label: item.title ?? item.patterns?.join(", ") ?? "",
-+        detail: null,
-+      };
-+    case "dynamic_tool":
-+      return { ...base, tool: "tool", label: item.title ?? item.toolName ?? "", detail: null };
-+    case "subagent":
-+      return {
-+        ...base,
-+        tool: "subagent",
-+        label: item.title ?? firstLine(item.prompt),
-+        detail: null,
-+      };
-+    default:
-+      return null;
-+  }
-+}
-+
-+/** What the step's turns said and did, in the order the thread shows them. */
-+export function buildStepTranscript(
-+  projection: TranscriptProjection,
++/** Scope both chat history and activity to the turns owned by this invocation. */
++export function stepProjection(
++  projection: OrchestrationV2ThreadProjection,
 +  runs: ReadonlyArray<Run>,
-+  providers: ReadonlyArray<ServerProvider>,
-+): ReadonlyArray<TranscriptEntry> {
-+  if (runs.length === 0) return [];
-+  const runIds = new Map(runs.map((run, index) => [run.id as string, index]));
-+  const entries: Array<TranscriptEntry> = [];
-+  let currentRun: number | null = null;
-+  const items = projection.visibleTurnItems
-+    .filter((row) => row.visibility !== "inherited" && row.item.runId !== null)
-+    .filter((row) => runIds.has(row.item.runId as string))
-+    .toSorted((a, b) => a.position - b.position);
-+  for (const { item } of items) {
-+    const runIndex = runIds.get(item.runId as string)!;
-+    if (runs.length > 1 && runIndex !== currentRun) {
-+      const run = runs[runIndex]!;
-+      const previous = runIndex === 0 ? null : runs[runIndex - 1]!;
-+      const switched =
-+        previous !== null &&
-+        selectionKey(previous.modelSelection, providers) !==
-+          selectionKey(run.modelSelection, providers);
-+      entries.push({
-+        kind: "turn",
-+        id: `turn:${run.id}`,
-+        index: runIndex + 1,
-+        requestedAt: DateTime.formatIso(run.requestedAt),
-+        switchedTo: switched ? run.modelSelection : null,
-+      });
-+    }
-+    currentRun = runIndex;
-+    if (item.type === "user_message") {
-+      const script = item.workflowScript === true;
-+      entries.push({
-+        kind: "user",
-+        id: item.id,
-+        text: script ? "" : messageText(projection, item),
-+        script,
-+      });
-+    } else if (item.type === "assistant_message") {
-+      const text = messageText(projection, item);
-+      if (text.trim() !== "" || item.streaming) {
-+        entries.push({ kind: "assistant", id: item.id, text, streaming: item.streaming });
++  scriptLabel: string,
++): OrchestrationV2ThreadProjection {
++  const ids = new Set(runs.map((run) => run.id));
++  const owned = ({ runId }: { runId: Run["id"] | null }) => runId !== null && ids.has(runId);
++  const messages = projection.messages.filter(owned);
++  const nodes = projection.nodes.filter(owned);
++  const nodeIds = new Set(nodes.map((node) => node.id));
++  const previous = new Map(runs.map((run, index) => [run.id, runs[index - 1]]));
++  const started = new Set<Run["id"]>();
++  const visibleTurnItems = projection.visibleTurnItems
++    .filter((row) => owned(row.item))
++    .map((row) => {
++      const { item } = row;
++      if (item.type !== "user_message" && item.type !== "assistant_message") return row;
++      const text =
++        item.type === "user_message" && item.workflowScript
++          ? scriptLabel
++          : item.textOmitted && !item.text
++            ? (messages.find((message) => message.id === item.messageId)?.text ?? item.text)
++            : item.text;
++      if (item.type === "user_message" && item.runId !== null && !started.has(item.runId)) {
++        started.add(item.runId);
++        const from = previous.get(item.runId)?.modelSelection;
++        const to = runs.find((run) => run.id === item.runId)?.modelSelection;
++        if (!from && item.modelSwitch) {
++          return { ...row, item: { ...item, text, modelSwitch: undefined } };
++        }
++        if (from && to && !item.modelSwitch && from !== to) {
++          return { ...row, item: { ...item, text, modelSwitch: { from, to } } };
++        }
 +      }
-+    } else if (item.type === "error") {
-+      entries.push({ kind: "error", id: item.id, text: item.failure.message });
-+    } else {
-+      const tool = toolEntry(item);
-+      if (tool !== null && tool.label !== "") entries.push(tool);
-+    }
-+  }
-+  return entries;
-+}
-+
-+/** The newest `limit` entries, and how many earlier ones that leaves out. */
-+export function pageTranscript(
-+  entries: ReadonlyArray<TranscriptEntry>,
-+  limit: number,
-+): { readonly shown: ReadonlyArray<TranscriptEntry>; readonly hidden: number } {
-+  if (entries.length <= limit) return { shown: entries, hidden: 0 };
-+  return { shown: entries.slice(entries.length - limit), hidden: entries.length - limit };
++      return text === item.text ? row : { ...row, item: { ...item, text } };
++    });
++  return {
++    ...projection,
++    runs,
++    messages,
++    visibleTurnItems,
++    turnItems: projection.turnItems.filter(owned),
++    attempts: projection.attempts.filter(owned),
++    nodes,
++    plans: projection.plans.filter(owned),
++    runtimeRequests: projection.runtimeRequests.filter((request) => nodeIds.has(request.nodeId)),
++  };
 +}
 +
 +/** The step's result as text to show when its turns are not there: what it said, else its value. */
