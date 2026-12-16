@@ -2559,10 +2559,10 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
              bottom={4}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c613cc3c402348a8abef0ce52dbdb5b00c2de924
+index 0000000000000000000000000000000000000000..6b36bae680d2de246321f804bd466cda951b8291
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,366 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -2840,36 +2840,65 @@ index 0000000000000000000000000000000000000000..c613cc3c402348a8abef0ce52dbdb5b0
 +  expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
 +});
 +
-+it("folds older finished steps with failures in front and keeps live steps visible", async () => {
-+  const steps = Array.from({ length: 10 }, (_, i) => ({
-+    name: "stage-" + i,
-+    kind: "step",
-+    status: i === 0 ? "failed" : i === 1 ? "running" : "completed",
-+    startedAt: "2030-01-01T00:00:0" + i + "Z",
-+  }));
++it("follows the newest step in a bounded history until the reader scrolls up", async () => {
 +  const panel = (count: number) => (
-+    <div className="w-44">
-+      <StepTimeline labels={new Map()} steps={steps.slice(0, count)} />
++    <div className="w-56 [--chat-lane-inset-end:300px]">
++      <StepTimeline
++        labels={new Map()}
++        steps={Array.from({ length: count }, (_, i) => ({
++          name: "stage-" + i,
++          kind: "step",
++          status: i === 0 ? "failed" : "completed",
++          startedAt: new Date(i * 1000).toISOString(),
++        }))}
++      />
 +    </div>
 +  );
-+  await using screen = await render(panel(5));
++  await using screen = await render(panel(2));
++  const shortHeight = screen.getByRole("list").element().clientHeight;
++  await screen.rerender(panel(48));
++  const history = screen.getByRole("region", { name: "Workflow" });
++  await expect.element(history).toBeVisible();
++  const port = history.element();
++  const gap = () => port.scrollHeight - port.clientHeight - port.scrollTop;
++  await vi.waitFor(() => {
++    expect(port.scrollTop).toBeGreaterThan(0);
++    expect(gap()).toBeLessThan(2);
++  });
++  const height = port.clientHeight;
++  expect(height).toBeGreaterThan(shortHeight);
++  expect(height).toBeLessThanOrEqual(
++    9.125 * parseFloat(getComputedStyle(document.documentElement).fontSize),
++  );
++  expect(screen.getByRole("list").element().children).toHaveLength(48);
 +  expect(screen.container.querySelector("button")).toBeNull();
-+  await screen.rerender(panel(10));
-+  const button = screen.getByRole("button", { name: /Show more/ });
-+  await expect.element(button).toHaveAttribute("aria-expanded", "false");
-+  expect(button.element().textContent).toContain("4");
-+  expect(button.element().textContent).toContain("1 failed");
-+  const stack = button.element().querySelectorAll("span[aria-hidden] > svg");
-+  expect(stack).toHaveLength(3);
-+  expect(stack[2]).toHaveClass("text-destructive-foreground");
-+  const names = () =>
-+    Array.from(screen.container.querySelectorAll("li"), (row) => row.children[1]?.textContent);
-+  expect(names()).toEqual(["stage-1", "stage-5", "stage-6", "stage-7", "stage-8", "stage-9"]);
-+  await button.click();
-+  expect(names()).toEqual(steps.map((step) => step.name));
-+  await userEvent.keyboard("{Enter}");
-+  await expect.element(button).toHaveAttribute("aria-expanded", "false");
-+  expect(names()).toHaveLength(6);
++
++  port.dispatchEvent(new WheelEvent("wheel", { deltaY: -24, bubbles: true }));
++  port.scrollTop -= 24;
++  const reading = port.scrollTop;
++  await screen.rerender(panel(52));
++  const jump = screen.getByRole("button", { name: "Scroll to end" });
++  await expect.element(jump).toBeVisible();
++  expect(port.scrollTop).toBe(reading);
++  const bounds = port.getBoundingClientRect();
++  const button = jump.element().getBoundingClientRect();
++  expect(button.left).toBeGreaterThanOrEqual(bounds.left);
++  expect(button.right).toBeLessThanOrEqual(bounds.right);
++  port.scrollTop = 0;
++  expect(screen.getByText("stage-0").element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
++    port.getBoundingClientRect().top,
++  );
++  await jump.click();
++  await screen.rerender(panel(56));
++  await vi.waitFor(() => expect(gap()).toBeLessThan(2));
++  expect(port.clientHeight).toBe(height);
++  await expect.element(jump).not.toBeInTheDocument();
++  port.scrollTop = 0;
++  await expect.element(jump).toBeVisible();
++  port.scrollTop = port.scrollHeight;
++  await expect.element(jump).not.toBeInTheDocument();
++  await screen.rerender(panel(60));
++  await vi.waitFor(() => expect(gap()).toBeLessThan(2));
 +});
 +
 +it("keeps blocked milestones visible and puts the repeat badge beside its title", async () => {
@@ -2887,8 +2916,13 @@ index 0000000000000000000000000000000000000000..c613cc3c402348a8abef0ce52dbdb5b0
 +      <StepTimeline labels={new Map()} steps={steps} />
 +    </div>,
 +  );
-+  await expect.element(screen.getByText("Milestone 0")).toBeVisible();
-+  expect(screen.container.querySelectorAll("li")).toHaveLength(6);
++  const blocked = screen.getByText("Milestone 0");
++  const history = screen.getByRole("region", { name: "Workflow" });
++  await expect.element(history).toBeVisible();
++  expect(blocked.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
++    history.element().getBoundingClientRect().top,
++  );
++  expect(screen.container.querySelectorAll("li")).toHaveLength(8);
 +  const title = screen.getByText("Updated draft", { exact: false }).element();
 +  expect(title.textContent).toContain("3×");
 +  expect(title.textContent).toContain("3 times");
@@ -5127,17 +5161,18 @@ index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2f
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..5cd3b33bd91c33eaf36741bb95ca25b6109da05b
+index 0000000000000000000000000000000000000000..4b26f2efe14d78daff68ad74e7db012a53ba695c
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,152 @@
 +import type { EnvironmentId, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
-+import { type ReactNode, useState } from "react";
-+import { ChevronRightIcon, CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
++import type { ReactNode } from "react";
++import { CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
 +
++import { WorkflowTimelineViewport } from "../workflows/WorkflowTimelineViewport";
 +import type { Milestone } from "./threadWorkflowTypes";
 +import { useWorkflowAdapter } from "./threadWorkflowAdapter";
 +
@@ -5173,7 +5208,13 @@ index 0000000000000000000000000000000000000000..5cd3b33bd91c33eaf36741bb95ca25b6
 +    <div className={className}>
 +      {children}
 +      {steps ? (
-+        steps.length > 0 && <StepTimeline steps={steps} labels={labels} />
++        steps.length > 0 && (
++          <StepTimeline
++            steps={steps}
++            labels={labels}
++            label={detail?.run.title || detail?.run.workflow}
++          />
++        )
 +      ) : (
 +        <>
 +          {progress?.step ? (
@@ -5195,67 +5236,28 @@ index 0000000000000000000000000000000000000000..5cd3b33bd91c33eaf36741bb95ca25b6
 +  );
 +}
 +
-+const RECENT_STEPS = 5;
++function isCurrentStep(step: Milestone) {
++  return step.status === "running" || step.pinned === true;
++}
 +
 +export function StepTimeline({
 +  steps,
 +  labels,
++  label,
 +}: {
 +  steps: readonly Milestone[];
 +  labels: ReadonlyMap<string, string>;
++  label?: string | undefined;
 +}) {
 +  const gt = useGT();
-+  const [expanded, setExpanded] = useState(false);
-+  const ordered = steps.toSorted((a, b) => a.startedAt.localeCompare(b.startedAt));
-+  const folded = ordered
-+    .slice(0, -RECENT_STEPS)
-+    .filter((step) => step.status !== "running" && !step.pinned);
-+  const failedSteps = folded.filter((step) => step.status === "failed");
-+  const failures = failedSteps.length;
-+  const front = failedSteps.at(-1) ?? folded.at(-1);
-+  const stack = front ? [...folded.filter((step) => step !== front).slice(-2), front] : [];
-+  const visible =
-+    expanded || !folded.length
-+      ? ordered
-+      : ordered.filter(
-+          (step, index) =>
-+            index >= ordered.length - RECENT_STEPS || step.status === "running" || step.pinned,
-+        );
++  const ordered = steps.toSorted(
++    (a, b) =>
++      Number(isCurrentStep(a)) - Number(isCurrentStep(b)) || a.startedAt.localeCompare(b.startedAt),
++  );
 +  return (
-+    <>
-+      {folded.length > 0 && (
-+        <button
-+          type="button"
-+          aria-expanded={expanded}
-+          className="relative z-10 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
-+          onClick={() => setExpanded((value) => !value)}
-+        >
-+          <ChevronRightIcon
-+            aria-hidden
-+            className={`size-3.5 shrink-0 ${expanded ? "rotate-90" : ""}`}
-+          />
-+          <span aria-hidden className="flex shrink-0 -space-x-1">
-+            {stack.map((step) => {
-+              const failed = step.status === "failed";
-+              const Icon = failed ? XIcon : CheckIcon;
-+              return (
-+                <Icon
-+                  key={step.name}
-+                  strokeWidth={2.5}
-+                  className={`size-3.5 ${failed ? "text-destructive-foreground" : "text-success"}`}
-+                />
-+              );
-+            })}
-+          </span>
-+          <span className="tabular-nums">{folded.length}</span>
-+          <span className="sr-only">{expanded ? gt`Show less` : gt`Show more`}</span>
-+          {failures > 0 && (
-+            <span className="ml-auto text-2xs text-destructive-foreground">{gt`${{ count: failures }} failed`}</span>
-+          )}
-+        </button>
-+      )}
-+      <ol className="grid min-w-0 py-0.5">
-+        {visible.map((step) => {
++    <WorkflowTimelineViewport compact label={label || gt`Workflow`}>
++      <ol className="grid min-w-0 gap-y-0.5 py-0.5">
++        {ordered.map((step) => {
 +          const done = step.status === "completed";
 +          const failed = step.status === "failed";
 +          const asking = step.kind === "ask";
@@ -5312,7 +5314,7 @@ index 0000000000000000000000000000000000000000..5cd3b33bd91c33eaf36741bb95ca25b6
 +          );
 +        })}
 +      </ol>
-+    </>
++    </WorkflowTimelineViewport>
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
@@ -8879,10 +8881,10 @@ index 0000000000000000000000000000000000000000..50a3597069b47009399472f6cebf008c
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..eeb6c84e2d136d3d0db76e85122d6b0bf2b5e953
+index 0000000000000000000000000000000000000000..01ed4417ba6c76cf104307612effc881377454d7
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,332 @@
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import {
 +  EnvironmentId,
@@ -8902,20 +8904,10 @@ index 0000000000000000000000000000000000000000..eeb6c84e2d136d3d0db76e85122d6b0b
 +  WorkflowIcon,
 +  XIcon,
 +} from "lucide-react";
-+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
-+import { resolveTimelineIsAtEnd } from "../chat/MessagesTimeline.logic";
-+import {
-+  attachTimelineViewport,
-+  FOLLOWING,
-+  navigationReleasesFollow,
-+  transitionTimelineFollow,
-+  type TimelineFollow,
-+  type TimelineFollowEvent,
-+} from "../chat/timelineViewport";
-+import { ScrollToEndButton } from "../chat/TimelineOverlays";
++import type { ReactNode } from "react";
++import { WorkflowTimelineViewport } from "./WorkflowTimelineViewport";
 +import { isElectron } from "../../env";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
-+import { observeResize } from "../../lib/observeResize";
 +import { cn } from "../../lib/utils";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
@@ -8997,88 +8989,7 @@ index 0000000000000000000000000000000000000000..eeb6c84e2d136d3d0db76e85122d6b0b
 +
 +export function WorkflowConversationViewport({ children }: { children: ReactNode }) {
 +  const gt = useGT();
-+  const viewport = useRef<HTMLDivElement>(null);
-+  const content = useRef<HTMLDivElement>(null);
-+  const follow = useRef<TimelineFollow>(FOLLOWING);
-+  const [showJump, setShowJump] = useState(false);
-+
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the scroll node at the live end as deferred transcripts and the viewport resize
-+  useLayoutEffect(() => {
-+    const port = viewport.current!;
-+    const body = content.current!;
-+    const timeline = attachTimelineViewport(port);
-+    const transition = (event: TimelineFollowEvent) => {
-+      follow.current = transitionTimelineFollow(follow.current, event);
-+    };
-+    const awayFromEnd = () =>
-+      resolveTimelineIsAtEnd({
-+        contentLength: port.scrollHeight,
-+        scroll: port.scrollTop,
-+        scrollLength: port.clientHeight,
-+      }) === false;
-+    timeline.subscribe((navigation) => {
-+      if (
-+        navigationReleasesFollow(navigation, {
-+          contentScrollsUp: () => port.scrollTop > 0,
-+          awayFromEnd,
-+        })
-+      )
-+        transition({ type: "navigated" });
-+    });
-+    let lastTop = port.scrollTop;
-+    const syncPosition = () => {
-+      const end = port.scrollHeight - port.clientHeight;
-+      if (port.scrollTop < lastTop && port.scrollTop < end - 1) {
-+        transition({ type: "navigated" });
-+      }
-+      lastTop = port.scrollTop;
-+      transition({ type: port.scrollTop >= end - 1 ? "reachedEnd" : "leftEnd" });
-+      setShowJump(follow.current.mode === "released" && awayFromEnd());
-+    };
-+    const followEnd = () => {
-+      if (follow.current.mode === "following") {
-+        port.scrollTop = port.scrollHeight;
-+        lastTop = port.scrollTop;
-+      } else {
-+        syncPosition();
-+      }
-+    };
-+    port.addEventListener("scroll", syncPosition);
-+    followEnd();
-+    const stop = observeResize([body, port], followEnd);
-+    return () => {
-+      stop();
-+      port.removeEventListener("scroll", syncPosition);
-+      timeline.dispose();
-+    };
-+  }, []);
-+
-+  return (
-+    <div className="relative min-h-0 flex-1">
-+      <div
-+        ref={viewport}
-+        className="scrollbar-gutter-both h-full overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
-+        role="region"
-+        aria-label={gt`Conversation`}
-+      >
-+        <div ref={content} className="flow-root">
-+          {children}
-+        </div>
-+      </div>
-+      {showJump && (
-+        <ScrollToEndButton
-+          bottom={4}
-+          summary={null}
-+          onScrollToEnd={() => {
-+            const port = viewport.current!;
-+            follow.current = transitionTimelineFollow(follow.current, { type: "followEnd" });
-+            setShowJump(false);
-+            port.scrollTop = port.scrollHeight;
-+          }}
-+        />
-+      )}
-+    </div>
-+  );
++  return <WorkflowTimelineViewport label={gt`Conversation`}>{children}</WorkflowTimelineViewport>;
 +}
 +
 +export function WorkflowHistory({
@@ -12824,6 +12735,138 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..4dc81eba346c050c5ff321b966600fee
 -    </FeedCard>
 -  );
 -}
+diff --git a/apps/web/src/components/workflows/WorkflowTimelineViewport.tsx b/apps/web/src/components/workflows/WorkflowTimelineViewport.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..663f3d7e6d2b076089651255e13c4926949d7b0f
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowTimelineViewport.tsx
+@@ -0,0 +1,126 @@
++import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
++import { resolveTimelineIsAtEnd } from "../chat/MessagesTimeline.logic";
++import {
++  attachTimelineViewport,
++  FOLLOWING,
++  navigationReleasesFollow,
++  transitionTimelineFollow,
++  type TimelineFollow,
++  type TimelineFollowEvent,
++} from "../chat/timelineViewport";
++import { ScrollToEndButton } from "../chat/TimelineOverlays";
++import { observeResize } from "../../lib/observeResize";
++import { cn } from "../../lib/utils";
++
++export function WorkflowTimelineViewport({
++  children,
++  label,
++  compact = false,
++}: {
++  children: ReactNode;
++  label: string;
++  compact?: boolean;
++}) {
++  const viewport = useRef<HTMLDivElement>(null);
++  const content = useRef<HTMLDivElement>(null);
++  const follow = useRef<TimelineFollow>(FOLLOWING);
++  const [scrollable, setScrollable] = useState(false);
++  const [showJump, setShowJump] = useState(false);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the scroll node at the live end as deferred transcripts and the viewport resize
++  useLayoutEffect(() => {
++    const port = viewport.current!;
++    const body = content.current!;
++    const timeline = attachTimelineViewport(port);
++    const transition = (event: TimelineFollowEvent) => {
++      follow.current = transitionTimelineFollow(follow.current, event);
++    };
++    const awayFromEnd = () =>
++      resolveTimelineIsAtEnd({
++        contentLength: port.scrollHeight,
++        scroll: port.scrollTop,
++        scrollLength: port.clientHeight,
++      }) === false;
++    timeline.subscribe((navigation) => {
++      if (
++        compact &&
++        navigation.source === "key" &&
++        !port.contains(port.ownerDocument.activeElement)
++      )
++        return;
++      if (
++        navigationReleasesFollow(navigation, {
++          contentScrollsUp: () => port.scrollTop > 0,
++          awayFromEnd,
++        })
++      )
++        transition({ type: "navigated" });
++    });
++    let lastTop = port.scrollTop;
++    const syncPosition = () => {
++      const end = port.scrollHeight - port.clientHeight;
++      if (port.scrollTop < lastTop && port.scrollTop < end - 1) {
++        transition({ type: "navigated" });
++      }
++      lastTop = port.scrollTop;
++      transition({ type: port.scrollTop >= end - 1 ? "reachedEnd" : "leftEnd" });
++      setShowJump(follow.current.mode === "released" && awayFromEnd());
++    };
++    const followEnd = () => {
++      if (compact) setScrollable(port.scrollHeight > port.clientHeight);
++      if (follow.current.mode === "following") {
++        port.scrollTop = port.scrollHeight;
++        lastTop = port.scrollTop;
++      } else {
++        syncPosition();
++      }
++    };
++    port.addEventListener("scroll", syncPosition);
++    followEnd();
++    const stop = observeResize([body, port], followEnd);
++    return () => {
++      stop();
++      port.removeEventListener("scroll", syncPosition);
++      timeline.dispose();
++    };
++  }, [compact]);
++
++  return (
++    <div
++      className={cn(
++        compact
++          ? "min-w-0 [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px]"
++          : "relative min-h-0 flex-1",
++        scrollable && "relative z-10",
++      )}
++    >
++      <div
++        ref={viewport}
++        className={
++          compact
++            ? "max-h-36.5 overflow-y-auto rounded-sm focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none"
++            : "scrollbar-gutter-both h-full overflow-y-auto overscroll-contain px-3 py-5 sm:px-6"
++        }
++        tabIndex={scrollable ? 0 : undefined}
++        role={compact && !scrollable ? undefined : "region"}
++        aria-label={compact && !scrollable ? undefined : label}
++      >
++        <div ref={content} className="flow-root">
++          {children}
++        </div>
++      </div>
++      {showJump && (
++        <ScrollToEndButton
++          bottom={compact ? 0 : 4}
++          summary={null}
++          onScrollToEnd={() => {
++            const port = viewport.current!;
++            follow.current = transitionTimelineFollow(follow.current, { type: "followEnd" });
++            setShowJump(false);
++            port.scrollTop = port.scrollHeight;
++          }}
++        />
++      )}
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/workflows/WorkflowsPage.tsx b/apps/web/src/components/workflows/WorkflowsPage.tsx
 index bd8c201a3db18a0ec978698295062c57dcdb394b..c9b66744ebfd7cf9474d27284c06af4b2ad80c28 100644
 --- a/apps/web/src/components/workflows/WorkflowsPage.tsx
