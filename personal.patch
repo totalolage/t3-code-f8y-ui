@@ -14607,7 +14607,7 @@ index c7766b8ef6f039fc5dea1723d29fb563808f8bf1..39e0f081c38d77a334c5e83e8004e3e9
      const wasPoppedOut = isThreadPoppedOut(threadRef);
      const items = buildThreadActionMenuItems({
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..4ee9957d027b8f5fd169b9ab2167968c0976493d 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb1122332ddde 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -10940,8 +10940,6 @@
@@ -14763,7 +14763,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..4ee9957d027b8f5fd169b9ab2167968c
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23424,146 @@
+@@ -23491,5 +23424,145 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -14898,8 +14898,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..4ee9957d027b8f5fd169b9ab2167968c
 +  "8fb0fb0b2036b099": "Abonnement behalten",
 +  "1c0a4b2cc4332c52": "Abonnement kündigen",
 +  "4f1eb9ce99c9cc77": ["Frühere anzeigen (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Workflow-Skript",
-+  "6d27414854f6d0ff": ["Runde ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Workflow-Skript",
 +  "8aa074d78b4c32e1": "Transkript wird geladen…",
 +  "0d36babbf367b64f": "Diese Runden sind älter als der geladene Verlauf. Öffne den Thread, um sie zu lesen.",
 +  "b1f5a4bfd796ee23": "Für diesen Schritt ist kein Transkript verfügbar.",
@@ -14912,7 +14911,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..4ee9957d027b8f5fd169b9ab2167968c
 +  "7956bca9d8fcdc2c": "Dieser Thread enthält zu viele Beobachtungen, um diese hier zu prüfen."
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ac9d72eb9b2f0b98760a1e8ba5c759c29a52998a 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b7db775bd 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -10644,8 +10644,6 @@
@@ -15068,7 +15067,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ac9d72eb9b2f0b98760a1e8ba5c759c2
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23054,146 @@
+@@ -23121,5 +23054,145 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -15203,8 +15202,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ac9d72eb9b2f0b98760a1e8ba5c759c2
 +  "8fb0fb0b2036b099": "Keep subscription",
 +  "1c0a4b2cc4332c52": "Cancel subscription",
 +  "4f1eb9ce99c9cc77": ["Show earlier (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Workflow script",
-+  "6d27414854f6d0ff": ["Turn ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Workflow script",
 +  "8aa074d78b4c32e1": "Loading the transcript…",
 +  "0d36babbf367b64f": "These turns are older than what is loaded. Open the thread to read them.",
 +  "b1f5a4bfd796ee23": "No transcript is available for this step.",
@@ -15217,7 +15215,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ac9d72eb9b2f0b98760a1e8ba5c759c2
 +  "7956bca9d8fcdc2c": "Too many watches in this thread to check this one."
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..338ed2145b625509759878d68daddfd52792f0e9 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c886c11234 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -10801,8 +10801,6 @@
@@ -15373,7 +15371,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..338ed2145b625509759878d68daddfd5
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23354,149 @@
+@@ -23421,5 +23354,148 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -15511,8 +15509,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..338ed2145b625509759878d68daddfd5
 +  "8fb0fb0b2036b099": "Mantener suscripción",
 +  "1c0a4b2cc4332c52": "Cancelar suscripción",
 +  "4f1eb9ce99c9cc77": ["Mostrar anteriores (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Script del flujo de trabajo",
-+  "6d27414854f6d0ff": ["Turno ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Script del flujo de trabajo",
 +  "8aa074d78b4c32e1": "Cargando la transcripción…",
 +  "0d36babbf367b64f": "Estos turnos son anteriores al historial cargado. Abre el hilo para leerlos.",
 +  "b1f5a4bfd796ee23": "No hay transcripción para este paso.",
@@ -15525,7 +15522,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..338ed2145b625509759878d68daddfd5
 +  "7956bca9d8fcdc2c": "Hay demasiados seguimientos en este hilo para comprobar este."
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..e8bd3c7f6c7ee703b333b37216dd236a0e746fb2 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5101e756c 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -10882,8 +10882,6 @@
@@ -15681,7 +15678,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..e8bd3c7f6c7ee703b333b37216dd236a
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23461,149 @@
+@@ -23528,5 +23461,148 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -15819,8 +15816,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..e8bd3c7f6c7ee703b333b37216dd236a
 +  "8fb0fb0b2036b099": "Conserver l’abonnement",
 +  "1c0a4b2cc4332c52": "Annuler l’abonnement",
 +  "4f1eb9ce99c9cc77": ["Afficher les précédents (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Script du workflow",
-+  "6d27414854f6d0ff": ["Tour ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Script du workflow",
 +  "8aa074d78b4c32e1": "Chargement de la transcription…",
 +  "0d36babbf367b64f": "Ces tours précèdent l’historique chargé. Ouvrez le fil pour les lire.",
 +  "b1f5a4bfd796ee23": "Aucune transcription disponible pour cette étape.",
@@ -15833,7 +15829,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..e8bd3c7f6c7ee703b333b37216dd236a
 +  "7956bca9d8fcdc2c": "Trop de suivis dans ce fil pour vérifier celui-ci."
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..5c52703359b28ef7c9ab6f3b6f16b87ffa259f54 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4cee637dd2a 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -10312,8 +10312,6 @@
@@ -15999,7 +15995,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..5c52703359b28ef7c9ab6f3b6f16b87f
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22324,146 @@
+@@ -22382,5 +22324,145 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -16134,8 +16130,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..5c52703359b28ef7c9ab6f3b6f16b87f
 +  "8fb0fb0b2036b099": "サブスクリプションを維持",
 +  "1c0a4b2cc4332c52": "サブスクリプションをキャンセル",
 +  "4f1eb9ce99c9cc77": ["前の履歴を表示 (", ["hidden"], ")"],
-+  "d37280ea86d43320": "ワークフロースクリプト",
-+  "6d27414854f6d0ff": ["ターン ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "ワークフロースクリプト",
 +  "8aa074d78b4c32e1": "会話履歴を読み込み中…",
 +  "0d36babbf367b64f": "これらのターンは読み込まれた履歴より前のものです。スレッドを開いて確認してください。",
 +  "b1f5a4bfd796ee23": "このステップの会話履歴はありません。",
@@ -16148,7 +16143,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..5c52703359b28ef7c9ab6f3b6f16b87f
 +  "7956bca9d8fcdc2c": "このスレッドの監視対象が多すぎるため、確認できません。"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..a4190387d247048419f18d537968cd8ee8b26293 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3cc8ea40b 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -10170,8 +10170,6 @@
@@ -16315,7 +16310,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..a4190387d247048419f18d537968cd8e
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22156,146 @@
+@@ -22215,5 +22156,145 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -16450,8 +16445,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..a4190387d247048419f18d537968cd8e
 +  "8fb0fb0b2036b099": "구독 유지",
 +  "1c0a4b2cc4332c52": "구독 취소",
 +  "4f1eb9ce99c9cc77": ["이전 항목 표시 (", ["hidden"], ")"],
-+  "d37280ea86d43320": "워크플로 스크립트",
-+  "6d27414854f6d0ff": ["턴 ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "워크플로 스크립트",
 +  "8aa074d78b4c32e1": "대화 기록을 불러오는 중…",
 +  "0d36babbf367b64f": "불러온 기록보다 이전의 턴입니다. 스레드를 열어 확인하세요.",
 +  "b1f5a4bfd796ee23": "이 단계의 대화 기록이 없습니다.",
@@ -16464,7 +16458,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..a4190387d247048419f18d537968cd8e
 +  "7956bca9d8fcdc2c": "이 스레드에 감시 항목이 너무 많아 이 항목을 확인할 수 없습니다."
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..01904939f0e36b76e28b197d81302d12f63911f3 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787e52a1cb7 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -11806,8 +11806,6 @@
@@ -16616,7 +16610,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..01904939f0e36b76e28b197d81302d12
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24996,146 @@
+@@ -25067,5 +24996,145 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -16751,8 +16745,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..01904939f0e36b76e28b197d81302d12
 +  "8fb0fb0b2036b099": "Zachowaj subskrypcję",
 +  "1c0a4b2cc4332c52": "Anuluj subskrypcję",
 +  "4f1eb9ce99c9cc77": ["Pokaż wcześniejsze (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Skrypt przepływu pracy",
-+  "6d27414854f6d0ff": ["Tura ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Skrypt przepływu pracy",
 +  "8aa074d78b4c32e1": "Wczytywanie transkrypcji…",
 +  "0d36babbf367b64f": "Te tury są starsze niż wczytana historia. Otwórz wątek, aby je przeczytać.",
 +  "b1f5a4bfd796ee23": "Brak transkrypcji tego kroku.",
@@ -16765,7 +16758,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..01904939f0e36b76e28b197d81302d12
 +  "7956bca9d8fcdc2c": "W tym wątku jest za dużo obserwacji, aby sprawdzić tę."
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..13a980df6cdf981b4ecb14ff556840cae48560c5 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8fb1d0bf8 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -10845,8 +10845,6 @@
@@ -16921,7 +16914,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..13a980df6cdf981b4ecb14ff556840ca
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23362,149 @@
+@@ -23429,5 +23362,148 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -17059,8 +17052,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..13a980df6cdf981b4ecb14ff556840ca
 +  "8fb0fb0b2036b099": "Manter assinatura",
 +  "1c0a4b2cc4332c52": "Cancelar assinatura",
 +  "4f1eb9ce99c9cc77": ["Mostrar anteriores (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Script do fluxo de trabalho",
-+  "6d27414854f6d0ff": ["Turno ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Script do fluxo de trabalho",
 +  "8aa074d78b4c32e1": "Carregando transcrição…",
 +  "0d36babbf367b64f": "Esses turnos são anteriores ao histórico carregado. Abra a conversa para lê-los.",
 +  "b1f5a4bfd796ee23": "Não há transcrição para esta etapa.",
@@ -17073,7 +17065,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..13a980df6cdf981b4ecb14ff556840ca
 +  "7956bca9d8fcdc2c": "Há muitos monitoramentos nesta conversa para verificar este."
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..39519ba946bceaa81aed6214e054efff440f438b 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df673b19ac 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -11728,8 +11728,6 @@
@@ -17227,7 +17219,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..39519ba946bceaa81aed6214e054efff
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24840,146 @@
+@@ -24913,5 +24840,145 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -17362,8 +17354,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..39519ba946bceaa81aed6214e054efff
 +  "8fb0fb0b2036b099": "Оставить подписку",
 +  "1c0a4b2cc4332c52": "Отменить подписку",
 +  "4f1eb9ce99c9cc77": ["Показать предыдущие (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Скрипт процесса",
-+  "6d27414854f6d0ff": ["Ход ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Скрипт процесса",
 +  "8aa074d78b4c32e1": "Загрузка переписки…",
 +  "0d36babbf367b64f": "Эти ходы предшествуют загруженной истории. Откройте ветку, чтобы прочитать их.",
 +  "b1f5a4bfd796ee23": "Для этого шага нет переписки.",
@@ -17376,7 +17367,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..39519ba946bceaa81aed6214e054efff
 +  "7956bca9d8fcdc2c": "В этой ветке слишком много подписок, чтобы проверить эту."
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..e5a3b9ff7d68b0b53bf8625549b12841fcbfe2cd 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d794574c987 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -10770,8 +10770,6 @@
@@ -17532,7 +17523,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..e5a3b9ff7d68b0b53bf8625549b12841
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23195,149 @@
+@@ -23262,5 +23195,148 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -17670,8 +17661,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..e5a3b9ff7d68b0b53bf8625549b12841
 +  "8fb0fb0b2036b099": "Behåll prenumerationen",
 +  "1c0a4b2cc4332c52": "Avbryt prenumerationen",
 +  "4f1eb9ce99c9cc77": ["Visa tidigare (", ["hidden"], ")"],
-+  "d37280ea86d43320": "Arbetsflödesskript",
-+  "6d27414854f6d0ff": ["Tur ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "Arbetsflödesskript",
 +  "8aa074d78b4c32e1": "Läser in utskriften…",
 +  "0d36babbf367b64f": "Dessa turer är äldre än den inlästa historiken. Öppna tråden för att läsa dem.",
 +  "b1f5a4bfd796ee23": "Ingen utskrift finns för det här steget.",
@@ -17684,7 +17674,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..e5a3b9ff7d68b0b53bf8625549b12841
 +  "7956bca9d8fcdc2c": "Tråden har för många bevakningar för att kontrollera denna."
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d5833ab67ab5a5bcf536627b095dc5bfc87ffc02 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154ef8ee0038 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -9958,8 +9958,6 @@
@@ -17855,7 +17845,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d5833ab67ab5a5bcf536627b095dc5bf
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21779,142 @@
+@@ -21838,5 +21779,141 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
@@ -17986,8 +17976,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d5833ab67ab5a5bcf536627b095dc5bf
 +  "8fb0fb0b2036b099": "保留订阅",
 +  "1c0a4b2cc4332c52": "取消订阅",
 +  "4f1eb9ce99c9cc77": ["显示更早的记录 (", ["hidden"], ")"],
-+  "d37280ea86d43320": "工作流脚本",
-+  "6d27414854f6d0ff": ["轮次 ", { "i": 1, "v": "v" }, " · ", { "i": 2, "v": "v" }],
++  "4c9194ffd10e72f5": "工作流脚本",
 +  "8aa074d78b4c32e1": "正在加载对话记录…",
 +  "0d36babbf367b64f": "这些轮次早于已加载的历史记录。打开会话即可查看。",
 +  "b1f5a4bfd796ee23": "此步骤没有对话记录。",
