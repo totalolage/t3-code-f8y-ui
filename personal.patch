@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..ce11a2eef7a620f5c63f563781aeb8cbdb4d42bd 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49e0060c7c 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,10 +411,121 @@ index 25f498b9c087a6705df0b114a0724797d872387d..ce11a2eef7a620f5c63f563781aeb8cb
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,495 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,606 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
++
++describe("sidebar usage limit snooze", () => {
++  it("marks a snooze usage-limit recovery owns and leaves other snoozes alone", async () => {
++    using stack = new DisposableStack();
++    const key = "t3code:sidebar:snoozed-expanded";
++    const previous = window.localStorage.getItem(key);
++    stack.defer(() =>
++      previous === null
++        ? window.localStorage.removeItem(key)
++        : window.localStorage.setItem(key, previous),
++    );
++    window.localStorage.setItem(key, "true");
++
++    const proj = project("t3code");
++    const resetAt = "2099-06-01T08:00:00.000Z";
++    const runId = RunId.make("limited-run");
++    const thread = (
++      id: string,
++      snoozedUntil: string,
++      limitRecovery: NonNullable<EnvironmentThreadShell["limitRecovery"]> | null,
++    ) =>
++      makeThreadFixture({
++        environmentId: proj.environmentId,
++        id: ThreadId.make(id),
++        projectId: proj.id,
++        title: id,
++        latestRun: { runId } as EnvironmentThreadShell["latestRun"],
++        runtime: {
++          status: "failed",
++          providerName: "Codex",
++          providerInstanceId: ProviderInstanceId.make("codex"),
++          activeRunId: null,
++          lastError: "Usage limit reached",
++          lastErrorClass: "usage_limit",
++          usageLimitResetAt: resetAt,
++          updatedAt: "2026-01-01T00:00:00.000Z",
++        },
++        limitRecovery,
++        snoozedAt: "2026-01-01T00:00:00.000Z",
++        snoozedUntil,
++      });
++
++    vi.mocked(useProjects).mockReturnValue([proj]);
++    vi.mocked(useQuietThreadShells).mockReturnValue([
++      thread("Resumes", resetAt, { runId, resetAt, autoResume: true, snooze: true }),
++      thread("Waits", resetAt, { runId, resetAt, autoResume: false, snooze: true }),
++      thread("Resnoozed", "2099-01-01T00:00:00.000Z", {
++        runId,
++        resetAt,
++        autoResume: true,
++        snooze: true,
++      }),
++      { ...thread("Ordinary", "2099-01-01T00:00:00.000Z", null), runtime: null },
++    ]);
++    vi.mocked(useServerConfigs).mockReturnValue(
++      new Map([
++        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
++      ]),
++    );
++    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
++    vi.mocked(useHandleNewThread).mockReturnValue({
++      activeDraftThread: null,
++      activeThread: null,
++      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
++      defaultProjectFallbackReady: true,
++      handleNewThread: vi.fn().mockResolvedValue(null),
++      routeDraftId: null,
++      routeThreadRef: null,
++    });
++
++    await using screen = await render(
++      <SharedTooltipProvider>
++        <SidebarProvider>
++          <div className="flex w-64 min-w-0 flex-col overflow-hidden">
++            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++          </div>
++        </SidebarProvider>
++      </SharedTooltipProvider>,
++    );
++
++    const row = (id: string) =>
++      screen.container.querySelector<HTMLElement>(
++        `[data-sidebar-row="${scopedThreadKey(scopeThreadRef(proj.environmentId, ThreadId.make(id)))}"]`,
++      );
++    await expect.poll(() => row("Ordinary")).not.toBeNull();
++    const icons = (id: string) =>
++      ["gauge", "alarm-clock"].filter((name) => row(id)!.querySelector(`svg.lucide-${name}`));
++
++    expect(icons("Resumes")).toEqual(["gauge"]);
++    expect(row("Resumes")!.textContent).toContain(
++      "Waiting for usage limit reset. Resumes automatically.",
++    );
++    expect(icons("Waits")).toEqual(["gauge"]);
++    expect(row("Waits")!.textContent).toContain("Waiting for usage limit reset");
++    expect(row("Waits")!.textContent).not.toContain("Resumes automatically");
++    for (const id of ["Resnoozed", "Ordinary"]) {
++      expect(icons(id)).toEqual(["alarm-clock"]);
++      expect(row(id)!.textContent).not.toContain("Waiting for usage limit reset");
++    }
++
++    await userEvent.hover(row("Waits")!);
++    await expect
++      .poll(() =>
++        page
++          .getByText("Waiting for usage limit reset", { exact: true })
++          .elements()
++          .some((line) => !row("Waits")!.contains(line) && line.checkVisibility()),
++      )
++      .toBe(true);
++  });
++});
 +
 +it("lists workflow sessions directly and keeps live sessions ahead of paged history", async () => {
 +  const p: Project = { ...project("Atlas"), projectIcon: { kind: "emoji", emoji: "🌍" } };
@@ -908,10 +1019,18 @@ index 25f498b9c087a6705df0b114a0724797d872387d..ce11a2eef7a620f5c63f563781aeb8cb
 +  await expect.element(page.getByText("Loading", { exact: true })).toBeVisible();
 +});
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
-index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b72d1c101 100644
+index 9b98c032b9823d238f39910fd094473789cffd27..92244d2beca3b3524a20df05590e6a8be268c024 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
 +++ b/apps/web/src/components/Sidebar.logic.test.ts
-@@ -49,6 +49,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
+@@ -27,6 +27,7 @@ import {
+   resolveSidebarReorderableThreadKeys,
+   sortPinnedThreadsForSidebar,
+   shouldNavigateAfterThreadPark,
++  limitResetAutoResume,
+   type SidebarListItem,
+   type SidebarListMarker,
+   type SidebarSection,
+@@ -49,6 +50,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
  
  import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
  import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -919,7 +1038,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b
  import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
  
  const localEnvironmentId = EnvironmentId.make("environment-local");
-@@ -249,6 +250,52 @@ describe("resolveThreadStatusPill", () => {
+@@ -249,6 +251,52 @@ describe("resolveThreadStatusPill", () => {
    });
  });
  
@@ -972,8 +1091,107 @@ index 9b98c032b9823d238f39910fd094473789cffd27..b6922461f72271fa70a35d9db0929d3b
  function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
+@@ -454,6 +502,58 @@ describe("navigation after parking a thread", () => {
+   );
+ });
+ 
++describe("limitResetAutoResume", () => {
++  const resetAt = "2026-09-15T08:00:00.000Z";
++  const runId = RunId.make("limited-run");
++  const limited = (overrides: ThreadFixtureOverrides = {}) =>
++    makeThreadFixture({
++      latestRun: { runId } as Thread["latestRun"],
++      runtime: {
++        status: "failed",
++        providerName: "Codex",
++        providerInstanceId: ProviderInstanceId.make("codex"),
++        activeRunId: null,
++        lastError: "Usage limit reached",
++        lastErrorClass: "usage_limit",
++        usageLimitResetAt: resetAt,
++        updatedAt: "2026-09-12T10:00:00.000Z",
++      },
++      limitRecovery: { runId, resetAt, autoResume: true, snooze: true },
++      snoozedAt: "2026-09-12T10:00:00.000Z",
++      snoozedUntil: resetAt,
++      ...overrides,
++    });
++
++  it("reads whether a snooze recovery set resumes the thread", () => {
++    expect(limitResetAutoResume(limited())).toBe(true);
++    expect(
++      limitResetAutoResume(
++        limited({ limitRecovery: { runId, resetAt, autoResume: false, snooze: true } }),
++      ),
++    ).toBe(false);
++  });
++
++  it("treats a snooze recovery no longer owns as an ordinary snooze", () => {
++    expect(limitResetAutoResume(limited({ limitRecovery: null }))).toBeNull();
++    expect(limitResetAutoResume(limited({ snoozedUntil: "2099-01-01T00:00:00.000Z" }))).toBeNull();
++    expect(
++      limitResetAutoResume(limited({ latestRun: { runId: RunId.make("next-run") } as never })),
++    ).toBeNull();
++    expect(
++      limitResetAutoResume(
++        limited({ limitRecovery: { runId, resetAt, autoResume: true, snooze: false } }),
++      ),
++    ).toBeNull();
++    const recovered = limited();
++    expect(
++      limitResetAutoResume({
++        ...recovered,
++        runtime: { ...recovered.runtime!, status: "completed", lastErrorClass: null },
++      }),
++    ).toBeNull();
++  });
++});
++
+ describe("unseen completion with background work", () => {
+   it.each([
+     {
+diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
+index 53b0697d65047101a803ffcdf9b4984e85b30818..671d7f9780c19a5ee76606b3c6cb108fa0941849 100644
+--- a/apps/web/src/components/Sidebar.logic.ts
++++ b/apps/web/src/components/Sidebar.logic.ts
+@@ -5,6 +5,7 @@ import {
+   resolveThreadWorkingStartedAt,
+ } from "@t3tools/client-runtime/state/models";
+ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
++import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+ import {
+   filterVisibleThreadListThreads,
+   type ThreadListSection,
+@@ -81,6 +82,27 @@ export function shouldNavigateAfterThreadPark(input: {
+   );
+ }
+ 
++/**
++ * Whether a snooze that usage-limit recovery set resumes the thread at the reset, as its recovery
++ * banner reads it. Null when the snooze is not recovery's.
++ */
++export function limitResetAutoResume(
++  thread: Pick<SidebarThreadSummary, "runtime" | "latestRun" | "limitRecovery" | "snoozedUntil">,
++): boolean | null {
++  const recovery = thread.limitRecovery;
++  return thread.runtime?.status === "failed" &&
++    thread.runtime.lastErrorClass === "usage_limit" &&
++    recovery &&
++    limitRecoveryOwnsSnooze({
++      runId: thread.latestRun?.runId,
++      resetAt: thread.runtime.usageLimitResetAt,
++      recovery,
++      snoozedUntil: thread.snoozedUntil,
++    })
++    ? recovery.autoResume
++    : null;
++}
++
+ export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
+ 
+ export function resolveSidebarRowAccessibility(input: {
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f5090a7573b 100644
+index 2ed4e087211d91566967532d9c0a6144a43e8256..6ba4e6478f04c30d6a26959edf9484075df6bc08 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,3 +1,15 @@
@@ -1005,7 +1223,15 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
  import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
  import {
    filterSearchableThreads,
-@@ -282,6 +298,8 @@ import {
+@@ -208,6 +224,7 @@ import {
+   deleteSelectedThreadEntries,
+   isSidebarNestedLinkClick,
+   isTrailingDoubleClick,
++  limitResetAutoResume,
+   orderItemsByPreferredIds,
+   planSidebarGroupMove,
+   threadGroupDestinations,
+@@ -282,6 +299,8 @@ import {
  import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
  import {
    SidebarSearchResultRow,
@@ -1014,7 +1240,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    SortableThreadRow,
    type SidebarProviderEntry,
    type SidebarSweepAction,
-@@ -420,6 +438,7 @@ type SidebarOptimisticDrop = {
+@@ -420,6 +439,7 @@ type SidebarOptimisticDrop = {
  };
  
  interface SidebarThreadPartitionInput {
@@ -1022,7 +1248,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    readonly threads: readonly EnvironmentThreadShell[];
    readonly scopedProjectKeys: ReadonlySet<string> | null;
    /** Tasks linked environments run for a listed thread; they show under it. */
-@@ -458,15 +477,6 @@ function resolveDraggedSettledOrder(
+@@ -458,15 +478,6 @@ function resolveDraggedSettledOrder(
    ]).map(threadShellKey);
  }
  
@@ -1038,7 +1264,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
  // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
  function useSidebarThreads(input: {
    readonly projectScopeKey: string | null;
-@@ -474,6 +484,7 @@ function useSidebarThreads(input: {
+@@ -474,6 +485,7 @@ function useSidebarThreads(input: {
    readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
    readonly connectedEnvironmentIds: readonly EnvironmentId[];
    readonly optimisticDrop: SidebarOptimisticDrop | null;
@@ -1046,7 +1272,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    readonly threads: readonly EnvironmentThreadShell[];
    readonly delegatedUnderParent: ReadonlySet<string>;
    readonly routeRowThreadKey: string | null;
-@@ -539,6 +550,7 @@ function useSidebarThreads(input: {
+@@ -539,6 +551,7 @@ function useSidebarThreads(input: {
        : THREAD_LIST_SETTLED_INITIAL_COUNT;
  
    const partition = partitionSidebarThreads({
@@ -1054,7 +1280,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
      threads,
      scopedProjectKeys,
      delegatedUnderParent,
-@@ -591,10 +603,14 @@ function useSidebarThreads(input: {
+@@ -591,10 +604,14 @@ function useSidebarThreads(input: {
              sidebarFolderExpansionKeys(folder.group),
            );
            const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
@@ -1071,7 +1297,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
            const listsAll = showAll || hidden.length === 0;
            return {
              group: folder.group,
-@@ -603,7 +619,11 @@ function useSidebarThreads(input: {
+@@ -603,7 +620,11 @@ function useSidebarThreads(input: {
                ? folder.threads
                : [
                    ...folder.threads.slice(0, previewCount),
@@ -1084,7 +1310,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                  ],
              hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
              canShowLess: showAll && hidden.length > 0,
-@@ -703,6 +723,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -703,6 +724,12 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
    const preciseNow = new Date().toISOString();
    const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
    // Availability gates dragging only; sorting stays consistent across clients.
@@ -1097,7 +1323,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    const partition = partitionThreadList({
      threads,
      now: preciseNow,
-@@ -713,11 +739,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -713,11 +740,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      workingShelfEnabled,
      sortActiveBySend,
      isWorking: inboxObservation.isWorking,
@@ -1127,7 +1353,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
              if (optimisticDrop.key !== threadKey) {
                // A drop can pin a member of the thread's group. Hold it in Pinned until that lands.
                const orderKey = optimisticDrop.assignedKeys.get(threadKey);
-@@ -759,11 +801,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -759,11 +802,27 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
              };
            },
    });
@@ -1155,7 +1381,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    return {
      pinnedThreads:
        optimisticDrop?.section !== "pinned" || optimisticDrop.order === null
-@@ -776,9 +834,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -776,9 +835,9 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      draggableThreadKeys,
      activeThreads:
        optimisticDrop?.section !== "active" || optimisticDrop.order === null
@@ -1167,7 +1393,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
              preferredIds: optimisticDrop.order,
              getId: threadShellKey,
            }),
-@@ -787,7 +845,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
+@@ -787,7 +846,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
      settledThreads: partition.settledThreads,
      visibleThreads: partition.visibleThreads,
      snoozeNow: preciseNow,
@@ -1176,7 +1402,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    };
  }
  
-@@ -1069,6 +1127,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1069,6 +1128,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      select: (matches) =>
        matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
    });
@@ -1189,7 +1415,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    const routeDraftThread = useComposerDraftStore((store) =>
      routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
    );
-@@ -1171,6 +1235,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1171,6 +1236,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    });
    const isSearchingThreads = threadSearchQuery.trim().length > 0;
    const threads = useQuietThreadShells(isSearchingThreads);
@@ -1201,7 +1427,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
    const listedThreads =
      promotingDraftThreadKeys.length === 0
-@@ -1381,6 +1450,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1381,6 +1451,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      pinnedKeysById,
      activeKeysById,
    } = useSidebarThreads({
@@ -1209,7 +1435,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
      projectScopeKey,
      scopedProjectKeys,
      serverConfigs,
-@@ -1701,6 +1771,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1701,6 +1772,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
          ? routeRowThreadKey
          : null;
@@ -1224,7 +1450,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
      if (isModClick) {
        event.preventDefault();
        toggleThreadSelection(threadKey, openThreadKey);
-@@ -1717,6 +1795,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1717,6 +1796,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      navigateToThread(threadRef);
    };
@@ -1232,7 +1458,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
    const handleThreadClickStable = useStableCallback(handleThreadClick);
  
    // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -1819,7 +1898,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1819,7 +1899,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const coSettlingKeys = new Set(threadKeys);
      for (const threadKey of threadKeys) {
        const thread = threadByKeyRef.current.get(threadKey);
@@ -1241,7 +1467,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
      }
    };
-@@ -2069,6 +2148,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2069,6 +2149,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          const thread = threadByKeyRef.current.get(key);
          return (
            thread !== undefined &&
@@ -1249,7 +1475,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
            sectionByThreadKeyRef.current.get(key) === originSection &&
            serverConfigs.has(thread.environmentId)
          );
-@@ -2262,6 +2342,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2262,6 +2343,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -1257,7 +1483,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2304,14 +2385,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2304,14 +2386,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              key,
              section,
              group,
@@ -1277,7 +1503,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2794,9 +2878,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2794,9 +2879,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        const api = readLocalApi();
        if (!api) return;
        const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
@@ -1291,7 +1517,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
        if (threadKeys.length === 0) return;
        const count = threadKeys.length;
        const selectionNow = new Date();
-@@ -3118,16 +3203,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3118,16 +3204,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        threadRef: ScopedThreadRef,
        position: { x: number; y: number },
        source: ContextMenuSource,
@@ -1311,7 +1537,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
            selectionState.hasSelection() &&
            selectionState.selectedThreadKeys.has(threadKey)
          ) {
-@@ -3137,7 +3222,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3137,7 +3223,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          // Search results also reach threads in collapsed shelves, which are not rendered rows.
          const thread =
            threadByKeyRef.current.get(threadKey) ??
@@ -1323,7 +1549,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
          if (!thread) return;
          const threadWorkspacePath =
            thread.worktreePath ??
-@@ -3163,7 +3251,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3163,7 +3252,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  AuthOrchestrationOperateScope,
                ),
                canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -1332,7 +1558,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                  ? { grouped: !!thread.group }
                  : {}),
                branch: thread.branch ?? null,
-@@ -3182,7 +3270,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3182,7 +3271,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  threadCanStartHandoff(thread.handoff) &&
                  readCanMoveThreads(threadRef.environmentId),
                canTurnIntoProject: canTurnThreadIntoProject(threadRef),
@@ -1341,7 +1567,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                // With Labs off, an open window still offers its way back.
                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                isPoppedOut: wasPoppedOut,
-@@ -3190,9 +3278,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3190,9 +3279,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                  : {}),
                supports: {
@@ -1354,7 +1580,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                  titleRegeneration: configLoaded,
                },
                snoozePresets,
-@@ -3380,7 +3468,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3380,7 +3469,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        })();
      },
    );
@@ -1363,7 +1589,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
      (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
        handleThreadContextMenu(threadRef, position, source, true),
    );
-@@ -3501,9 +3589,157 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3501,9 +3590,158 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        ? shortcutLabelForCommand(keybindings, "chat.newLocal")
        : undefined);
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -1451,6 +1677,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
 +            ? snoozeWakeLabel(thread.snoozedUntil, { now: new Date().toISOString() }, messages)
 +            : null
 +        }
++        limitResetAutoResume={section === "snoozed" ? limitResetAutoResume(thread) : null}
 +        wokeAt={threadWokeAt(thread, { now: snoozeNow })}
 +        isActive={
 +          origin && conversation
@@ -1522,7 +1749,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3513,6 +3749,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3513,6 +3751,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                hasProjects={projectGroups.length > 0}
                projectScope={
                  <SidebarProjectScopeMenu
@@ -1530,7 +1757,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                    scopeGroups={scopeGroups}
                    scopedProjectGroups={scopedProjectGroups}
                    projectScopeKeys={projectScopeKeys}
-@@ -3618,7 +3855,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3618,7 +3857,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            setActiveSearchResultIndex(index);
                          }}
                          onSelect={() => selectThreadSearchResult(thread)}
@@ -1539,7 +1766,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                          onFileDropThreads={handleThreadFileDrop}
                        />
                      );
-@@ -3716,141 +3953,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3716,141 +3955,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                    )}
                  >
                    {(() => {
@@ -1681,7 +1908,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                      const from =
                        isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                      const items: ReactNode[] = [
-@@ -3961,6 +4063,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3961,6 +4065,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -1705,7 +1932,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3969,6 +4088,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3969,6 +4090,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -1713,7 +1940,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..5bbeb2e47ed220adf0765107a43d5f50
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4166,9 +4286,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4166,9 +4288,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -7294,7 +7521,7 @@ index 0000000000000000000000000000000000000000..632c99a056d9fe7f8a39d969e1dda3f8
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9770d00c4 100644
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538350de9fa 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,5 @@
@@ -7303,7 +7530,15 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
  import { formatModelSlugName } from "@t3tools/shared/model";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -70,7 +72,6 @@ import {
+@@ -52,6 +54,7 @@ import {
+   CircleDotDashedIcon,
+   ClockIcon,
+   FolderGit2Icon,
++  GaugeIcon,
+   GitBranchIcon,
+   MessageCircleQuestionIcon,
+   PinIcon,
+@@ -70,7 +73,6 @@ import {
    useRef,
    useState,
    useSyncExternalStore,
@@ -7311,7 +7546,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
    type KeyboardEvent as ReactKeyboardEvent,
    type MouseEvent as ReactMouseEvent,
    type PointerEvent as ReactPointerEvent,
-@@ -97,6 +98,13 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+@@ -97,6 +99,13 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
  import type { SidebarThreadSummary } from "../../types";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
  import { cn } from "~/lib/utils";
@@ -7325,7 +7560,69 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
  import { textDirection } from "~/textDirection";
  import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import {
-@@ -546,23 +554,6 @@ type SortableThreadRowBag = Pick<
+@@ -194,6 +203,34 @@ function PendingSyncLabel() {
+   );
+ }
+ 
++function useLimitResetLabel(autoResume: boolean) {
++  const gt = useGT();
++  return autoResume
++    ? gt`Waiting for usage limit reset. Resumes automatically.`
++    : gt`Waiting for usage limit reset`;
++}
++
++function LimitResetWakeLabel(props: { autoResume: boolean; wakeLabel: string }) {
++  const label = useLimitResetLabel(props.autoResume);
++  return (
++    <span className="inline-flex items-center gap-1 text-xs text-warning-foreground tabular-nums">
++      <GaugeIcon aria-hidden className="size-3" />
++      <span className="sr-only">{label}</span>
++      {props.wakeLabel}
++    </span>
++  );
++}
++
++function LimitResetTooltipLine(props: { autoResume: boolean }) {
++  const label = useLimitResetLabel(props.autoResume);
++  return (
++    <div className="flex min-w-0 items-center gap-2 text-warning">
++      <GaugeIcon aria-hidden className="size-3 shrink-0 stroke-current" />
++      <div className="min-w-0 wrap-break-word">{label}</div>
++    </div>
++  );
++}
++
+ // Subscribes to the minute tick itself, so only the label re-renders each
+ // minute. The minute is passed as the clock so it is the formatter's input.
+ function RelativeTimeLabel(props: { timestamp: string | null }) {
+@@ -318,6 +355,7 @@ function SidebarThreadTooltip({
+   branchMismatch,
+   terminalStatus,
+   terminalProcessCount,
++  limitResetAutoResume = null,
+ }: {
+   thread: SidebarThreadSummary;
+   project: ProjectFaviconProject | null;
+@@ -336,6 +374,7 @@ function SidebarThreadTooltip({
+   } | null;
+   terminalStatus: TerminalStatusIndicator | null;
+   terminalProcessCount: number;
++  limitResetAutoResume?: boolean | null | undefined;
+ }) {
+   const driverKind = providerEntry?.driverKind ?? null;
+   const worktreePath = thread.worktreePath?.trim();
+@@ -451,7 +490,9 @@ function SidebarThreadTooltip({
+             </div>
+           </div>
+         ) : null}
+-        {thread.runtime?.lastError ? (
++        {limitResetAutoResume != null ? (
++          <LimitResetTooltipLine autoResume={limitResetAutoResume} />
++        ) : thread.runtime?.lastError ? (
+           <div
+             className={cn(
+               "flex min-w-0 items-center gap-2",
+@@ -546,23 +587,6 @@ type SortableThreadRowBag = Pick<
  export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
  export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
  
@@ -7349,7 +7646,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
  // useSortable memoizes on its `disabled` object, so a fresh one per render
  // re-renders every row and marker on each sidebar update.
  /**
-@@ -608,6 +599,10 @@ export function SortableThreadRow(
+@@ -608,6 +632,10 @@ export function SortableThreadRow(
      transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
      isDragging: isDragging && !contextDrag,
    };
@@ -7360,7 +7657,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
    // The sidebar arranges rows from quiet shells, which hold still while a
    // thread streams; reading the live shell here re-renders only this row.
    const liveThread = useThreadShell(
-@@ -621,7 +616,7 @@ export function SortableThreadRow(
+@@ -621,7 +649,7 @@ export function SortableThreadRow(
          ? asLaunchingThread(liveThread)
          : liveThread;
    // Keyed by variant so a card/slim switch remounts the row.
@@ -7369,7 +7666,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
  }
  export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
  const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
-@@ -674,7 +669,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
+@@ -674,7 +702,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
    return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
  }
  
@@ -7387,7 +7684,16 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
    thread: SidebarThreadSummary;
    // "folder" is a one-line row inside a boring sidebar project folder;
    // "folder-multiline" adds the card's top and bottom line items under it.
-@@ -926,13 +931,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -703,6 +741,8 @@ type SidebarThreadRowProps = {
+   dragOverPinned: boolean;
+   sweepAction: SidebarSweepAction | null;
+   snoozeWakeLabelText: string | null;
++  /** Set when usage-limit recovery owns the snooze: whether it resumes at the reset. */
++  limitResetAutoResume?: boolean | null | undefined;
+   wokeAt: string | null;
+   isActive: boolean;
+   // Set on the active row only; scrolls it into view when a reveal is owed.
+@@ -926,13 +966,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      wokeAtDate !== null &&
      (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
      thread.settledOverride !== "settled";
@@ -7410,7 +7716,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
    const runStatus =
      status === "preparing" || status === "working"
        ? {
-@@ -994,8 +1001,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -994,8 +1036,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                            className: "text-success-foreground",
                          }
                        : null;
@@ -7422,7 +7728,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
        ? {
            label:
              status === "connecting"
-@@ -1006,7 +1015,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1006,7 +1050,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            icon: "connection" as const,
            className: "text-muted-foreground",
          }
@@ -7433,7 +7739,15 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
    const isWokeStatus = topStatus?.icon === "woke";
  
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
-@@ -1065,11 +1076,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1046,6 +1092,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+       branchMismatch={branchMismatch}
+       terminalStatus={terminalStatus}
+       terminalProcessCount={terminalProcessCount}
++      limitResetAutoResume={props.limitResetAutoResume}
+     />
+   );
+ 
+@@ -1065,11 +1112,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      event.preventDefault();
      onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
    };
@@ -7447,7 +7761,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
      ) {
        event.preventDefault();
-@@ -1078,12 +1090,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1078,12 +1126,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      }
      if (event.key !== "Enter" && event.key !== " ") return;
      event.preventDefault();
@@ -7463,7 +7777,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
        event.metaKey ||
        event.ctrlKey ||
        event.shiftKey ||
-@@ -1177,7 +1191,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1177,7 +1227,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    };
  
    const rowSurfaceClassName = cn(
@@ -7471,7 +7785,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
      variantAction === "unsettle" &&
        !props.isActive &&
        "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-@@ -1189,7 +1202,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1189,7 +1238,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            ? cn(draftSurfaceClassName, "text-sidebar-foreground")
            : shouldRecede
              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
@@ -7480,7 +7794,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
      shouldRecede &&
        (status === "preparing" || status === "working") &&
        "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-@@ -1232,9 +1245,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1232,9 +1281,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
@@ -7496,7 +7810,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1295,11 +1312,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1295,11 +1348,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                        : "text-secondary-label/70",
                ),
        )}
@@ -7511,7 +7825,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
        ) : null}
      </span>
    );
-@@ -1543,7 +1560,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1543,7 +1596,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              BackgroundThreadAnnouncer and the open thread's
              timeline speak status changes instead. */}
          {topStatus.label}
@@ -7520,7 +7834,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
            <span aria-hidden>
              <WorkingDuration
                environmentId={thread.environmentId}
-@@ -1818,10 +1835,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1818,10 +1871,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -7532,7 +7846,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -1873,6 +1888,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1873,6 +1924,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline ? projectFavicon : null}
@@ -7540,7 +7854,21 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
              {draftIndicator}
              {title}
              {outline ? (
-@@ -2069,7 +2085,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1921,6 +1973,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                     <span className="text-xs">
+                       <PendingSyncLabel />
+                     </span>
++                  ) : variantAction === "unsnooze" &&
++                    props.snoozeWakeLabelText !== null &&
++                    props.limitResetAutoResume != null ? (
++                    <LimitResetWakeLabel
++                      autoResume={props.limitResetAutoResume}
++                      wakeLabel={props.snoozeWakeLabelText}
++                    />
+                   ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
+                     <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                       {/* The clock tells a wake time from an age at a glance. */}
+@@ -2069,7 +2128,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -7549,7 +7877,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2077,20 +2093,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2077,20 +2136,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -7574,7 +7902,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2108,15 +2123,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2108,15 +2166,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -7591,7 +7919,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2131,6 +2138,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2131,6 +2181,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -7599,7 +7927,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..cbd35d725d30527c275d54550d18f0c9
                {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2254,9 +2262,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2254,9 +2305,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
@@ -14915,10 +15243,19 @@ index c7766b8ef6f039fc5dea1723d29fb563808f8bf1..39e0f081c38d77a334c5e83e8004e3e9
      const wasPoppedOut = isThreadPoppedOut(threadRef);
      const items = buildThreadActionMenuItems({
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb1122332ddde 100644
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..3500ac6a24530e93bf4bc78f7cef115c02730323 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -10940,8 +10940,6 @@
+@@ -5672,6 +5672,8 @@
+   "e2927f34730718d0": "Unterbrechung angefordert",
+   "bd4f319919f61b8c": "Lauf unterbrochen",
+   "499d4cb718be8538": "Nutzungslimit erreicht",
++  "c73eab90e8bc1c14": "Warten auf Zurücksetzung des Nutzungslimits. Wird automatisch fortgesetzt.",
++  "0ed09d101a26c00a": "Warten auf Zurücksetzung des Nutzungslimits",
+   "257edec5a125ff6e": "Anbieterfehler",
+   "dd4c9171aa1932db": "Kontext übergeben",
+   "93518930036bf744": "Thread geforkt",
+@@ -10940,8 +10942,6 @@
    "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
    "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
    "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
@@ -14927,7 +15264,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
    "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
    "f3867dc4375508d8": "Nebenchats",
-@@ -11450,10 +11448,9 @@
+@@ -11450,10 +11450,9 @@
    "4a5b2fa42b4f00e5": "Branch und Pull Request",
    "aa3c0b142e86e0b7": "Änderungen",
    "89b47ad6c14843e3": "Server",
@@ -14939,7 +15276,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
    "42f51f3ddf0d05fa": ["Sucht im Web nach ", ["label"]],
    "d5e49858274cf431": ["Sucht nach ", ["label"]],
-@@ -16011,7 +16008,16 @@
+@@ -16011,7 +16010,16 @@
    "e05df18a60c4310e": "Gemeinsame Richtlinie",
    "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
    "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
@@ -14957,7 +15294,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "ec045fc4902f8611": "Intervall für Anbieterzustand",
    "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
    "4105164e21ea3baf": "Energiemonitor des Hosts",
-@@ -22463,14 +22469,11 @@
+@@ -22463,14 +22471,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " warten auf dich"],
    "eea200a1bede92b3": [["count"], " wartend"],
@@ -14972,7 +15309,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "df319c2f329d9589": "Der Lauf",
    "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
    "43940245d18474c4": "Im Web öffnen",
-@@ -22539,49 +22542,6 @@
+@@ -22539,49 +22544,6 @@
      }
    ],
    "c98009be9a273b31": "Ausführung öffnen",
@@ -15022,7 +15359,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "a0853e7a9b995cd3": "Zurück zur Entscheidung",
    "1513a15edb785f58": "Zurück zum Lauf",
    "a9daa49a2cea608e": "Zurück zur Frage",
-@@ -22595,11 +22555,7 @@
+@@ -22595,11 +22557,7 @@
    "80c048a9aa342fd6": "bewegen",
    "ad54b42fb39e5444": "zwischen Elementen wechseln",
    "88e1a60a5763ae49": "drücken",
@@ -15034,7 +15371,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "e5f0a740f34abf81": "Lauf öffnen",
    "b64bad46b0393fcc": "Lauf lesen",
    "8779da9f65deb1b4": "filtern",
-@@ -22676,8 +22632,6 @@
+@@ -22676,8 +22634,6 @@
    "394a8e237a31f40e": "versucht es gleich von selbst erneut",
    "00bca85ab38e38e2": "Grund der Pause",
    "8c4411e98c9b2ba2": ["Pausiert bei ", ["step"]],
@@ -15043,7 +15380,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "004c41aff9c97873": "Ausführungen",
    "2996e0b92cb5a68f": [
      "Teil von ",
-@@ -22782,27 +22736,6 @@
+@@ -22782,27 +22738,6 @@
    ],
    "3d9761e81798fcd8": "Fortsetzen",
    "8cebd63fc4c967d5": "Nur der fehlgeschlagene Schritt läuft erneut; zuvor Abgeschlossenes bleibt erhalten.",
@@ -15071,7 +15408,7 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
    "5b89593fcd070edf": "hängt möglicherweise",
    "16f1a3f1b6ae2035": "Diesen Thread gibt es nicht mehr.",
    "4963c6955bddfb92": "Thread wird geladen…",
-@@ -23491,5 +23424,145 @@
+@@ -23491,5 +23426,145 @@
    "020d18c320e5dd3f": "Nach unten",
    "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
    "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
@@ -15219,10 +15556,19 @@ index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..bfa37e5f64f72fcde2157142925bb112
 +  "7956bca9d8fcdc2c": "Dieser Thread enthält zu viele Beobachtungen, um diese hier zu prüfen."
  }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b7db775bd 100644
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..6b3d19a0eafe50df55fccf3b004f0d490508877d 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -10644,8 +10644,6 @@
+@@ -5512,6 +5512,8 @@
+   "e2927f34730718d0": "Interrupt requested",
+   "bd4f319919f61b8c": "Run interrupted",
+   "499d4cb718be8538": "Usage limit reached",
++  "c73eab90e8bc1c14": "Waiting for usage limit reset. Resumes automatically.",
++  "0ed09d101a26c00a": "Waiting for usage limit reset",
+   "257edec5a125ff6e": "Provider error",
+   "dd4c9171aa1932db": "Context handed off",
+   "93518930036bf744": "Thread forked",
+@@ -10644,8 +10646,6 @@
    "3e43ba38dc317506": ["Merge this conversation back into ", ["parentTitle"]],
    "74a75caba8d196d3": "Merge this conversation back into its source",
    "70072b424c800470": ["Stop subagent ", ["threadTitle"]],
@@ -15231,7 +15577,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "e9cc11706d0f04d4": "More thread actions",
    "e570baebc968676c": ["Side chats · ", ["runningSideChats"], " running"],
    "f3867dc4375508d8": "Side chats",
-@@ -11154,10 +11152,9 @@
+@@ -11154,10 +11154,9 @@
    "4a5b2fa42b4f00e5": "Branch and pull request",
    "aa3c0b142e86e0b7": "Changes",
    "89b47ad6c14843e3": "Servers",
@@ -15243,7 +15589,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "be81ceabbb653b72": ["Editing ", ["label"]],
    "42f51f3ddf0d05fa": ["Searching the web for ", ["label"]],
    "d5e49858274cf431": ["Searching for ", ["label"]],
-@@ -15751,7 +15748,16 @@
+@@ -15751,7 +15750,16 @@
    "e05df18a60c4310e": "Shared policy",
    "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
    "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
@@ -15261,7 +15607,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "ec045fc4902f8611": "Provider health interval",
    "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
    "4105164e21ea3baf": "Host power monitor",
-@@ -22100,14 +22106,11 @@
+@@ -22100,14 +22108,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " waiting on you"],
    "eea200a1bede92b3": [["count"], " waiting"],
@@ -15276,7 +15622,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "df319c2f329d9589": "The run",
    "e9fa2a9e07bc739a": "Open on its own page",
    "43940245d18474c4": "Open on the web",
-@@ -22176,49 +22179,6 @@
+@@ -22176,49 +22181,6 @@
      }
    ],
    "c98009be9a273b31": "Open run",
@@ -15326,7 +15672,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "a0853e7a9b995cd3": "Back to decision",
    "1513a15edb785f58": "Back to run",
    "a9daa49a2cea608e": "Back to question",
-@@ -22232,11 +22192,7 @@
+@@ -22232,11 +22194,7 @@
    "80c048a9aa342fd6": "move",
    "ad54b42fb39e5444": "move between controls",
    "88e1a60a5763ae49": "press",
@@ -15338,7 +15684,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "e5f0a740f34abf81": "open run",
    "b64bad46b0393fcc": "read the run",
    "8779da9f65deb1b4": "filter",
-@@ -22310,8 +22266,6 @@
+@@ -22310,8 +22268,6 @@
    "394a8e237a31f40e": "about to try again by itself",
    "00bca85ab38e38e2": "Why it paused",
    "8c4411e98c9b2ba2": ["Paused at ", ["step"]],
@@ -15347,7 +15693,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "004c41aff9c97873": "Runs",
    "2996e0b92cb5a68f": [
      "Part of ",
-@@ -22416,27 +22370,6 @@
+@@ -22416,27 +22372,6 @@
    ],
    "3d9761e81798fcd8": "Resume",
    "8cebd63fc4c967d5": "Only the failed step runs again; what finished before it is kept.",
@@ -15375,7 +15721,7 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
    "5b89593fcd070edf": "may be stalled",
    "16f1a3f1b6ae2035": "This thread is no longer there.",
    "4963c6955bddfb92": "Loading the thread…",
-@@ -23121,5 +23054,145 @@
+@@ -23121,5 +23056,145 @@
    "020d18c320e5dd3f": "Move down",
    "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
    "4dfea773d58f15a8": ["Input: ", ["tokens"]],
@@ -15523,10 +15869,19 @@ index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..ff9c4d112497b84811ab0b512956160b
 +  "7956bca9d8fcdc2c": "Too many watches in this thread to check this one."
  }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c886c11234 100644
+index 91a6da805d0342efbc1c80c778d737252cd15943..0845138979ba21c32fa275b2e7086b389f2763f1 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -10801,8 +10801,6 @@
+@@ -5611,6 +5611,8 @@
+   "e2927f34730718d0": "Interrupción solicitada",
+   "bd4f319919f61b8c": "Ejecución interrumpida",
+   "499d4cb718be8538": "Límite de uso alcanzado",
++  "c73eab90e8bc1c14": "Esperando a que se restablezca el límite de uso. Se reanudará automáticamente.",
++  "0ed09d101a26c00a": "Esperando a que se restablezca el límite de uso",
+   "257edec5a125ff6e": "Error del proveedor",
+   "dd4c9171aa1932db": "Contexto traspasado",
+   "93518930036bf744": "Hilo bifurcado",
+@@ -10801,8 +10803,6 @@
    "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
    "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
    "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
@@ -15535,7 +15890,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "e9cc11706d0f04d4": "Más acciones del hilo",
    "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
    "f3867dc4375508d8": "Chats laterales",
-@@ -11315,10 +11313,9 @@
+@@ -11315,10 +11315,9 @@
    "4a5b2fa42b4f00e5": "Rama y pull request",
    "aa3c0b142e86e0b7": "Cambios",
    "89b47ad6c14843e3": "Servidores",
@@ -15547,7 +15902,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "be81ceabbb653b72": ["Editando ", ["label"]],
    "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
    "d5e49858274cf431": ["Buscando ", ["label"]],
-@@ -15942,7 +15939,16 @@
+@@ -15942,7 +15941,16 @@
    "e05df18a60c4310e": "Política compartida",
    "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
    "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
@@ -15565,7 +15920,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "ec045fc4902f8611": "Intervalo de estado de los proveedores",
    "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
    "4105164e21ea3baf": "Monitor de energía del host",
-@@ -22380,14 +22386,11 @@
+@@ -22380,14 +22388,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " esperan tu respuesta"],
    "eea200a1bede92b3": [["count"], " en espera"],
@@ -15580,7 +15935,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "df319c2f329d9589": "La ejecución",
    "e9fa2a9e07bc739a": "Abrir en su propia página",
    "43940245d18474c4": "Abrir en la web",
-@@ -22456,49 +22459,6 @@
+@@ -22456,49 +22461,6 @@
      }
    ],
    "c98009be9a273b31": "Abrir ejecución",
@@ -15630,7 +15985,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "a0853e7a9b995cd3": "Volver a la decisión",
    "1513a15edb785f58": "Volver a la ejecución",
    "a9daa49a2cea608e": "Volver a la pregunta",
-@@ -22512,11 +22472,7 @@
+@@ -22512,11 +22474,7 @@
    "80c048a9aa342fd6": "mover",
    "ad54b42fb39e5444": "moverse entre controles",
    "88e1a60a5763ae49": "pulsar",
@@ -15642,7 +15997,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "e5f0a740f34abf81": "abrir ejecución",
    "b64bad46b0393fcc": "leer la ejecución",
    "8779da9f65deb1b4": "filtrar",
-@@ -22594,8 +22550,6 @@
+@@ -22594,8 +22552,6 @@
    "394a8e237a31f40e": "a punto de reintentarlo sola",
    "00bca85ab38e38e2": "Por qué se pausó",
    "8c4411e98c9b2ba2": ["En pausa en ", ["step"]],
@@ -15651,7 +16006,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "004c41aff9c97873": "Ejecuciones",
    "2996e0b92cb5a68f": [
      "Parte de ",
-@@ -22700,27 +22654,6 @@
+@@ -22700,27 +22656,6 @@
    ],
    "3d9761e81798fcd8": "Reanudar",
    "8cebd63fc4c967d5": "Solo se vuelve a ejecutar el paso que falló; lo que terminó antes se conserva.",
@@ -15679,7 +16034,7 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
    "5b89593fcd070edf": "puede estar atascado",
    "16f1a3f1b6ae2035": "Este hilo ya no existe.",
    "4963c6955bddfb92": "Cargando el hilo…",
-@@ -23421,5 +23354,148 @@
+@@ -23421,5 +23356,148 @@
    "020d18c320e5dd3f": "Bajar",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -15830,10 +16185,19 @@ index 91a6da805d0342efbc1c80c778d737252cd15943..60310c72069b58a61a3b209f922ff9c8
 +  "7956bca9d8fcdc2c": "Hay demasiados seguimientos en este hilo para comprobar este."
  }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5101e756c 100644
+index 491244b3a535ab6394aff1b8599f02274e511bd5..c6488419657e2202993e793ac93d38e6361623a8 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -10882,8 +10882,6 @@
+@@ -5640,6 +5640,8 @@
+   "e2927f34730718d0": "Interruption demandée",
+   "bd4f319919f61b8c": "Exécution interrompue",
+   "499d4cb718be8538": "Limite d’utilisation atteinte",
++  "c73eab90e8bc1c14": "En attente de la réinitialisation de la limite d’utilisation. Reprise automatique.",
++  "0ed09d101a26c00a": "En attente de la réinitialisation de la limite d’utilisation",
+   "257edec5a125ff6e": "Erreur du fournisseur",
+   "dd4c9171aa1932db": "Contexte transféré",
+   "93518930036bf744": "Fil dupliqué",
+@@ -10882,8 +10884,6 @@
    "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
    "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
    "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
@@ -15842,7 +16206,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "e9cc11706d0f04d4": "Plus d’actions sur le fil",
    "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
    "f3867dc4375508d8": "Discussions annexes",
-@@ -11392,10 +11390,9 @@
+@@ -11392,10 +11392,9 @@
    "4a5b2fa42b4f00e5": "Branche et pull request",
    "aa3c0b142e86e0b7": "Modifications",
    "89b47ad6c14843e3": "Serveurs",
@@ -15854,7 +16218,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "be81ceabbb653b72": ["Modification de ", ["label"]],
    "42f51f3ddf0d05fa": ["Recherche web de ", ["label"]],
    "d5e49858274cf431": ["Recherche de ", ["label"]],
-@@ -16022,7 +16019,16 @@
+@@ -16022,7 +16021,16 @@
    "e05df18a60c4310e": "Politique partagée",
    "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
    "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
@@ -15872,7 +16236,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
    "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
    "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
-@@ -22496,14 +22502,11 @@
+@@ -22496,14 +22504,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " en attente de votre réponse"],
    "eea200a1bede92b3": [["count"], " en attente"],
@@ -15887,7 +16251,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "df319c2f329d9589": "L'exécution",
    "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
    "43940245d18474c4": "Ouvrir sur le web",
-@@ -22573,49 +22576,6 @@
+@@ -22573,49 +22578,6 @@
      }
    ],
    "c98009be9a273b31": "Ouvrir l’exécution",
@@ -15937,7 +16301,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "a0853e7a9b995cd3": "Retour à la décision",
    "1513a15edb785f58": "Retour à l'exécution",
    "a9daa49a2cea608e": "Retour à la question",
-@@ -22629,11 +22589,7 @@
+@@ -22629,11 +22591,7 @@
    "80c048a9aa342fd6": "déplacer",
    "ad54b42fb39e5444": "passer d'une commande à l'autre",
    "88e1a60a5763ae49": "appuyer",
@@ -15949,7 +16313,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "e5f0a740f34abf81": "ouvrir l'exécution",
    "b64bad46b0393fcc": "lire l'exécution",
    "8779da9f65deb1b4": "filtrer",
-@@ -22711,8 +22667,6 @@
+@@ -22711,8 +22669,6 @@
    "394a8e237a31f40e": "va réessayer d’elle-même",
    "00bca85ab38e38e2": "Raison de la pause",
    "8c4411e98c9b2ba2": ["En pause à ", ["step"]],
@@ -15958,7 +16322,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "004c41aff9c97873": "Exécutions",
    "2996e0b92cb5a68f": [
      "Fait partie de ",
-@@ -22817,27 +22771,6 @@
+@@ -22817,27 +22773,6 @@
    ],
    "3d9761e81798fcd8": "Reprendre",
    "8cebd63fc4c967d5": "Seule l’étape en échec est relancée ; ce qui s’est terminé avant est conservé.",
@@ -15986,7 +16350,7 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
    "5b89593fcd070edf": "peut-être bloquée",
    "16f1a3f1b6ae2035": "Ce fil n’existe plus.",
    "4963c6955bddfb92": "Chargement du fil…",
-@@ -23528,5 +23461,148 @@
+@@ -23528,5 +23463,148 @@
    "020d18c320e5dd3f": "Descendre",
    "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
    "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
@@ -16137,10 +16501,19 @@ index 491244b3a535ab6394aff1b8599f02274e511bd5..82f1213099e3a149f19625d534261ed5
 +  "7956bca9d8fcdc2c": "Trop de suivis dans ce fil pour vérifier celui-ci."
  }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4cee637dd2a 100644
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..b7157161f78aec66ed91c085d085792d06a18d05 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -10312,8 +10312,6 @@
+@@ -5299,6 +5299,8 @@
+   "e2927f34730718d0": "中断をリクエストしました",
+   "bd4f319919f61b8c": "実行が中断されました",
+   "499d4cb718be8538": "使用量の上限に達しました",
++  "c73eab90e8bc1c14": "使用量の上限のリセットを待っています。自動的に再開します。",
++  "0ed09d101a26c00a": "使用量の上限のリセットを待っています",
+   "257edec5a125ff6e": "プロバイダーのエラー",
+   "dd4c9171aa1932db": "コンテキストを引き継ぎました",
+   "93518930036bf744": "スレッドをフォークしました",
+@@ -10312,8 +10314,6 @@
    "3e43ba38dc317506": ["この会話を ", ["parentTitle"], " に統合"],
    "74a75caba8d196d3": "この会話を元の会話に統合",
    "70072b424c800470": ["サブエージェント ", ["threadTitle"], " を停止"],
@@ -16149,7 +16522,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "e9cc11706d0f04d4": "その他のスレッド操作",
    "e570baebc968676c": ["サイドチャット · ", ["runningSideChats"], " 件実行中"],
    "f3867dc4375508d8": "サイドチャット",
-@@ -10815,10 +10813,9 @@
+@@ -10815,10 +10815,9 @@
    "4a5b2fa42b4f00e5": "ブランチとプルリクエスト",
    "aa3c0b142e86e0b7": "変更",
    "89b47ad6c14843e3": "サーバー",
@@ -16161,7 +16534,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "be81ceabbb653b72": [["label"], " を編集中"],
    "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
    "d5e49858274cf431": [["label"], " を検索中"],
-@@ -15141,7 +15138,15 @@
+@@ -15141,7 +15140,15 @@
    "e05df18a60c4310e": "共有ポリシー",
    "1a242d5421628927": "購読した間隔が経過した後に、バックグラウンド作業を実行してよいかを制御します。",
    "77fdf9a4e5c0285d": "リモートブランチの状態をバックグラウンドで更新します。",
@@ -16178,7 +16551,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "ec045fc4902f8611": "プロバイダーの状態確認の間隔",
    "bae66b38e31db722": "プロバイダーの利用可否、バージョン、認証状態を更新します。モデルカタログの更新はプロバイダーの更新確認に従います。",
    "4105164e21ea3baf": "ホストの電源モニター",
-@@ -21406,14 +21411,11 @@
+@@ -21406,14 +21413,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " 件があなたの対応待ち"],
    "eea200a1bede92b3": [["count"], " 件が待機中"],
@@ -16193,7 +16566,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "df319c2f329d9589": "実行",
    "e9fa2a9e07bc739a": "専用のページで開く",
    "43940245d18474c4": "Web で開く",
-@@ -21481,46 +21483,6 @@
+@@ -21481,46 +21485,6 @@
      "に質問"
    ],
    "c98009be9a273b31": "実行を開く",
@@ -16240,7 +16613,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "a0853e7a9b995cd3": "判断に戻る",
    "1513a15edb785f58": "実行に戻る",
    "a9daa49a2cea608e": "質問に戻る",
-@@ -21534,11 +21496,7 @@
+@@ -21534,11 +21498,7 @@
    "80c048a9aa342fd6": "移動",
    "ad54b42fb39e5444": "操作項目間を移動",
    "88e1a60a5763ae49": "押す",
@@ -16252,7 +16625,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "e5f0a740f34abf81": "実行を開く",
    "b64bad46b0393fcc": "実行を読む",
    "8779da9f65deb1b4": "絞り込み",
-@@ -21614,8 +21572,6 @@
+@@ -21614,8 +21574,6 @@
    "394a8e237a31f40e": "まもなく自動で再試行",
    "00bca85ab38e38e2": "一時停止の理由",
    "8c4411e98c9b2ba2": [["step"], " で一時停止中"],
@@ -16261,7 +16634,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "004c41aff9c97873": "実行",
    "2996e0b92cb5a68f": [
      {
-@@ -21712,26 +21668,6 @@
+@@ -21712,26 +21670,6 @@
    ],
    "3d9761e81798fcd8": "再開",
    "8cebd63fc4c967d5": "失敗したステップだけが再実行されます。それより前に完了したものは保持されます。",
@@ -16288,7 +16661,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    "5b89593fcd070edf": "停止している可能性あり",
    "16f1a3f1b6ae2035": "このスレッドはもう存在しません。",
    "4963c6955bddfb92": "スレッドを読み込んでいます…",
-@@ -22356,7 +22292,13 @@
+@@ -22356,7 +22294,13 @@
    "aefb74928bd5de6a": "対応済みにする",
    "4412f47232ce48f8": "引き継ぐ",
    "079c938b15263152": [
@@ -16303,7 +16676,7 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
    ],
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "引き継ぐ",
-@@ -22382,5 +22324,145 @@
+@@ -22382,5 +22326,145 @@
    "020d18c320e5dd3f": "下へ移動",
    "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
    "4dfea773d58f15a8": ["入力: ", ["tokens"]],
@@ -16451,10 +16824,19 @@ index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..aaf504b65b6b21c22d3d06330736c4ce
 +  "7956bca9d8fcdc2c": "このスレッドの監視対象が多すぎるため、確認できません。"
  }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3cc8ea40b 100644
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..d39bf23bf8c44c0dbffb4f939b961fdcaacd0c6e 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -10170,8 +10170,6 @@
+@@ -5199,6 +5199,8 @@
+   "e2927f34730718d0": "중단 요청됨",
+   "bd4f319919f61b8c": "실행 중단됨",
+   "499d4cb718be8538": "사용량 한도에 도달함",
++  "c73eab90e8bc1c14": "사용량 한도 초기화 대기 중. 자동으로 재개됩니다.",
++  "0ed09d101a26c00a": "사용량 한도 초기화 대기 중",
+   "257edec5a125ff6e": "제공자 오류",
+   "dd4c9171aa1932db": "컨텍스트 넘겨줌",
+   "93518930036bf744": "스레드 포크됨",
+@@ -10170,8 +10172,6 @@
    "3e43ba38dc317506": ["이 대화를 ", ["parentTitle"], "(으)로 다시 병합"],
    "74a75caba8d196d3": "이 대화를 원본으로 다시 병합",
    "70072b424c800470": ["서브에이전트 ", ["threadTitle"], " 중지"],
@@ -16463,7 +16845,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "e9cc11706d0f04d4": "스레드 작업 더 보기",
    "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
    "f3867dc4375508d8": "사이드 채팅",
-@@ -10668,10 +10666,9 @@
+@@ -10668,10 +10668,9 @@
    "4a5b2fa42b4f00e5": "브랜치 및 풀 리퀘스트",
    "aa3c0b142e86e0b7": "변경 사항",
    "89b47ad6c14843e3": "서버",
@@ -16475,7 +16857,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "be81ceabbb653b72": [["label"], " 편집 중"],
    "42f51f3ddf0d05fa": ["웹에서 ", ["label"], " 검색 중"],
    "d5e49858274cf431": [["label"], " 검색 중"],
-@@ -15059,7 +15056,15 @@
+@@ -15059,7 +15058,15 @@
    "e05df18a60c4310e": "공유 정책",
    "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
    "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
@@ -16492,7 +16874,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "ec045fc4902f8611": "제공자 상태 확인 간격",
    "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
    "4105164e21ea3baf": "호스트 전원 모니터",
-@@ -21248,14 +21253,11 @@
+@@ -21248,14 +21255,11 @@
    ],
    "6e273cbecdaed47a": [["count"], "개가 응답 대기 중"],
    "eea200a1bede92b3": [["count"], "개 대기 중"],
@@ -16507,7 +16889,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "df319c2f329d9589": "실행",
    "e9fa2a9e07bc739a": "전용 페이지에서 열기",
    "43940245d18474c4": "웹에서 열기",
-@@ -21323,46 +21325,6 @@
+@@ -21323,46 +21327,6 @@
      "질문함"
    ],
    "c98009be9a273b31": "실행 열기",
@@ -16554,7 +16936,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "a0853e7a9b995cd3": "결정으로 돌아가기",
    "1513a15edb785f58": "실행으로 돌아가기",
    "a9daa49a2cea608e": "질문으로 돌아가기",
-@@ -21376,11 +21338,7 @@
+@@ -21376,11 +21340,7 @@
    "80c048a9aa342fd6": "이동",
    "ad54b42fb39e5444": "컨트롤 간 이동",
    "88e1a60a5763ae49": "누르기",
@@ -16566,7 +16948,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "e5f0a740f34abf81": "실행 열기",
    "b64bad46b0393fcc": "실행 읽기",
    "8779da9f65deb1b4": "필터",
-@@ -21456,8 +21414,6 @@
+@@ -21456,8 +21416,6 @@
    "394a8e237a31f40e": "곧 자동으로 다시 시도",
    "00bca85ab38e38e2": "일시 중지된 이유",
    "8c4411e98c9b2ba2": [["step"], "에서 일시 중지됨"],
@@ -16575,7 +16957,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "004c41aff9c97873": "실행",
    "2996e0b92cb5a68f": [
      {
-@@ -21556,27 +21512,6 @@
+@@ -21556,27 +21514,6 @@
    ],
    "3d9761e81798fcd8": "재개",
    "8cebd63fc4c967d5": "실패한 단계만 다시 실행되며, 그 전에 완료된 내용은 유지됩니다.",
@@ -16603,7 +16985,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    "5b89593fcd070edf": "멈췄을 수 있음",
    "16f1a3f1b6ae2035": "이 스레드는 더 이상 존재하지 않습니다.",
    "4963c6955bddfb92": "스레드를 불러오는 중…",
-@@ -22189,7 +22124,13 @@
+@@ -22189,7 +22126,13 @@
    "aefb74928bd5de6a": "정리",
    "4412f47232ce48f8": "넘기기",
    "079c938b15263152": [
@@ -16618,7 +17000,7 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
    ],
    "41c31c6ea26aba37": "분류",
    "cdba86ce40c29852": "전달",
-@@ -22215,5 +22156,145 @@
+@@ -22215,5 +22158,145 @@
    "020d18c320e5dd3f": "아래로 이동",
    "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
    "4dfea773d58f15a8": ["입력: ", ["tokens"]],
@@ -16766,10 +17148,19 @@ index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..632c982d2f54d9107f0f9d5abd2420c3
 +  "7956bca9d8fcdc2c": "이 스레드에 감시 항목이 너무 많아 이 항목을 확인할 수 없습니다."
  }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787e52a1cb7 100644
+index d925c500b54db170ae2bc4db10663bc756c8084e..9564821ee66314e14d64436d855278634e5ebea0 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -11806,8 +11806,6 @@
+@@ -6320,6 +6320,8 @@
+   "e2927f34730718d0": "Zażądano przerwania",
+   "bd4f319919f61b8c": "Uruchomienie przerwane",
+   "499d4cb718be8538": "Osiągnięto limit użycia",
++  "c73eab90e8bc1c14": "Oczekiwanie na odnowienie limitu użycia. Wznowi się automatycznie.",
++  "0ed09d101a26c00a": "Oczekiwanie na odnowienie limitu użycia",
+   "257edec5a125ff6e": "Błąd dostawcy",
+   "dd4c9171aa1932db": "Kontekst przekazany",
+   "93518930036bf744": "Wątek sforkowany",
+@@ -11806,8 +11808,6 @@
    "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
    "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
    "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
@@ -16778,7 +17169,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "e9cc11706d0f04d4": "Więcej akcji wątku",
    "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
    "f3867dc4375508d8": "Czaty boczne",
-@@ -12338,10 +12336,9 @@
+@@ -12338,10 +12338,9 @@
    "4a5b2fa42b4f00e5": "Gałąź i pull request",
    "aa3c0b142e86e0b7": "Zmiany",
    "89b47ad6c14843e3": "Serwery",
@@ -16790,7 +17181,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "be81ceabbb653b72": ["Edytowanie ", ["label"]],
    "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
    "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
-@@ -17295,7 +17292,12 @@
+@@ -17295,7 +17294,12 @@
      [
        "count",
        "plural",
@@ -16804,7 +17195,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
      ]
    ],
    "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
-@@ -24026,14 +24028,11 @@
+@@ -24026,14 +24030,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " czeka na ciebie"],
    "eea200a1bede92b3": [["count"], " oczekuje"],
@@ -16819,7 +17210,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "df319c2f329d9589": "Uruchomienie",
    "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
    "43940245d18474c4": "Otwórz w przeglądarce",
-@@ -24104,49 +24103,6 @@
+@@ -24104,49 +24105,6 @@
      }
    ],
    "c98009be9a273b31": "Otwórz uruchomienie",
@@ -16869,7 +17260,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "a0853e7a9b995cd3": "Wróć do decyzji",
    "1513a15edb785f58": "Wróć do uruchomienia",
    "a9daa49a2cea608e": "Wróć do pytania",
-@@ -24160,11 +24116,7 @@
+@@ -24160,11 +24118,7 @@
    "80c048a9aa342fd6": "przesuń",
    "ad54b42fb39e5444": "przechodź między kontrolkami",
    "88e1a60a5763ae49": "naciśnij",
@@ -16881,7 +17272,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "e5f0a740f34abf81": "otwórz uruchomienie",
    "b64bad46b0393fcc": "czytaj uruchomienie",
    "8779da9f65deb1b4": "filtruj",
-@@ -24242,8 +24194,6 @@
+@@ -24242,8 +24196,6 @@
    "394a8e237a31f40e": "zaraz spróbuje ponownie sam",
    "00bca85ab38e38e2": "Dlaczego się wstrzymało",
    "8c4411e98c9b2ba2": ["Wstrzymano na ", ["step"]],
@@ -16890,7 +17281,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "004c41aff9c97873": "Uruchomienia",
    "2996e0b92cb5a68f": [
      "Część ",
-@@ -24348,27 +24298,6 @@
+@@ -24348,27 +24300,6 @@
    ],
    "3d9761e81798fcd8": "Wznów",
    "8cebd63fc4c967d5": "Uruchamia się ponownie tylko nieudany krok; to, co zostało zakończone przed nim, jest zachowywane.",
@@ -16918,7 +17309,7 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
    "5b89593fcd070edf": "możliwe zawieszenie",
    "16f1a3f1b6ae2035": "Ten wątek już tam nie ma.",
    "4963c6955bddfb92": "Wczytywanie wątku…",
-@@ -25067,5 +24996,145 @@
+@@ -25067,5 +24998,145 @@
    "020d18c320e5dd3f": "Przenieś niżej",
    "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
    "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
@@ -17066,10 +17457,19 @@ index d925c500b54db170ae2bc4db10663bc756c8084e..a16c23589070b843e0f6ca44cf315787
 +  "7956bca9d8fcdc2c": "W tym wątku jest za dużo obserwacji, aby sprawdzić tę."
  }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8fb1d0bf8 100644
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..52fa25beb8419b69d48554b984e0c29747809e1f 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -10845,8 +10845,6 @@
+@@ -5617,6 +5617,8 @@
+   "e2927f34730718d0": "Interrupção solicitada",
+   "bd4f319919f61b8c": "Execução interrompida",
+   "499d4cb718be8538": "Limite de uso atingido",
++  "c73eab90e8bc1c14": "Aguardando a redefinição do limite de uso. Será retomado automaticamente.",
++  "0ed09d101a26c00a": "Aguardando a redefinição do limite de uso",
+   "257edec5a125ff6e": "Erro do provedor",
+   "dd4c9171aa1932db": "Contexto transferido",
+   "93518930036bf744": "Thread ramificada",
+@@ -10845,8 +10847,6 @@
    "3e43ba38dc317506": ["Mesclar esta conversa de volta em ", ["parentTitle"]],
    "74a75caba8d196d3": "Mesclar esta conversa de volta na origem",
    "70072b424c800470": ["Parar o subagente ", ["threadTitle"]],
@@ -17078,7 +17478,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "e9cc11706d0f04d4": "Mais ações da thread",
    "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
    "f3867dc4375508d8": "Chats paralelos",
-@@ -11355,10 +11353,9 @@
+@@ -11355,10 +11355,9 @@
    "4a5b2fa42b4f00e5": "Branch e pull request",
    "aa3c0b142e86e0b7": "Alterações",
    "89b47ad6c14843e3": "Servidores",
@@ -17090,7 +17490,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "be81ceabbb653b72": ["Editando ", ["label"]],
    "42f51f3ddf0d05fa": ["Pesquisando ", ["label"], " na web"],
    "d5e49858274cf431": ["Pesquisando ", ["label"]],
-@@ -15981,7 +15978,16 @@
+@@ -15981,7 +15980,16 @@
    "e05df18a60c4310e": "Política compartilhada",
    "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
    "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
@@ -17108,7 +17508,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "ec045fc4902f8611": "Intervalo de saúde dos provedores",
    "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
    "4105164e21ea3baf": "Monitor de energia do host",
-@@ -22401,14 +22407,11 @@
+@@ -22401,14 +22409,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " esperando por você"],
    "eea200a1bede92b3": [["count"], " aguardando"],
@@ -17123,7 +17523,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "df319c2f329d9589": "A execução",
    "e9fa2a9e07bc739a": "Abrir na própria página",
    "43940245d18474c4": "Abrir na web",
-@@ -22478,49 +22481,6 @@
+@@ -22478,49 +22483,6 @@
      }
    ],
    "c98009be9a273b31": "Abrir execução",
@@ -17173,7 +17573,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "a0853e7a9b995cd3": "Voltar para a decisão",
    "1513a15edb785f58": "Voltar para a execução",
    "a9daa49a2cea608e": "Voltar para a pergunta",
-@@ -22534,11 +22494,7 @@
+@@ -22534,11 +22496,7 @@
    "80c048a9aa342fd6": "mover",
    "ad54b42fb39e5444": "mover entre controles",
    "88e1a60a5763ae49": "pressionar",
@@ -17185,7 +17585,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "e5f0a740f34abf81": "abrir execução",
    "b64bad46b0393fcc": "ler a execução",
    "8779da9f65deb1b4": "filtrar",
-@@ -22616,8 +22572,6 @@
+@@ -22616,8 +22574,6 @@
    "394a8e237a31f40e": "prestes a tentar de novo sozinha",
    "00bca85ab38e38e2": "Por que pausou",
    "8c4411e98c9b2ba2": ["Pausada em ", ["step"]],
@@ -17194,7 +17594,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "004c41aff9c97873": "Execuções",
    "2996e0b92cb5a68f": [
      "Parte de ",
-@@ -22722,27 +22676,6 @@
+@@ -22722,27 +22678,6 @@
    ],
    "3d9761e81798fcd8": "Retomar",
    "8cebd63fc4c967d5": "Só a etapa que falhou é executada de novo; o que terminou antes dela é mantido.",
@@ -17222,7 +17622,7 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
    "5b89593fcd070edf": "pode estar travada",
    "16f1a3f1b6ae2035": "Esta thread não existe mais.",
    "4963c6955bddfb92": "Carregando a thread…",
-@@ -23429,5 +23362,148 @@
+@@ -23429,5 +23364,148 @@
    "020d18c320e5dd3f": "Mover para baixo",
    "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
    "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
@@ -17373,10 +17773,19 @@ index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..8c1d7ef6092d659cc624c511f02294d8
 +  "7956bca9d8fcdc2c": "Há muitos monitoramentos nesta conversa para verificar este."
  }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df673b19ac 100644
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..21d2db661713d77cabae57a13ecad260dd0136bf 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -11728,8 +11728,6 @@
+@@ -6248,6 +6248,8 @@
+   "e2927f34730718d0": "Запрошено прерывание",
+   "bd4f319919f61b8c": "Запуск прерван",
+   "499d4cb718be8538": "Достигнут лимит использования",
++  "c73eab90e8bc1c14": "Ожидание сброса лимита использования. Продолжится автоматически.",
++  "0ed09d101a26c00a": "Ожидание сброса лимита использования",
+   "257edec5a125ff6e": "Ошибка провайдера",
+   "dd4c9171aa1932db": "Контекст передан",
+   "93518930036bf744": "Тред ответвлён",
+@@ -11728,8 +11730,6 @@
    "3e43ba38dc317506": ["Влить эту беседу обратно в ", ["parentTitle"]],
    "74a75caba8d196d3": "Влить эту беседу обратно в исходную",
    "70072b424c800470": ["Остановить субагента ", ["threadTitle"]],
@@ -17385,7 +17794,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "e9cc11706d0f04d4": "Другие действия с тредом",
    "e570baebc968676c": ["Боковые чаты · выполняется: ", ["runningSideChats"]],
    "f3867dc4375508d8": "Боковые чаты",
-@@ -12264,10 +12262,9 @@
+@@ -12264,10 +12264,9 @@
    "4a5b2fa42b4f00e5": "Ветка и пул-реквест",
    "aa3c0b142e86e0b7": "Изменения",
    "89b47ad6c14843e3": "Серверы",
@@ -17397,7 +17806,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "be81ceabbb653b72": ["Редактирование ", ["label"]],
    "42f51f3ddf0d05fa": ["Поиск в интернете: ", ["label"]],
    "d5e49858274cf431": ["Поиск: ", ["label"]],
-@@ -17094,7 +17091,12 @@
+@@ -17094,7 +17093,12 @@
      [
        "count",
        "plural",
@@ -17411,7 +17820,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
      ]
    ],
    "ec045fc4902f8611": "Интервал проверки провайдеров",
-@@ -23856,14 +23858,11 @@
+@@ -23856,14 +23860,11 @@
    ],
    "6e273cbecdaed47a": ["Ждут вас: ", ["count"]],
    "eea200a1bede92b3": ["Ожидают: ", ["count"]],
@@ -17426,7 +17835,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "df319c2f329d9589": "Запуск",
    "e9fa2a9e07bc739a": "Открыть на отдельной странице",
    "43940245d18474c4": "Открыть в браузере",
-@@ -23934,50 +23933,6 @@
+@@ -23934,50 +23935,6 @@
      }
    ],
    "c98009be9a273b31": "Открыть запуск",
@@ -17477,7 +17886,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "a0853e7a9b995cd3": "Назад к решению",
    "1513a15edb785f58": "Назад к запуску",
    "a9daa49a2cea608e": "Назад к вопросу",
-@@ -23991,11 +23946,7 @@
+@@ -23991,11 +23948,7 @@
    "80c048a9aa342fd6": "перемещение",
    "ad54b42fb39e5444": "между элементами",
    "88e1a60a5763ae49": "нажать",
@@ -17489,7 +17898,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "e5f0a740f34abf81": "открыть запуск",
    "b64bad46b0393fcc": "читать запуск",
    "8779da9f65deb1b4": "фильтр",
-@@ -24078,8 +24029,6 @@
+@@ -24078,8 +24031,6 @@
    "394a8e237a31f40e": "вот-вот повторит попытку сам",
    "00bca85ab38e38e2": "Почему приостановлен",
    "8c4411e98c9b2ba2": ["Приостановлен на шаге ", ["step"]],
@@ -17498,7 +17907,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "004c41aff9c97873": "Запуски",
    "2996e0b92cb5a68f": [
      "В составе: ",
-@@ -24183,28 +24132,6 @@
+@@ -24183,28 +24134,6 @@
    ],
    "3d9761e81798fcd8": "Возобновить",
    "8cebd63fc4c967d5": "Заново выполняется только упавший шаг; всё, что завершилось до него, сохраняется.",
@@ -17527,7 +17936,7 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
    "5b89593fcd070edf": "возможно, завис",
    "16f1a3f1b6ae2035": "Этого треда больше нет.",
    "4963c6955bddfb92": "Загрузка треда…",
-@@ -24913,5 +24840,145 @@
+@@ -24913,5 +24842,145 @@
    "020d18c320e5dd3f": "Переместить вниз",
    "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
    "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
@@ -17675,10 +18084,19 @@ index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..ba3283aeada55cdf31f8358108ff72df
 +  "7956bca9d8fcdc2c": "В этой ветке слишком много подписок, чтобы проверить эту."
  }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d794574c987 100644
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..500428dda81c3d76b1bd736c9efe5d70f5da7dfc 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -10770,8 +10770,6 @@
+@@ -5582,6 +5582,8 @@
+   "e2927f34730718d0": "Avbrott begärt",
+   "bd4f319919f61b8c": "Körningen avbröts",
+   "499d4cb718be8538": "Användningsgränsen har nåtts",
++  "c73eab90e8bc1c14": "Väntar på att användningsgränsen återställs. Fortsätter automatiskt.",
++  "0ed09d101a26c00a": "Väntar på att användningsgränsen återställs",
+   "257edec5a125ff6e": "Leverantörsfel",
+   "dd4c9171aa1932db": "Kontext överlämnad",
+   "93518930036bf744": "Tråden forkades",
+@@ -10770,8 +10772,6 @@
    "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
    "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
    "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
@@ -17687,7 +18105,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "e9cc11706d0f04d4": "Fler trådåtgärder",
    "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
    "f3867dc4375508d8": "Sidochattar",
-@@ -11280,10 +11278,9 @@
+@@ -11280,10 +11280,9 @@
    "4a5b2fa42b4f00e5": "Gren och pull request",
    "aa3c0b142e86e0b7": "Ändringar",
    "89b47ad6c14843e3": "Servrar",
@@ -17699,7 +18117,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "be81ceabbb653b72": ["Redigerar ", ["label"]],
    "42f51f3ddf0d05fa": ["Söker på webben efter ", ["label"]],
    "d5e49858274cf431": ["Söker efter ", ["label"]],
-@@ -15867,7 +15864,16 @@
+@@ -15867,7 +15866,16 @@
    "e05df18a60c4310e": "Delad policy",
    "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
    "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
@@ -17717,7 +18135,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "ec045fc4902f8611": "Intervall för leverantörshälsa",
    "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
    "4105164e21ea3baf": "Strömövervakning av värd",
-@@ -22236,14 +22242,11 @@
+@@ -22236,14 +22244,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " väntar på dig"],
    "eea200a1bede92b3": [["count"], " väntar"],
@@ -17732,7 +18150,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "df319c2f329d9589": "Körningen",
    "e9fa2a9e07bc739a": "Öppna på en egen sida",
    "43940245d18474c4": "Öppna på webben",
-@@ -22312,49 +22315,6 @@
+@@ -22312,49 +22317,6 @@
      }
    ],
    "c98009be9a273b31": "Öppna körning",
@@ -17782,7 +18200,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "a0853e7a9b995cd3": "Tillbaka till beslutet",
    "1513a15edb785f58": "Tillbaka till körningen",
    "a9daa49a2cea608e": "Tillbaka till frågan",
-@@ -22368,11 +22328,7 @@
+@@ -22368,11 +22330,7 @@
    "80c048a9aa342fd6": "flytta",
    "ad54b42fb39e5444": "flytta mellan kontroller",
    "88e1a60a5763ae49": "tryck",
@@ -17794,7 +18212,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "e5f0a740f34abf81": "öppna körning",
    "b64bad46b0393fcc": "läs körningen",
    "8779da9f65deb1b4": "filtrera",
-@@ -22450,8 +22406,6 @@
+@@ -22450,8 +22408,6 @@
    "394a8e237a31f40e": "försöker strax igen själv",
    "00bca85ab38e38e2": "Varför den pausades",
    "8c4411e98c9b2ba2": ["Pausad vid ", ["step"]],
@@ -17803,7 +18221,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "004c41aff9c97873": "Körningar",
    "2996e0b92cb5a68f": [
      "Del av ",
-@@ -22556,27 +22510,6 @@
+@@ -22556,27 +22512,6 @@
    ],
    "3d9761e81798fcd8": "Återuppta",
    "8cebd63fc4c967d5": "Bara det misslyckade steget körs igen; det som blev klart före det behålls.",
@@ -17831,7 +18249,7 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
    "5b89593fcd070edf": "kan ha fastnat",
    "16f1a3f1b6ae2035": "Den här tråden finns inte längre.",
    "4963c6955bddfb92": "Läser in tråden…",
-@@ -23262,5 +23195,148 @@
+@@ -23262,5 +23197,148 @@
    "020d18c320e5dd3f": "Flytta ned",
    "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
    "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
@@ -17982,10 +18400,19 @@ index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..143e5a62870278dc14314d22d4fd6d79
 +  "7956bca9d8fcdc2c": "Tråden har för många bevakningar för att kontrollera denna."
  }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154ef8ee0038 100644
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..400c085c3a4b9beac8f4fc5b15c63ec7ebc6e70b 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -9958,8 +9958,6 @@
+@@ -5073,6 +5073,8 @@
+   "e2927f34730718d0": "已请求中断",
+   "bd4f319919f61b8c": "运行已中断",
+   "499d4cb718be8538": "已达到用量上限",
++  "c73eab90e8bc1c14": "正在等待用量上限重置。将自动继续。",
++  "0ed09d101a26c00a": "正在等待用量上限重置",
+   "257edec5a125ff6e": "提供方错误",
+   "dd4c9171aa1932db": "上下文已移交",
+   "93518930036bf744": "会话已分叉",
+@@ -9958,8 +9960,6 @@
    "3e43ba38dc317506": ["将此对话合并回 ", ["parentTitle"]],
    "74a75caba8d196d3": "把这段对话合并回原对话",
    "70072b424c800470": ["停止子智能体 ", ["threadTitle"]],
@@ -17994,7 +18421,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "e9cc11706d0f04d4": "更多会话操作",
    "e570baebc968676c": ["侧聊 · ", ["runningSideChats"], " 个运行中"],
    "f3867dc4375508d8": "侧聊",
-@@ -10449,10 +10447,9 @@
+@@ -10449,10 +10449,9 @@
    "4a5b2fa42b4f00e5": "分支与 PR",
    "aa3c0b142e86e0b7": "更改",
    "89b47ad6c14843e3": "服务器",
@@ -18006,7 +18433,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "be81ceabbb653b72": ["正在编辑 ", ["label"]],
    "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
    "d5e49858274cf431": ["正在搜索 ", ["label"]],
-@@ -14786,7 +14783,15 @@
+@@ -14786,7 +14785,15 @@
    "e05df18a60c4310e": "共享策略",
    "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
    "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
@@ -18023,7 +18450,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "ec045fc4902f8611": "提供方状态检查间隔",
    "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
    "4105164e21ea3baf": "主机电源监测",
-@@ -20872,14 +20877,11 @@
+@@ -20872,14 +20879,11 @@
    ],
    "6e273cbecdaed47a": [["count"], " 个等待你处理"],
    "eea200a1bede92b3": [["count"], " 个等待中"],
@@ -18038,7 +18465,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "df319c2f329d9589": "运行",
    "e9fa2a9e07bc739a": "在单独的页面打开",
    "43940245d18474c4": "在网页中打开",
-@@ -20947,49 +20949,6 @@
+@@ -20947,49 +20951,6 @@
      "提问"
    ],
    "c98009be9a273b31": "打开运行",
@@ -18088,7 +18515,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "a0853e7a9b995cd3": "返回决策",
    "1513a15edb785f58": "返回运行",
    "a9daa49a2cea608e": "返回问题",
-@@ -21003,11 +20962,7 @@
+@@ -21003,11 +20964,7 @@
    "80c048a9aa342fd6": "移动",
    "ad54b42fb39e5444": "在控件间移动",
    "88e1a60a5763ae49": "按下",
@@ -18100,7 +18527,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "e5f0a740f34abf81": "打开运行",
    "b64bad46b0393fcc": "阅读运行",
    "8779da9f65deb1b4": "筛选",
-@@ -21080,8 +21035,6 @@
+@@ -21080,8 +21037,6 @@
    "394a8e237a31f40e": "即将自动重试",
    "00bca85ab38e38e2": "暂停原因",
    "8c4411e98c9b2ba2": ["暂停于 ", ["step"]],
@@ -18109,7 +18536,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "004c41aff9c97873": "运行",
    "2996e0b92cb5a68f": [
      "属于 ",
-@@ -21178,26 +21131,6 @@
+@@ -21178,26 +21133,6 @@
    ],
    "3d9761e81798fcd8": "继续",
    "8cebd63fc4c967d5": "只会重新运行失败的步骤；此前已完成的内容会保留。",
@@ -18136,7 +18563,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "5b89593fcd070edf": "可能已停滞",
    "16f1a3f1b6ae2035": "此会话已不存在。",
    "4963c6955bddfb92": "正在加载会话…",
-@@ -21813,7 +21746,15 @@
+@@ -21813,7 +21748,15 @@
    "1d0c0c1419decff5": "置顶",
    "aefb74928bd5de6a": "搞定",
    "4412f47232ce48f8": "移交",
@@ -18153,7 +18580,7 @@ index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d0f97f3512815bf03a6a31d5525d154e
    "41c31c6ea26aba37": "整理",
    "cdba86ce40c29852": "交接",
    "1957ad8996a70911": [
-@@ -21838,5 +21779,141 @@
+@@ -21838,5 +21781,141 @@
    "020d18c320e5dd3f": "下移",
    "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
    "4dfea773d58f15a8": ["输入：", ["tokens"]],
