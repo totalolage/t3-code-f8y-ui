@@ -4,7 +4,7 @@ personal.patch
 {
   "schema_version": "authorship/3.0.0",
   "git_ai_version": "1.7.8",
-  "base_commit_sha": "daa84670579b3724eba59b6d6af49d27a89347af",
+  "base_commit_sha": "4ea430b80abe75d17808f1c69915ca96f6c35bd9",
   "prompts": {},
   "sessions": {
     "s_0738d161fb743a": {
