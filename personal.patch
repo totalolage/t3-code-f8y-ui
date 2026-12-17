@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49e0060c7c 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..1f21fd7e69983d789d18e6cb9743452bcd581fa6 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,7 +411,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,606 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,713 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -515,6 +515,18 @@ index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49
 +      expect(row(id)!.textContent).not.toContain("Waiting for usage limit reset");
 +    }
 +
++    await expect
++      .element(screen.getByRole("button", { name: /^Waits, Waiting for usage limit reset,/ }))
++      .toBeInTheDocument();
++    await expect
++      .element(
++        screen.getByRole("button", {
++          name: /^Resumes, Waiting for usage limit reset\. Resumes automatically\.,/,
++        }),
++      )
++      .toBeInTheDocument();
++    expect(screen.getByRole("button", { name: /^Ordinary, .*usage limit/ }).query()).toBeNull();
++
 +    await userEvent.hover(row("Waits")!);
 +    await expect
 +      .poll(() =>
@@ -524,6 +536,101 @@ index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49
 +          .some((line) => !row("Waits")!.contains(line) && line.checkVisibility()),
 +      )
 +      .toBe(true);
++  });
++});
++
++describe("sidebar usage limit snooze group", () => {
++  it("marks a snoozed group whose members all wait for a usage limit reset", async () => {
++    using stack = new DisposableStack();
++    for (const key of ["t3code:sidebar:collapsed-groups", "t3code:sidebar:snoozed-expanded"]) {
++      const previous = window.localStorage.getItem(key);
++      stack.defer(() =>
++        previous === null
++          ? window.localStorage.removeItem(key)
++          : window.localStorage.setItem(key, previous),
++      );
++    }
++    window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
++    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
++
++    const proj = project("t3code");
++    const resetAt = "2099-06-01T08:00:00.000Z";
++    const runId = RunId.make("limited-run");
++    const thread = (id: string, group: { id: string; name: string }, limited: boolean) =>
++      makeThreadFixture({
++        environmentId: proj.environmentId,
++        id: ThreadId.make(id),
++        projectId: proj.id,
++        title: id,
++        group,
++        latestRun: { runId } as EnvironmentThreadShell["latestRun"],
++        runtime: limited
++          ? {
++              status: "failed",
++              providerName: "Codex",
++              providerInstanceId: ProviderInstanceId.make("codex"),
++              activeRunId: null,
++              lastError: "Usage limit reached",
++              lastErrorClass: "usage_limit",
++              usageLimitResetAt: resetAt,
++              updatedAt: "2026-01-01T00:00:00.000Z",
++            }
++          : null,
++        limitRecovery: limited ? { runId, resetAt, autoResume: true, snooze: true } : null,
++        snoozedAt: "2026-01-01T00:00:00.000Z",
++        snoozedUntil: resetAt,
++      });
++    const limitedGroup = { id: "limited-group", name: "Limited Group" };
++    const plainGroup = { id: "plain-group", name: "Plain Group" };
++
++    vi.mocked(useProjects).mockReturnValue([proj]);
++    vi.mocked(useQuietThreadShells).mockReturnValue([
++      thread("limited-1", limitedGroup, true),
++      thread("limited-2", limitedGroup, true),
++      thread("plain-1", plainGroup, false),
++      thread("plain-2", plainGroup, false),
++    ]);
++    vi.mocked(useServerConfigs).mockReturnValue(
++      new Map([
++        [proj.environmentId, { environment: { environmentId: proj.environmentId } } as never],
++      ]),
++    );
++    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
++    vi.mocked(useHandleNewThread).mockReturnValue({
++      activeDraftThread: null,
++      activeThread: null,
++      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
++      defaultProjectFallbackReady: true,
++      handleNewThread: vi.fn().mockResolvedValue(null),
++      routeDraftId: null,
++      routeThreadRef: null,
++    });
++
++    await using screen = await render(
++      <SidebarProvider>
++        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
++          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++        </div>
++      </SidebarProvider>,
++    );
++
++    const heading = (groupId: string) =>
++      screen.container.querySelector<HTMLButtonElement>(
++        `button[data-sidebar-row="group:snoozed:${groupId}"]`,
++      );
++    await expect.poll(() => heading("plain-group")).not.toBeNull();
++    const icons = (groupId: string) =>
++      ["gauge", "clock"].filter((name) => heading(groupId)!.querySelector(`svg.lucide-${name}`));
++    expect(icons("limited-group")).toEqual(["gauge"]);
++    await expect
++      .element(
++        screen.getByRole("button", {
++          name: /Limited Group.*Waiting for usage limit reset\. Resumes automatically\./,
++        }),
++      )
++      .toBeInTheDocument();
++    expect(icons("plain-group")).toEqual(["clock"]);
++    expect(heading("plain-group")!.textContent).not.toContain("Waiting for usage limit reset");
 +  });
 +});
 +
@@ -1019,18 +1126,19 @@ index 25f498b9c087a6705df0b114a0724797d872387d..76120ec0eb91b504fb6240942c60fa49
 +  await expect.element(page.getByText("Loading", { exact: true })).toBeVisible();
 +});
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
-index 9b98c032b9823d238f39910fd094473789cffd27..92244d2beca3b3524a20df05590e6a8be268c024 100644
+index 9b98c032b9823d238f39910fd094473789cffd27..dcf9c1bb5ed7299184defef568494364b15dcbc4 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
 +++ b/apps/web/src/components/Sidebar.logic.test.ts
-@@ -27,6 +27,7 @@ import {
+@@ -27,6 +27,8 @@ import {
    resolveSidebarReorderableThreadKeys,
    sortPinnedThreadsForSidebar,
    shouldNavigateAfterThreadPark,
 +  limitResetAutoResume,
++  groupLimitResetAutoResume,
    type SidebarListItem,
    type SidebarListMarker,
    type SidebarSection,
-@@ -49,6 +50,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
+@@ -49,6 +51,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@
  
  import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
  import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
@@ -1038,7 +1146,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..92244d2beca3b3524a20df05590e6a8b
  import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
  
  const localEnvironmentId = EnvironmentId.make("environment-local");
-@@ -249,6 +251,52 @@ describe("resolveThreadStatusPill", () => {
+@@ -249,6 +252,52 @@ describe("resolveThreadStatusPill", () => {
    });
  });
  
@@ -1091,7 +1199,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..92244d2beca3b3524a20df05590e6a8b
  function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
-@@ -454,6 +502,58 @@ describe("navigation after parking a thread", () => {
+@@ -454,6 +503,66 @@ describe("navigation after parking a thread", () => {
    );
  });
  
@@ -1145,13 +1253,21 @@ index 9b98c032b9823d238f39910fd094473789cffd27..92244d2beca3b3524a20df05590e6a8b
 +      }),
 +    ).toBeNull();
 +  });
++
++  it("marks a group only when every member waits for a reset", () => {
++    const manual = limited({ limitRecovery: { runId, resetAt, autoResume: false, snooze: true } });
++    expect(groupLimitResetAutoResume([limited(), limited()])).toBe(true);
++    expect(groupLimitResetAutoResume([limited(), manual])).toBe(false);
++    expect(groupLimitResetAutoResume([limited(), limited({ limitRecovery: null })])).toBeNull();
++    expect(groupLimitResetAutoResume([])).toBeNull();
++  });
 +});
 +
  describe("unseen completion with background work", () => {
    it.each([
      {
 diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index 53b0697d65047101a803ffcdf9b4984e85b30818..671d7f9780c19a5ee76606b3c6cb108fa0941849 100644
+index 53b0697d65047101a803ffcdf9b4984e85b30818..52c49bd8f41f47c0155678c2e78443adef099d54 100644
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
 @@ -5,6 +5,7 @@ import {
@@ -1162,7 +1278,16 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..671d7f9780c19a5ee76606b3c6cb108f
  import {
    filterVisibleThreadListThreads,
    type ThreadListSection,
-@@ -81,6 +82,27 @@ export function shouldNavigateAfterThreadPark(input: {
+@@ -17,7 +18,7 @@ import {
+ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+ import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+ import * as React from "react";
+-import { msg } from "gt-react";
++import { msg, useGT } from "gt-react";
+ import { m, type MessageResolver } from "../i18n/messages";
+ import {
+   isAtomCommandInterrupted,
+@@ -81,6 +82,42 @@ export function shouldNavigateAfterThreadPark(input: {
    );
  }
  
@@ -1185,6 +1310,21 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..671d7f9780c19a5ee76606b3c6cb108f
 +    })
 +    ? recovery.autoResume
 +    : null;
++}
++
++/** A snoozed group's members all wait for usage limit resets: whether they all resume then. */
++export function groupLimitResetAutoResume(
++  members: ReadonlyArray<Parameters<typeof limitResetAutoResume>[0]>,
++): boolean | null {
++  const each = members.map(limitResetAutoResume);
++  return each.length > 0 && each.every((value) => value !== null) ? each.every(Boolean) : null;
++}
++
++export function useLimitResetLabel(autoResume: boolean): string {
++  const gt = useGT();
++  return autoResume
++    ? gt`Waiting for usage limit reset. Resumes automatically.`
++    : gt`Waiting for usage limit reset`;
 +}
 +
  export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
@@ -7520,8 +7660,56 @@ index 0000000000000000000000000000000000000000..632c99a056d9fe7f8a39d969e1dda3f8
 +    />
 +  );
 +}
+diff --git a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
+index 2e6b6582fb8c1a201f2dad3e2c6b48ed3d947b35..ffac22cd566d74229085cf372a886c7a606db62d 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadGroup.tsx
+@@ -23,6 +23,7 @@ import {
+   ClockIcon,
+   ChevronDownIcon,
+   CircleCheckIcon,
++  GaugeIcon,
+   EllipsisIcon,
+   PencilIcon,
+   PinIcon,
+@@ -35,9 +36,11 @@ import { cn } from "~/lib/utils";
+ import { textDirection } from "~/textDirection";
+ import {
+   animateSidebarLayoutChanges,
++  groupLimitResetAutoResume,
+   resolveSidebarFolderDot,
+   type SidebarSection,
+   type ThreadGroupDestination,
++  useLimitResetLabel,
+ } from "../Sidebar.logic";
+ import {
+   SIDEBAR_GROUP_DRAG_OFFSET,
+@@ -222,6 +225,8 @@ export function SidebarThreadGroup(props: {
+   const sharedWake = props.outline.sharedWakeAt
+     ? snoozeWakeLabel(props.outline.sharedWakeAt, { now: props.snoozeNow }, m)
+     : null;
++  const limitResetAutoResume = sharedWake ? groupLimitResetAutoResume(members) : null;
++  const limitResetLabel = useLimitResetLabel(limitResetAutoResume === true);
+   const dot = collapsed ? resolveSidebarFolderDot(members) : null;
+   const pullRequestCount = members.filter(hasVisiblePullRequest).length;
+   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
+@@ -313,7 +318,13 @@ export function SidebarThreadGroup(props: {
+             )}
+           />
+         ) : null}
+-        {sharedWake ? (
++        {sharedWake && limitResetAutoResume !== null ? (
++          <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-warning-foreground">
++            <GaugeIcon aria-hidden className="size-3" />
++            <span className="sr-only">{limitResetLabel}</span>
++            {sharedWake}
++          </span>
++        ) : sharedWake ? (
+           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
+             <ClockIcon className="size-3" />
+             {sharedWake}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538350de9fa 100644
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276ea18ba77 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,5 @@
@@ -7560,23 +7748,23 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  import { textDirection } from "~/textDirection";
  import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import {
-@@ -194,6 +203,34 @@ function PendingSyncLabel() {
+@@ -115,6 +124,7 @@ import {
+   withoutRemovedCheckout,
+   useSidebarRowSubscriptionLease,
+   setFileDragActive,
++  useLimitResetLabel,
+ } from "../Sidebar.logic";
+ import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
+ import {
+@@ -194,6 +204,26 @@ function PendingSyncLabel() {
    );
  }
  
-+function useLimitResetLabel(autoResume: boolean) {
-+  const gt = useGT();
-+  return autoResume
-+    ? gt`Waiting for usage limit reset. Resumes automatically.`
-+    : gt`Waiting for usage limit reset`;
-+}
-+
-+function LimitResetWakeLabel(props: { autoResume: boolean; wakeLabel: string }) {
-+  const label = useLimitResetLabel(props.autoResume);
++function LimitResetWakeLabel(props: { label: string; wakeLabel: string }) {
 +  return (
 +    <span className="inline-flex items-center gap-1 text-xs text-warning-foreground tabular-nums">
 +      <GaugeIcon aria-hidden className="size-3" />
-+      <span className="sr-only">{label}</span>
++      <span className="sr-only">{props.label}</span>
 +      {props.wakeLabel}
 +    </span>
 +  );
@@ -7595,7 +7783,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  // Subscribes to the minute tick itself, so only the label re-renders each
  // minute. The minute is passed as the clock so it is the formatter's input.
  function RelativeTimeLabel(props: { timestamp: string | null }) {
-@@ -318,6 +355,7 @@ function SidebarThreadTooltip({
+@@ -318,6 +348,7 @@ function SidebarThreadTooltip({
    branchMismatch,
    terminalStatus,
    terminalProcessCount,
@@ -7603,7 +7791,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  }: {
    thread: SidebarThreadSummary;
    project: ProjectFaviconProject | null;
-@@ -336,6 +374,7 @@ function SidebarThreadTooltip({
+@@ -336,6 +367,7 @@ function SidebarThreadTooltip({
    } | null;
    terminalStatus: TerminalStatusIndicator | null;
    terminalProcessCount: number;
@@ -7611,7 +7799,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  }) {
    const driverKind = providerEntry?.driverKind ?? null;
    const worktreePath = thread.worktreePath?.trim();
-@@ -451,7 +490,9 @@ function SidebarThreadTooltip({
+@@ -451,7 +483,9 @@ function SidebarThreadTooltip({
              </div>
            </div>
          ) : null}
@@ -7622,7 +7810,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
            <div
              className={cn(
                "flex min-w-0 items-center gap-2",
-@@ -546,23 +587,6 @@ type SortableThreadRowBag = Pick<
+@@ -546,23 +580,6 @@ type SortableThreadRowBag = Pick<
  export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
  export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
  
@@ -7646,7 +7834,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  // useSortable memoizes on its `disabled` object, so a fresh one per render
  // re-renders every row and marker on each sidebar update.
  /**
-@@ -608,6 +632,10 @@ export function SortableThreadRow(
+@@ -608,6 +625,10 @@ export function SortableThreadRow(
      transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
      isDragging: isDragging && !contextDrag,
    };
@@ -7657,7 +7845,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
    // The sidebar arranges rows from quiet shells, which hold still while a
    // thread streams; reading the live shell here re-renders only this row.
    const liveThread = useThreadShell(
-@@ -621,7 +649,7 @@ export function SortableThreadRow(
+@@ -621,7 +642,7 @@ export function SortableThreadRow(
          ? asLaunchingThread(liveThread)
          : liveThread;
    // Keyed by variant so a card/slim switch remounts the row.
@@ -7666,7 +7854,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
  }
  export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
  const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
-@@ -674,7 +702,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
+@@ -674,7 +695,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
    return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
  }
  
@@ -7684,7 +7872,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
    thread: SidebarThreadSummary;
    // "folder" is a one-line row inside a boring sidebar project folder;
    // "folder-multiline" adds the card's top and bottom line items under it.
-@@ -703,6 +741,8 @@ type SidebarThreadRowProps = {
+@@ -703,6 +734,8 @@ type SidebarThreadRowProps = {
    dragOverPinned: boolean;
    sweepAction: SidebarSweepAction | null;
    snoozeWakeLabelText: string | null;
@@ -7693,7 +7881,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
    wokeAt: string | null;
    isActive: boolean;
    // Set on the active row only; scrolls it into view when a reveal is owed.
-@@ -926,13 +966,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -926,13 +959,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      wokeAtDate !== null &&
      (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
      thread.settledOverride !== "settled";
@@ -7716,11 +7904,12 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
    const runStatus =
      status === "preparing" || status === "working"
        ? {
-@@ -994,8 +1036,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -994,8 +1029,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                            className: "text-success-foreground",
                          }
                        : null;
 +  const workflowLabel = useWorkflowBadgeLabel(props.workflowBadge);
++  const limitResetLabel = useLimitResetLabel(props.limitResetAutoResume === true);
    const topStatus =
 -    status === "connecting" || status === "reconnecting" || status === "offline"
 +    props.workflowPreview?.status ??
@@ -7728,7 +7917,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
        ? {
            label:
              status === "connecting"
-@@ -1006,7 +1050,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1006,7 +1044,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            icon: "connection" as const,
            className: "text-muted-foreground",
          }
@@ -7739,7 +7928,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
    const isWokeStatus = topStatus?.icon === "woke";
  
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
-@@ -1046,6 +1092,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1046,6 +1086,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        branchMismatch={branchMismatch}
        terminalStatus={terminalStatus}
        terminalProcessCount={terminalProcessCount}
@@ -7747,7 +7936,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
      />
    );
  
-@@ -1065,11 +1112,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1065,11 +1106,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      event.preventDefault();
      onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
    };
@@ -7761,7 +7950,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
      ) {
        event.preventDefault();
-@@ -1078,12 +1126,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1078,12 +1120,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      }
      if (event.key !== "Enter" && event.key !== " ") return;
      event.preventDefault();
@@ -7777,7 +7966,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
        event.metaKey ||
        event.ctrlKey ||
        event.shiftKey ||
-@@ -1177,7 +1227,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1177,7 +1221,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    };
  
    const rowSurfaceClassName = cn(
@@ -7785,7 +7974,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
      variantAction === "unsettle" &&
        !props.isActive &&
        "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-@@ -1189,7 +1238,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1189,7 +1232,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            ? cn(draftSurfaceClassName, "text-sidebar-foreground")
            : shouldRecede
              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
@@ -7794,7 +7983,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
      shouldRecede &&
        (status === "preparing" || status === "working") &&
        "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-@@ -1232,9 +1281,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1232,9 +1275,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
@@ -7805,12 +7994,20 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
 -    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
 +    title: displayTitle,
 +    statusLabel:
-+      [workflowStatus, pendingSync ? gt`Pending` : topStatus?.label].filter(Boolean).join(", ") ||
-+      null,
++      [
++        workflowStatus,
++        pendingSync
++          ? gt`Pending`
++          : props.limitResetAutoResume != null
++            ? limitResetLabel
++            : topStatus?.label,
++      ]
++        .filter(Boolean)
++        .join(", ") || null,
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1295,11 +1348,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1295,11 +1350,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                        : "text-secondary-label/70",
                ),
        )}
@@ -7825,7 +8022,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
        ) : null}
      </span>
    );
-@@ -1543,7 +1596,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1543,7 +1598,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              BackgroundThreadAnnouncer and the open thread's
              timeline speak status changes instead. */}
          {topStatus.label}
@@ -7834,7 +8031,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
            <span aria-hidden>
              <WorkingDuration
                environmentId={thread.environmentId}
-@@ -1818,10 +1871,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1818,10 +1873,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -7846,7 +8043,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -1873,6 +1924,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1873,6 +1926,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline ? projectFavicon : null}
@@ -7854,7 +8051,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
              {draftIndicator}
              {title}
              {outline ? (
-@@ -1921,6 +1973,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1921,6 +1975,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      <span className="text-xs">
                        <PendingSyncLabel />
                      </span>
@@ -7862,13 +8059,13 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
 +                    props.snoozeWakeLabelText !== null &&
 +                    props.limitResetAutoResume != null ? (
 +                    <LimitResetWakeLabel
-+                      autoResume={props.limitResetAutoResume}
++                      label={limitResetLabel}
 +                      wakeLabel={props.snoozeWakeLabelText}
 +                    />
                    ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                        {/* The clock tells a wake time from an age at a glance. */}
-@@ -2069,7 +2128,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2069,7 +2130,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -7877,7 +8074,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2077,20 +2136,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2077,20 +2138,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -7902,7 +8099,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2108,15 +2166,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2108,15 +2168,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -7919,7 +8116,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2131,6 +2181,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2131,6 +2183,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -7927,7 +8124,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dc7d431cd4491d81f0838877ff740538
                {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2254,9 +2305,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2254,9 +2307,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
