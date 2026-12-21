@@ -2,7 +2,9 @@
 
 My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
 
-This implementation pins Living Front-end in `frontend.lock` and applies `personal.patch` on top. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
+This implementation pins Living Front-end in `frontend.lock` and applies `compat.patch` followed by `personal.patch`. The first patch brings overlapping T3 changes into the stable base and adds the shared workflow decision component. Keep that component in the first patch so the commit still contributes changes when replayed on a newer release that already has the upstream edits. The second patch integrates the F8Y customizations. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
+
+The capture and publish commands require a single local patch, and `dev` stops before pulling over unpublished source edits when `main` advances. For this repository, edit the reconstructed stable source and regenerate each patch from its own commit with `git diff --no-ext-diff --no-renames --binary --full-index HEAD~ HEAD` at that commit. A child with a single local patch can still use both commands.
 
 This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
