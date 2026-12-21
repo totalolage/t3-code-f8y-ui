@@ -3088,10 +3088,10 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
              bottom={4}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f1965d19097f166179fa634162365c9695fb13b6
+index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc04ff34c1
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,540 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId, type WorkflowRunDetail } from "@t3tools/contracts";
 +import { AsyncResult } from "effect/reactivity";
@@ -3538,6 +3538,18 @@ index 0000000000000000000000000000000000000000..f1965d19097f166179fa634162365c96
 +          at,
 +        },
 +      },
++      {
++        ...report.step,
++        name: "note/subscriber",
++        result: {
++          schema: "t3wf/note",
++          v: 1,
++          owner: "subscriber",
++          text: "Subscriber only",
++          level: "info",
++          at,
++        },
++      },
 +      report.step,
 +    ],
 +    references: [],
@@ -3579,6 +3591,7 @@ index 0000000000000000000000000000000000000000..f1965d19097f166179fa634162365c96
 +    expect(screen.getByText("Exact report body").element().tagName).toBe("STRONG");
 +    const summary = screen.getByText("Report title", { exact: true }).elements()[0]!;
 +    expect(summary.closest("details")?.open).toBe(true);
++    expect(screen.getByText("Subscriber only").elements()).toHaveLength(0);
 +    expect(
 +      screen.getByText("Other report", { exact: true }).elements()[0]?.closest("details")?.open,
 +    ).toBe(false);
@@ -3621,10 +3634,10 @@ index 0000000000000000000000000000000000000000..f1965d19097f166179fa634162365c96
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..20ed72dda8bd0c625e3c0bdf5bcbd5d1ad14b272
+index 0000000000000000000000000000000000000000..c06a20b05ffb8605c2b1c59fb19f3f90c16cff8c
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,250 @@
 +import { useThreadWorkflowReport } from "../workflows/useOpenWorkflowReport";
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
@@ -3743,6 +3756,7 @@ index 0000000000000000000000000000000000000000..20ed72dda8bd0c625e3c0bdf5bcbd5d1
 +    <ThreadDetailsSection headingId={heading} title={gt`Workflow`} separated={false}>
 +      {selection && !targetInRows && (
 +        <ThreadStepTimeline
++          reportThread={threadRef}
 +          className={workflowClass}
 +          key={JSON.stringify([selection.report.environmentId, selection.report.run.runId])}
 +          environmentId={selection.report.environmentId}
@@ -3777,6 +3791,7 @@ index 0000000000000000000000000000000000000000..20ed72dda8bd0c625e3c0bdf5bcbd5d1
 +        missing &&
 +        !(origin.environmentId === target?.environmentId && origin.runId === target.run.runId) && (
 +          <ThreadStepTimeline
++            reportThread={threadRef}
 +            className={workflowClass}
 +            key={JSON.stringify([origin.environmentId, origin.runId])}
 +            environmentId={origin.environmentId}
@@ -3817,6 +3832,7 @@ index 0000000000000000000000000000000000000000..20ed72dda8bd0c625e3c0bdf5bcbd5d1
 +            );
 +          return (
 +            <ThreadStepTimeline
++              reportThread={threadRef}
 +              key={key}
 +              className={workflowClass}
 +              hideIfEmpty={hideIfEmpty === true}
@@ -5904,11 +5920,11 @@ index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2f
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..9b26785cc71fde18ea324ba3e7b4189ea78258ff
+index 0000000000000000000000000000000000000000..edfd8d4e441fcdf8038ca267630408a90be898da
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,234 @@
-+import type { EnvironmentId, WorkflowRunProgress } from "@t3tools/contracts";
+@@ -0,0 +1,247 @@
++import type { EnvironmentId, ScopedThreadRef, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
 +import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 +import { CheckIcon, XIcon, CircleDotIcon, Clock3Icon } from "lucide-react";
@@ -5926,6 +5942,7 @@ index 0000000000000000000000000000000000000000..9b26785cc71fde18ea324ba3e7b4189e
 +type TimelineStep = Milestone & { report?: WorkflowReport };
 +
 +export function ThreadStepTimeline({
++  reportThread,
 +  environmentId,
 +  runId,
 +  labels,
@@ -5939,6 +5956,7 @@ index 0000000000000000000000000000000000000000..9b26785cc71fde18ea324ba3e7b4189e
 +  children: ReactNode;
 +  className: string;
 +  hideIfEmpty?: boolean;
++  reportThread: ScopedThreadRef;
 +  environmentId: EnvironmentId;
 +  runId: string;
 +  labels: ReadonlyMap<string, string>;
@@ -5954,17 +5972,28 @@ index 0000000000000000000000000000000000000000..9b26785cc71fde18ea324ba3e7b4189e
 +  const detail = data?.run.runId === runId ? data : null;
 +  const projected = detail ? adapter.project(detail.run, detail.steps) : undefined;
 +  const reports = new Map<string, WorkflowReport>();
++  const excluded = new Set<string>();
 +  if (detail) {
 +    for (const step of detail.steps) {
 +      const report = reportForStep(environmentId, detail.run, step);
-+      if (report) reports.set(step.name, report);
++      if (!report) continue;
++      if (
++        report.owner &&
++        (report.owner !== reportThread.threadId || environmentId !== reportThread.environmentId)
++      ) {
++        excluded.add(step.name);
++      } else {
++        reports.set(step.name, report);
++      }
 +    }
 +  }
-+  if (reveal && !reports.has(reveal.report.step.name)) {
++  if (reveal && !excluded.has(reveal.report.step.name) && !reports.has(reveal.report.step.name)) {
 +    reports.set(reveal.report.step.name, reveal.report);
 +  }
 +  if (hideIfEmpty && projected?.length === 0 && reports.size === 0) return null;
-+  const regularSteps = (projected ?? detail?.steps ?? []).filter((step) => !reports.has(step.name));
++  const regularSteps = (projected ?? detail?.steps ?? []).filter(
++    (step) => !excluded.has(step.name) && !reports.has(step.name),
++  );
 +  const steps: readonly TimelineStep[] = [
 +    ...regularSteps,
 +    ...Array.from(reports.values(), (report) => ({
@@ -16600,7 +16629,7 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..99adf2a2471a6ad1b22c3ad30f3abeaeabff7116
+index 0000000000000000000000000000000000000000..86037921c0a389a24944b9502b3df91f4dabaa04
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
 @@ -0,0 +1,231 @@
@@ -16678,7 +16707,7 @@ index 0000000000000000000000000000000000000000..99adf2a2471a6ad1b22c3ad30f3abeae
 +    environmentId,
 +    run,
 +    step,
-+    owner: runOwner(run) ?? thread(note?.owner),
++    owner: thread(note?.owner) ?? runOwner(run),
 +    title: text.trimStart().split(/\r?\n/, 1)[0]?.trim() || step.name,
 +    text,
 +    level: note?.level ?? (step.status === "failed" ? "failed" : "info"),
@@ -16895,10 +16924,10 @@ index 0000000000000000000000000000000000000000..942192dce4a54afa39c5e8ffaccbf65a
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.test.ts b/apps/web/src/components/workflows/workflowReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed4ae3de64588fd7a87d06a27f2fbed02e195fe2
+index 0000000000000000000000000000000000000000..05a3d42683e65c00eab5c63e8b6b874d641243de
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.test.ts
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,233 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -16971,7 +17000,7 @@ index 0000000000000000000000000000000000000000..ed4ae3de64588fd7a87d06a27f2fbed0
 +});
 +
 +describe("workflow report discovery", () => {
-+  it("uses the note contract and resolves owner from tag, subject, then payload", () => {
++  it("routes shared reports to the named subscriber before the parent tag or subject", () => {
 +    const subject = {
 +      kind: "thread",
 +      key: "subject",
@@ -16983,13 +17012,17 @@ index 0000000000000000000000000000000000000000..ed4ae3de64588fd7a87d06a27f2fbed0
 +      reportForStep(a, { ...run, subject, tags: ["owner:", "owner:tag"] }, step),
 +    ).toMatchObject({
 +      environmentId: a,
-+      owner: ThreadId.make("tag"),
++      owner: ThreadId.make("from-note"),
 +      title: "Report title",
 +      text: note.text,
 +      level: "warn",
 +      at,
 +    });
-+    expect(reportForStep(a, { ...run, subject }, step)?.owner).toBe("subject");
++    const untargeted = { ...step, result: { ...note, owner: null } };
++    expect(reportForStep(a, { ...run, subject, tags: ["owner:tag"] }, untargeted)?.owner).toBe(
++      "tag",
++    );
++    expect(reportForStep(a, { ...run, subject }, untargeted)?.owner).toBe("subject");
 +    expect(reportForStep(a, run, step)?.owner).toBe("from-note");
 +  });
 +
