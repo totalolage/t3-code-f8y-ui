@@ -2882,6 +2882,19 @@ index abcff6b4d82ef17b754fc1881ccd40f2153ba09b..b8e015df0ffc80a34e75750c2d0127d7
  function isComposerEditorElement(target: EventTarget | null): boolean {
    return (
      target instanceof Element &&
+diff --git a/apps/web/src/components/chat/LinkedThreadPane.tsx b/apps/web/src/components/chat/LinkedThreadPane.tsx
+index 31cf171b2f78233204c32aa1def6c8e101fb4102..5b18b442730d58d4e3d5074ee2a3ce0ee997e2a1 100644
+--- a/apps/web/src/components/chat/LinkedThreadPane.tsx
++++ b/apps/web/src/components/chat/LinkedThreadPane.tsx
+@@ -270,7 +270,7 @@ export function LinkedThread(props: {
+ /** A linked environment's thread as a right panel tab. Key it by its surface id. */
+ export function LinkedThreadPane(props: {
+   /** The thread whose panel shows the tab. */
+-  readonly panelRef: ScopedThreadRef;
++  readonly panelRef: ScopedThreadRef | null;
+   readonly surface: LinkedThreadSurface;
+   /** Whether the tab is showing. */
+   readonly visible: boolean;
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
 index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b0490469e 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
@@ -3033,10 +3046,28 @@ index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
-index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513206e0dc3 100644
+index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..a22ab57e9df982d7e9906f8c68d286da1b5f0e14 100644
 --- a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
 +++ b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
-@@ -43,14 +43,19 @@ export function ReadOnlyThreadTimeline(props: {
+@@ -21,7 +21,7 @@ import type { ChatFileAttachment } from "~/types";
+ import type { ExpandedImagePreview } from "./ExpandedImagePreview";
+ import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
+ import { ScrollToEndButton } from "./TimelineOverlays";
+-import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
++import type { TimelineRowSharedState, TimelineRow, TurnItemSource } from "./timelineRowContext";
+ import { useTimelineFollow } from "./useTimelineFollow";
+ 
+ // The timeline needs an environment id to key its rows. No environment answers to this one, so a
+@@ -33,7 +33,7 @@ const ignore = () => {};
+ 
+ /**
+  * A thread's own timeline, built from its projection alone and read-only: every action that would
+- * reach the thread's environment (fork, revert, reply, diffs, files, other threads, shell,
++ * reach the thread's environment (fork, revert, reply, diffs, files, shell,
+  * approvals) is left out, so its control does not render. The guest page and a linked
+  * environment's thread both show a thread this way.
+  */
+@@ -43,14 +43,20 @@ export function ReadOnlyThreadTimeline(props: {
    readonly projection: OrchestrationV2ThreadProjection;
    readonly historyControls: MessagesTimelineHistoryControls | undefined;
    /** Where expanded rows read an item's detail. */
@@ -3044,6 +3075,7 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
 +  readonly turnItemSource: TurnItemSource | undefined;
 +  readonly inline?: {
 +    readonly environmentId: EnvironmentId;
++    readonly onOpenThread: TimelineRowSharedState["onOpenThread"] | undefined;
 +    readonly limit: number;
 +    readonly renderEarlier: (hidden: number) => ReactNode;
 +  };
@@ -3058,16 +3090,27 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
    readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
    /** What stands below the timeline, where the composer would. */
    readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
-@@ -93,7 +98,7 @@ export function ReadOnlyThreadTimeline(props: {
+@@ -93,8 +99,8 @@ export function ReadOnlyThreadTimeline(props: {
    });
    return (
      <>
 -      <div className="relative min-h-0 flex-1">
+-        <SideThreadsOpenContext value={false}>
 +      <div className={props.inline ? "min-w-0" : "relative min-h-0 flex-1"}>
-         <SideThreadsOpenContext value={false}>
++        <SideThreadsOpenContext value={props.inline?.onOpenThread !== undefined}>
            <MessagesTimeline
              listRef={listRef}
-@@ -115,7 +120,8 @@ export function ReadOnlyThreadTimeline(props: {
+             timelineEntries={entries}
+@@ -105,7 +111,7 @@ export function ReadOnlyThreadTimeline(props: {
+             turnDiffSummaries={NO_TURN_DIFFS}
+             runs={projection.runs}
+             routeThreadKey={threadKey}
+-            onOpenThread={ignore}
++            onOpenThread={props.inline?.onOpenThread ?? ignore}
+             supportsConversationRollback={false}
+             onRevertToTurnCount={ignore}
+             isRevertingCheckpoint={false}
+@@ -115,7 +121,8 @@ export function ReadOnlyThreadTimeline(props: {
              renderHtmlRender={props.renderHtmlRender}
              turnItemSource={props.turnItemSource}
              historyControls={props.historyControls}
@@ -3077,7 +3120,7 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
              markdownCwd={undefined}
              resolvedTheme={resolvedTheme}
              timestampFormat="locale"
-@@ -132,7 +138,7 @@ export function ReadOnlyThreadTimeline(props: {
+@@ -132,7 +139,7 @@ export function ReadOnlyThreadTimeline(props: {
              footer={props.renderFooter?.(items) ?? null}
            />
          </SideThreadsOpenContext>
@@ -7528,6 +7571,63 @@ index ce23d25af593a6658712c6b260f4cebb1e2e89f5..96581202b7bc2701490aade3112caecc
    const gt = useGT();
    const [pending, setPending] = useState(false);
  
+diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
+index c41db1e7e7b68e30b1dded514cd4ac826ff789da..aa7331e04570e8e80b7f8b0ae192e6e625c990af 100644
+--- a/apps/web/src/components/chat/V2LifecycleRow.tsx
++++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
+@@ -1,3 +1,5 @@
++import { InlineThreadPanelContext } from "./inlineThreadPanel";
++import { linkedThreadSurface } from "../../linkedThreadSurface";
+ import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
+ import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
+ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+@@ -488,11 +490,26 @@ function SubagentTimelineLink(props: {
+   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
+   const trigger = useSideThreadTrigger();
+   const canOpen = use(SideThreadsOpenContext);
++  const inlinePanel = use(InlineThreadPanelContext);
+   const open = !canOpen
+     ? null
+     : threadId !== null
+       ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
+-      : (remoteOpener?.open ?? null);
++      : inlinePanel && remote && remoteOpener?.mode === "linked"
++        ? (intent: SideThreadOpenIntent) =>
++            inlinePanel(
++              {
++                parent: props.parentRef,
++                target: scopeThreadRef(remote.environmentId, remote.threadId),
++                linked: linkedThreadSurface({
++                  ...remote,
++                  viaEnvironmentId: props.parentRef.environmentId,
++                  title: props.title,
++                }),
++              },
++              intent,
++            )
++        : (remoteOpener?.open ?? null);
+   // A task on a connected linked environment opens there, on the main screen only.
+   const panel = threadId !== null || remoteOpener?.mode === "linked";
+   const liveStatus = agent?.status ?? props.status;
+diff --git a/apps/web/src/components/chat/inlineThreadPanel.ts b/apps/web/src/components/chat/inlineThreadPanel.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..671a73342a0b0442c4eea4897e096e5eea56b550
+--- /dev/null
++++ b/apps/web/src/components/chat/inlineThreadPanel.ts
+@@ -0,0 +1,13 @@
++import { createContext } from "react";
++import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { LinkedThreadSurface } from "../../linkedThreadSurface";
++
++export type InlineChild = {
++  parent: ScopedThreadRef;
++  target: ScopedThreadRef;
++  linked?: LinkedThreadSurface;
++};
++export const InlineThreadPanelContext = createContext<
++  ((child: InlineChild, intent?: SideThreadOpenIntent) => void) | null
++>(null);
 diff --git a/apps/web/src/components/chat/threadActivityLabels.ts b/apps/web/src/components/chat/threadActivityLabels.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..396ad934fd99ca56fb87b42bd108f276487d6975
@@ -9809,10 +9909,11 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..4379b70fa88db0630fd99eeabf0d90e9b9ed8ab9
+index 0000000000000000000000000000000000000000..8df98f7640010f1894e1f8fda6e40b8828ff132d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,366 @@
++import { WorkflowSubagentPanel } from "./WorkflowSubagentPanel";
 +import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
@@ -10113,12 +10214,78 @@ index 0000000000000000000000000000000000000000..4379b70fa88db0630fd99eeabf0d90e9
 +    await expect.element(screen.getByText(/^Resets /)).toBeVisible();
 +  }
 +});
++
++it.each(["direct", "linked", "remote"])(
++  "opens the correct %s child beside the workflow",
++  async (mode) => {
++    const linked = mode === "linked";
++    const remote = mode === "remote";
++    const environmentId = EnvironmentId.make("worker");
++    const agent = step("revise", 12, null, { environmentId });
++    await using screen = await render(
++      <WorkflowSubagentPanel>
++        {view({
++          step: agent,
++          steps: [agent],
++          threadEnvironmentId: environmentId,
++          ...(linked ? { linkedLabel: "Worker" } : {}),
++          projection: thread([
++            row(5, "r3", {
++              type: "subagent",
++              subagentId: "review",
++              title: "Review changes",
++              origin: "app_owned",
++              driver: "claude",
++              providerInstanceId: "claude",
++              childThreadId: remote ? null : "child-42",
++              ...(remote
++                ? { remoteChild: { threadId: "child-42", environmentId: "peer", label: "Peer" } }
++                : {}),
++              status: "running",
++              completedAt: null,
++              result: null,
++              prompt: "",
++            }),
++          ]),
++        })}
++      </WorkflowSubagentPanel>,
++    );
++    await screen.getByRole("button", { name: "Open Review changes" }).click();
++    if (!linked && !remote) {
++      await expect
++        .poll(() =>
++          screen.container
++            .querySelector("[data-side-chat-pane]")
++            ?.getAttribute("data-side-chat-pane"),
++        )
++        .toBe("child-42");
++    } else {
++      await expect
++        .element(screen.getByRole("complementary").getByText(remote ? "on Peer" : "on Worker"))
++        .toBeVisible();
++    }
++    expect(screen.router?.state.location.pathname).toBe("/");
++    await screen.getByRole("button", { name: "Close", exact: true }).click();
++    expect(screen.container.querySelector("aside")).toBeNull();
++    await screen.getByRole("button", { name: "Open Review changes" }).click({ button: "middle" });
++    await expect
++      .poll(() => screen.router?.state.location.pathname)
++      .toBe(
++        remote
++          ? "/linked/worker/peer/child-42"
++          : linked
++            ? "/linked/laptop/worker/child-42"
++            : "/worker/child-42",
++      );
++  },
++);
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32e6c68d99
+index 0000000000000000000000000000000000000000..0bafef50bd28b13479e2c25e81ee02de78a23b16
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,379 @@
+@@ -0,0 +1,409 @@
++import { InlineThreadPanelContext } from "../chat/inlineThreadPanel";
 +import { BotIcon } from "lucide-react";
 +import * as DateTime from "effect/DateTime";
 +import {
@@ -10142,7 +10309,7 @@ index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32
 +import { T, useGT, useMessages } from "gt-react";
 +import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 +import type { TurnItemSource } from "../chat/timelineRowContext";
-+import { useState, type ReactNode } from "react";
++import { use, useState, type ReactNode } from "react";
 +
 +import { linkedThreadSurface } from "../../linkedThreadSurface";
 +import { useThreadHistory, useThreadProjection, useThreadStatus } from "../../state/entities";
@@ -10255,6 +10422,7 @@ index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32
 +  return (
 +    <WorkflowAgentTranscriptView
 +      {...props}
++      linkedLabel={label}
 +      turnItemSource={source}
 +      remoteVisual={gt`Open this thread on ${{ label }} to see this visual.`}
 +      projection={projection}
@@ -10267,6 +10435,7 @@ index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32
 +export interface WorkflowAgentTranscriptViewProps extends ThreadSourceProps {
 +  /** The thread as loaded so far, or null before it is. */
 +  readonly projection: OrchestrationV2ThreadProjection | null;
++  readonly linkedLabel?: string;
 +  readonly turnItemSource?: TurnItemSource;
 +  readonly remoteVisual?: string;
 +  /** `gone`: the thread is deleted or cannot be read. */
@@ -10280,6 +10449,7 @@ index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32
 +  const gt = useGT();
 +  const [limit, setLimit] = useState(TRANSCRIPT_PAGE);
 +  const providers = useProviders(props.threadEnvironmentId);
++  const openChild = use(InlineThreadPanelContext);
 +  const { projection, step } = props;
 +  if (projection === null) {
 +    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
@@ -10323,6 +10493,32 @@ index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32
 +        turnItemSource={props.turnItemSource}
 +        inline={{
 +          environmentId: props.threadEnvironmentId,
++          onOpenThread: openChild
++            ? (threadId, environmentId = props.threadEnvironmentId, intent) => {
++                const target = scopeThreadRef(environmentId, threadId);
++                const parent = scopeThreadRef(
++                  props.threadEnvironmentId,
++                  ThreadId.make(props.threadId),
++                );
++                openChild(
++                  {
++                    parent,
++                    target,
++                    ...(props.linkedLabel && environmentId === props.threadEnvironmentId
++                      ? {
++                          linked: linkedThreadSurface({
++                            ...target,
++                            viaEnvironmentId: props.environmentId,
++                            label: props.linkedLabel,
++                            title: null,
++                          }),
++                        }
++                      : {}),
++                  },
++                  intent,
++                );
++              }
++            : undefined,
 +          limit,
 +          renderEarlier: (hidden) => (
 +            <ShowEarlier hidden={hidden} onShow={() => setLimit(limit + TRANSCRIPT_PAGE)} />
@@ -10720,10 +10916,11 @@ index 0000000000000000000000000000000000000000..50a3597069b47009399472f6cebf008c
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..551c3b16f2449f7e73e02a6169df61f28b130073
+index 0000000000000000000000000000000000000000..42f56a43c59b612260cfc05cba64c863cb974172
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,341 @@
++import { WorkflowSubagentPanel } from "./WorkflowSubagentPanel";
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import {
 +  EnvironmentId,
@@ -10804,24 +11001,26 @@ index 0000000000000000000000000000000000000000..551c3b16f2449f7e73e02a6169df61f2
 +          <ArrowUpRightIcon aria-hidden className="size-3.5" />
 +        </Link>
 +      </WorkspacePageHeader>
-+      <WorkflowConversationViewport>
-+        {query.error ? (
-+          <p
-+            role="alert"
-+            className="mx-auto max-w-(--chat-content-max-width) text-sm text-muted-foreground"
-+          >
-+            {query.error}{" "}
-+            <button type="button" className={link} onClick={query.refresh}>{gt`Retry`}</button>
-+          </p>
-+        ) : null}
-+        {detail ? (
-+          <WorkflowHistory environmentId={environmentId} detail={detail} />
-+        ) : (
-+          !query.error && (
-+            <p className="text-center text-sm text-muted-foreground">{gt`Loading...`}</p>
-+          )
-+        )}
-+      </WorkflowConversationViewport>
++      <WorkflowSubagentPanel>
++        <WorkflowConversationViewport>
++          {query.error ? (
++            <p
++              role="alert"
++              className="mx-auto max-w-(--chat-content-max-width) text-sm text-muted-foreground"
++            >
++              {query.error}{" "}
++              <button type="button" className={link} onClick={query.refresh}>{gt`Retry`}</button>
++            </p>
++          ) : null}
++          {detail ? (
++            <WorkflowHistory environmentId={environmentId} detail={detail} />
++          ) : (
++            !query.error && (
++              <p className="text-center text-sm text-muted-foreground">{gt`Loading...`}</p>
++            )
++          )}
++        </WorkflowConversationViewport>
++      </WorkflowSubagentPanel>
 +    </>
 +  );
 +}
@@ -14632,6 +14831,130 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..4dc81eba346c050c5ff321b966600fee
 -    </FeedCard>
 -  );
 -}
+diff --git a/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx b/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..b182fb126f3e2c26b95114b4d1c64cf2d105dec4
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx
+@@ -0,0 +1,77 @@
++import { scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  resolveSideThreadOpenTarget,
++  type SideThreadOpenIntent,
++} from "@t3tools/client-runtime/side-thread";
++import { InlineThreadPanelContext, type InlineChild } from "../chat/inlineThreadPanel";
++import { useState, type ReactNode } from "react";
++import { getClientSettings } from "../../hooks/useSettings";
++import SideThreadPane from "../chat/SideThreadPane";
++import { LinkedThreadPane } from "../chat/LinkedThreadPane";
++import { useOpenThreadPage } from "./useWorkflowThreadOpen";
++
++export function WorkflowSubagentPanel({ children }: { children: ReactNode }) {
++  const [child, setChild] = useState<InlineChild | null>(null);
++  const openPage = useOpenThreadPage();
++  const open = (next: InlineChild, intent: SideThreadOpenIntent = "primary") => {
++    const place = resolveSideThreadOpenTarget({
++      preference: getClientSettings().sideThreadOpenTarget,
++      intent,
++      panelAvailable:
++        next.linked !== undefined || next.parent.environmentId === next.target.environmentId,
++    });
++    if (place === "panel") setChild(next);
++    else openPage(next.target, next.linked?.viaEnvironmentId);
++  };
++  return (
++    <div className="@container relative flex min-h-0 min-w-0 flex-1">
++      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
++        <InlineThreadPanelContext value={open}>{children}</InlineThreadPanelContext>
++      </div>
++      {child && (
++        <aside className="absolute inset-0 z-10 flex min-h-0 flex-col border-l bg-background @3xl:static @3xl:w-[42%] @3xl:min-w-88 @3xl:max-w-2xl">
++          <ChildPane
++            key={child.linked?.id ?? scopedThreadKey(child.target)}
++            child={child}
++            onClose={() => setChild(null)}
++            onOpenInMainView={() => open(child, "main")}
++          />
++        </aside>
++      )}
++    </div>
++  );
++}
++function ChildPane({
++  child,
++  onClose,
++  onOpenInMainView,
++}: {
++  child: InlineChild;
++  onClose: () => void;
++  onOpenInMainView: () => void;
++}) {
++  const { parent, target, linked } = child;
++  if (linked)
++    return (
++      <LinkedThreadPane
++        panelRef={null}
++        surface={linked}
++        visible
++        onClose={onClose}
++        onOpenInMainView={onOpenInMainView}
++      />
++    );
++  return (
++    <SideThreadPane
++      parentRef={parent}
++      surface={{ kind: "thread", id: `thread:${target.threadId}`, threadId: target.threadId }}
++      parentPanel={{
++        hostRef: parent,
++        openToolDiff: onOpenInMainView,
++        runShellCommand: onOpenInMainView,
++      }}
++      onClose={onClose}
++      onOpenInMainView={onOpenInMainView}
++    />
++  );
++}
+diff --git a/apps/web/src/components/workflows/WorkflowThreadPane.tsx b/apps/web/src/components/workflows/WorkflowThreadPane.tsx
+index 22870d7c72c4b9d2339b2ef2fd15370d17e54399..940b41a7f341c00f066f58245df94d08632c39d6 100644
+--- a/apps/web/src/components/workflows/WorkflowThreadPane.tsx
++++ b/apps/web/src/components/workflows/WorkflowThreadPane.tsx
+@@ -1,34 +1,17 @@
+ import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+-import { useNavigate } from "@tanstack/react-router";
+ import { useGT } from "gt-react";
+ 
+ import { ComposerHandleContext } from "../../composerHandleContext";
+ import type { SideChatParentPanel } from "../../lib/sideChatPane";
+ import { useQuietThreadShell } from "../../state/entities";
+ import { useEnvironmentShellHasSnapshot } from "../../state/shell";
+-import { linkedThreadRouteParams, linkedThreadSurface } from "../../linkedThreadSurface";
++import { linkedThreadSurface } from "../../linkedThreadSurface";
+ import { useThreadPopout } from "../../threadPopoutStore";
+-import { buildThreadRouteParams } from "../../threadRoutes";
+ import ChatView from "../ChatView";
+ import { PoppedOutThreadState } from "../ThreadPopoutHost";
+ import { BackgroundThreadContext } from "../chat/backgroundThread";
+ import { LinkedThread } from "../chat/LinkedThreadPane";
+-import { useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+-
+-/** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
+-function useOpenThreadPage(): (
+-  threadRef: ScopedThreadRef,
+-  viaEnvironmentId?: EnvironmentId,
+-) => void {
+-  const navigate = useNavigate();
+-  return (threadRef, viaEnvironmentId) =>
+-    void (viaEnvironmentId === undefined
+-      ? navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) })
+-      : navigate({
+-          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+-          params: linkedThreadRouteParams({ viaEnvironmentId, ...threadRef }),
+-        }));
+-}
++import { useOpenThreadPage, useWorkflowThreadOpen } from "./useWorkflowThreadOpen";
+ 
+ /**
+  * An agent step's thread beside its run: the same chat as anywhere, composer included, so a
 diff --git a/apps/web/src/components/workflows/WorkflowTimelineViewport.tsx b/apps/web/src/components/workflows/WorkflowTimelineViewport.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..e68a4480c8899bd3db6cca415f832df5ff445423
@@ -15303,6 +15626,42 @@ index 0000000000000000000000000000000000000000..85dbb4a4823731408fe7707adf3cb9d0
 +      )}
 +    </Dialog>
 +  );
++}
+diff --git a/apps/web/src/components/workflows/useWorkflowThreadOpen.ts b/apps/web/src/components/workflows/useWorkflowThreadOpen.ts
+index 9f53783d4a6688e51248bcde6cb5484418e06e61..d7bebd5f8b216a1ead1bf975b30272b730d0caf5 100644
+--- a/apps/web/src/components/workflows/useWorkflowThreadOpen.ts
++++ b/apps/web/src/components/workflows/useWorkflowThreadOpen.ts
+@@ -1,8 +1,11 @@
++import { useNavigate } from "@tanstack/react-router";
++import { linkedThreadRouteParams } from "../../linkedThreadSurface";
++import { buildThreadRouteParams } from "../../threadRoutes";
+ import {
+   type LinkedThreadOpen,
+   resolveLinkedThreadOpen,
+ } from "@t3tools/client-runtime/linked-thread";
+-import type { EnvironmentId } from "@t3tools/contracts";
++import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+ 
+ import { useConnectedEnvironmentIds, useEnvironment } from "../../state/environments";
+ import { useLinkedEnvironments } from "../../state/peerLinks";
+@@ -29,3 +32,18 @@ export function useWorkflowThreadOpen(
+   });
+   return { open, label: open === "linked" ? (linkedLabel ?? null) : (own?.label ?? null) };
+ }
++
++/** Opens the thread as a full thread view; `linked` reads it through `viaEnvironmentId`. */
++export function useOpenThreadPage(): (
++  threadRef: ScopedThreadRef,
++  viaEnvironmentId?: EnvironmentId,
++) => void {
++  const navigate = useNavigate();
++  return (threadRef, viaEnvironmentId) =>
++    void (viaEnvironmentId === undefined
++      ? navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) })
++      : navigate({
++          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
++          params: linkedThreadRouteParams({ viaEnvironmentId, ...threadRef }),
++        }));
 +}
 diff --git a/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts b/apps/web/src/components/workflows/workflowAgentTranscript.logic.test.ts
 new file mode 100644
