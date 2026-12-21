@@ -3088,13 +3088,14 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
              bottom={4}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc04ff34c1
+index 0000000000000000000000000000000000000000..e5080077ed23c671b97b1933ecd0c7ab4d17123d
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,540 @@
-+import { RegistryProvider } from "@effect/atom-react";
+@@ -0,0 +1,556 @@
++import { useContext } from "react";
++import { RegistryContext, RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId, type WorkflowRunDetail } from "@t3tools/contracts";
-+import { AsyncResult } from "effect/reactivity";
++import { AsyncResult, type AtomRegistry } from "effect/reactivity";
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
 +
@@ -3559,7 +3560,9 @@ index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc
 +  const previous = owner.value();
 +  owner.setInitialValue({ id: thread.threadId } as NonNullable<typeof previous>);
 +  const unmount = appAtomRegistry.mount(shell);
++  let registry: AtomRegistry.AtomRegistry | undefined;
 +  function ReportActions() {
++    registry = useContext(RegistryContext);
 +    const open = useOpenWorkflowReport();
 +    return (
 +      <>
@@ -3580,15 +3583,23 @@ index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc
 +  try {
 +    await using screen = await render(
 +      <RegistryProvider
-+        initialValues={[[query, AsyncResult.success(detail), { skipInitialRun: true }]]}
++        initialValues={[[query, AsyncResult.initial(true), { skipInitialRun: true }]]}
 +      >
 +        <ReportActions />
 +      </RegistryProvider>,
 +    );
++    using scroll = vi.spyOn(HTMLElement.prototype, "scrollIntoView");
 +    await screen.getByRole("button", { name: "Open owned report" }).click();
 +    expect(screen.router?.state.location.pathname).toBe("/local/sample");
 +    await expect.element(screen.getByText("Exact report body")).toBeVisible();
 +    expect(screen.getByText("Exact report body").element().tagName).toBe("STRONG");
++    await vi.waitFor(() =>
++      expect(scroll.mock.contexts).toContain(
++        screen.getByText("Report title", { exact: true }).element().closest("summary"),
++      ),
++    );
++    registry!.ensureNode(query).setInitialValue(AsyncResult.success(detail));
++    await expect.element(screen.getByText("Other report", { exact: true })).toBeVisible();
 +    const summary = screen.getByText("Report title", { exact: true }).elements()[0]!;
 +    expect(summary.closest("details")?.open).toBe(true);
 +    expect(screen.getByText("Subscriber only").elements()).toHaveLength(0);
@@ -3603,7 +3614,12 @@ index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc
 +    });
 +    const history = screen.getByRole("region", { name: report.run.title });
 +    await expect.element(history).toBeVisible();
-+    await vi.waitFor(() => expect(history.element().scrollTop).toBeGreaterThan(0));
++    await vi.waitFor(() => {
++      const viewport = history.element().getBoundingClientRect();
++      const bounds = summary.getBoundingClientRect();
++      expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
++      expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
++    });
 +    await expect.element(screen.getByText("Failed", { exact: true })).toBeVisible();
 +    await screen.getByText("Other report", { exact: true }).click();
 +    await expect.element(screen.getByText("Other report body")).toBeVisible();
@@ -3634,11 +3650,11 @@ index 0000000000000000000000000000000000000000..0667155eb843561214d3fe24ccf1f9fc
 +});
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.tsx b/apps/web/src/components/chat/ThreadActivitySections.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c06a20b05ffb8605c2b1c59fb19f3f90c16cff8c
+index 0000000000000000000000000000000000000000..974cab50012c9cf2786f16b157b18bc744354218
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.tsx
 @@ -0,0 +1,250 @@
-+import { useThreadWorkflowReport } from "../workflows/useOpenWorkflowReport";
++import { usePanelReport } from "../workflows/useOpenWorkflowReport";
 +import { useAtomValue } from "@effect/atom-react";
 +import { workflowRunState } from "@t3tools/client-runtime/workflows";
 +import type { OrchestrationV2WorkflowOrigin, ScopedThreadRef } from "@t3tools/contracts";
@@ -3739,7 +3755,7 @@ index 0000000000000000000000000000000000000000..c06a20b05ffb8605c2b1c59fb19f3f90
 +  const missing =
 +    origin &&
 +    !rows.some(({ search }) => search.env === origin.environmentId && search.run === origin.runId);
-+  const selection = useThreadWorkflowReport(threadRef);
++  const selection = usePanelReport(threadRef);
 +  const target = selection?.report;
 +  const targetInRows = rows.some(
 +    ({ search }) => search.env === target?.environmentId && search.run === target?.run.runId,
@@ -5920,10 +5936,10 @@ index ae2f3058423652052f72653adecf397382440ebd..cdf638a33c0f0730269915cbea271d2f
      </TooltipProvider>
 diff --git a/apps/web/src/components/chat/ThreadStepTimeline.tsx b/apps/web/src/components/chat/ThreadStepTimeline.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..edfd8d4e441fcdf8038ca267630408a90be898da
+index 0000000000000000000000000000000000000000..913bec6529e2377a6b248a1e5e38b51db0ed32cb
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadStepTimeline.tsx
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,248 @@
 +import type { EnvironmentId, ScopedThreadRef, WorkflowRunProgress } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
 +import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -6007,6 +6023,7 @@ index 0000000000000000000000000000000000000000..edfd8d4e441fcdf8038ca267630408a9
 +      {children}
 +      {steps.length > 0 ? (
 +        <StepTimeline
++          key={reveal && !detail ? "preview" : "history"}
 +          steps={steps}
 +          labels={labels}
 +          label={detail?.run.title || detail?.run.workflow}
@@ -6139,7 +6156,7 @@ index 0000000000000000000000000000000000000000..edfd8d4e441fcdf8038ca267630408a9
 +    const node = summary.current;
 +    const view = node?.ownerDocument.defaultView;
 +    if (!reveal || !node || !view) return;
-+    const frame = view.requestAnimationFrame(() => node.scrollIntoView({ block: "nearest" }));
++    const frame = view.requestAnimationFrame(() => node.scrollIntoView({ block: "center" }));
 +    return () => view.cancelAnimationFrame(frame);
 +  }, [reveal]);
 +  return (
@@ -15144,10 +15161,11 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +}
 diff --git a/apps/web/src/components/workflows/useOpenWorkflowReport.tsx b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff129b2c6f36ece483c12675e67c764bb85a6a90
+index 0000000000000000000000000000000000000000..f34d041faf194ec1fadbc7f29c7dc04dc75876f1
 --- /dev/null
 +++ b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,101 @@
++import { useEffect, useRef } from "react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
@@ -15180,6 +15198,25 @@ index 0000000000000000000000000000000000000000..ff129b2c6f36ece483c12675e67c764b
 +      ? selection
 +      : null;
 +  });
++}
++
++export function usePanelReport(thread: ScopedThreadRef) {
++  const selection = useThreadWorkflowReport(thread);
++  const mounted = useRef(false);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retire a navigation request when its owner panel leaves, including after Strict Mode effect replay.
++  useEffect(() => {
++    mounted.current = true;
++    return () => {
++      mounted.current = false;
++      if (selection)
++        queueMicrotask(() => {
++          if (!mounted.current && useReportNavigation.getState().selection === selection) {
++            useReportNavigation.setState({ selection: null });
++          }
++        });
++    };
++  }, [selection]);
++  return selection;
 +}
 +
 +export function useOpenWorkflowReport(): (report: WorkflowReport) => void {
@@ -16629,10 +16666,11 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..86037921c0a389a24944b9502b3df91f4dabaa04
+index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c4072d377999
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,226 @@
++import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 +import {
 +  ThreadId,
 +  type EnvironmentId,
@@ -16662,13 +16700,7 @@ index 0000000000000000000000000000000000000000..86037921c0a389a24944b9502b3df91f
 +    const owner = thread(tag.slice("owner:".length));
 +    if (owner !== null) return owner;
 +  }
-+  const address = run.subject?.address;
-+  return run.subject?.kind === "thread" &&
-+    address !== null &&
-+    typeof address === "object" &&
-+    "threadId" in address
-+    ? thread(address.threadId)
-+    : null;
++  return run.subject ? thread(workflowReferenceThreadId(run.subject)) : null;
 +}
 +
 +export function reportForStep(
