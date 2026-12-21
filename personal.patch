@@ -3088,11 +3088,11 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..c530f001df7afb05b746afc651002513
              bottom={4}
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5080077ed23c671b97b1933ecd0c7ab4d17123d
+index 0000000000000000000000000000000000000000..2cfc7329b5f1521ba6ca12c60c2e1331b92a20eb
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,556 @@
-+import { useContext } from "react";
+@@ -0,0 +1,585 @@
++import { useContext, useState } from "react";
 +import { RegistryContext, RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId, type WorkflowRunDetail } from "@t3tools/contracts";
 +import { AsyncResult, type AtomRegistry } from "effect/reactivity";
@@ -3562,6 +3562,7 @@ index 0000000000000000000000000000000000000000..e5080077ed23c671b97b1933ecd0c7ab
 +  const unmount = appAtomRegistry.mount(shell);
 +  let registry: AtomRegistry.AtomRegistry | undefined;
 +  function ReportActions() {
++    const [mode, setMode] = useState("popover");
 +    registry = useContext(RegistryContext);
 +    const open = useOpenWorkflowReport();
 +    return (
@@ -3575,7 +3576,21 @@ index 0000000000000000000000000000000000000000..e5080077ed23c671b97b1933ecd0c7ab
 +        >
 +          Open ownerless report
 +        </button>
-+        <ThreadWorkflowSection threadRef={thread} />
++        <button type="button" onClick={() => setMode("inline")}>
++          Dock panel
++        </button>
++        <button type="button" onClick={() => setMode("closed")}>
++          Close panel
++        </button>
++        {mode === "popover" ? (
++          <div>
++            <ThreadWorkflowSection threadRef={thread} />
++          </div>
++        ) : mode === "inline" ? (
++          <aside>
++            <ThreadWorkflowSection threadRef={thread} />
++          </aside>
++        ) : null}
 +        <WorkflowReportFallback />
 +      </>
 +    );
@@ -3624,6 +3639,20 @@ index 0000000000000000000000000000000000000000..e5080077ed23c671b97b1933ecd0c7ab
 +    await screen.getByText("Other report", { exact: true }).click();
 +    await expect.element(screen.getByText("Other report body")).toBeVisible();
 +
++    await screen.getByRole("button", { name: "Dock panel" }).click();
++    await expect.element(screen.getByText("Exact report body")).toBeVisible();
++    await vi.waitFor(() => {
++      const bounds = screen
++        .getByText("Report title", { exact: true })
++        .element()
++        .getBoundingClientRect();
++      const viewport = history.element().getBoundingClientRect();
++      expect(bounds.top).toBeGreaterThanOrEqual(viewport.top);
++      expect(bounds.bottom).toBeLessThanOrEqual(viewport.bottom);
++    });
++    await screen.getByRole("button", { name: "Close panel" }).click();
++    await screen.getByRole("button", { name: "Dock panel" }).click();
++    expect(screen.getByText("Exact report body").elements()).toHaveLength(0);
 +    owner.setInitialValue(null);
 +    await screen.getByRole("button", { name: "Open owned report" }).click();
 +    const missing = page.getByRole("dialog", { name: "Report title" });
@@ -15161,11 +15190,11 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +}
 diff --git a/apps/web/src/components/workflows/useOpenWorkflowReport.tsx b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f34d041faf194ec1fadbc7f29c7dc04dc75876f1
+index 0000000000000000000000000000000000000000..85dbb4a4823731408fe7707adf3cb9d061facada
 --- /dev/null
 +++ b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
-@@ -0,0 +1,101 @@
-+import { useEffect, useRef } from "react";
+@@ -0,0 +1,110 @@
++import { useEffect } from "react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { useNavigate } from "@tanstack/react-router";
@@ -15200,20 +15229,29 @@ index 0000000000000000000000000000000000000000..f34d041faf194ec1fadbc7f29c7dc04d
 +  });
 +}
 +
++const reportPanels = new WeakMap<NonNullable<ReturnType<typeof useThreadWorkflowReport>>, number>();
++
 +export function usePanelReport(thread: ScopedThreadRef) {
 +  const selection = useThreadWorkflowReport(thread);
-+  const mounted = useRef(false);
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Retire a navigation request when its owner panel leaves, including after Strict Mode effect replay.
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A popover and its inline replacement share a navigation request across the same commit.
 +  useEffect(() => {
-+    mounted.current = true;
++    if (!selection) return;
++    reportPanels.set(selection, (reportPanels.get(selection) ?? 0) + 1);
 +    return () => {
-+      mounted.current = false;
-+      if (selection)
-+        queueMicrotask(() => {
-+          if (!mounted.current && useReportNavigation.getState().selection === selection) {
-+            useReportNavigation.setState({ selection: null });
-+          }
-+        });
++      const remaining = (reportPanels.get(selection) ?? 1) - 1;
++      if (remaining > 0) {
++        reportPanels.set(selection, remaining);
++        return;
++      }
++      reportPanels.delete(selection);
++      queueMicrotask(() => {
++        if (
++          !reportPanels.has(selection) &&
++          useReportNavigation.getState().selection === selection
++        ) {
++          useReportNavigation.setState({ selection: null });
++        }
++      });
 +    };
 +  }, [selection]);
 +  return selection;
