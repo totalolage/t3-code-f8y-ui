@@ -9191,10 +9191,10 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..00005e540904d1ac4d6267cbdbe65e59b224a787
+index 0000000000000000000000000000000000000000..4379b70fa88db0630fd99eeabf0d90e9b9ed8ab9
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,265 @@
+@@ -0,0 +1,300 @@
 +import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
@@ -9409,6 +9409,41 @@ index 0000000000000000000000000000000000000000..00005e540904d1ac4d6267cbdbe65e59
 +  } as unknown as TranscriptProjection;
 +  await using screen = await render(view({ projection: limited }));
 +  await expect.element(screen.getByText(/^Resumes /)).toBeVisible();
++  const queued = {
++    ...run("queued", 17),
++    threadId: "thread-1",
++    status: "queued",
++    startedAt: null,
++    completedAt: null,
++  };
++  await screen.rerender(
++    view({
++      projection: {
++        ...limited,
++        runs: [...limited.runs, queued],
++      } as unknown as TranscriptProjection,
++    }),
++  );
++  expect(screen.getByText(/^Resumes /).query()).not.toBeNull();
++
++  const ended = step("revise", 12, 17, { status: "failed" });
++  const later = {
++    ...failed,
++    ...run("later", 20),
++    status: "failed",
++    completedAt: DateTime.makeUnsafe(at(21)),
++  };
++  for (const parent of ["r3", "r1", undefined]) {
++    const repeated = {
++      ...limited,
++      thread: { ...limited.thread, limitRecovery: { runId: "later", resetAt, autoResume: true } },
++      runs: [...limited.runs, { ...later, usageLimitContinuationOfRunId: parent }],
++      turnItems: [error.item, { ...error.item, id: "second-limit", runId: "later" }],
++    } as unknown as TranscriptProjection;
++    await screen.rerender(view({ step: ended, steps: [first, ended], projection: repeated }));
++    expect(screen.getByText(/^Resumes /).query() !== null).toBe(parent === "r3");
++  }
++  await screen.rerender(view({ projection: limited }));
 +  expect(screen.getByText("Cancel auto-resume").query()).toBeNull();
 +  expect(screen.getByText("Snooze until reset").query()).toBeNull();
 +  const firstTime = screen.getByText(/^Resumes /).element().textContent;
@@ -9462,10 +9497,10 @@ index 0000000000000000000000000000000000000000..00005e540904d1ac4d6267cbdbe65e59
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..086687357b377181943fafabe2f2a4fe9e757d32
+index 0000000000000000000000000000000000000000..69458aec319326c936bff7b28c9acf32e6c68d99
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,379 @@
 +import { BotIcon } from "lucide-react";
 +import * as DateTime from "effect/DateTime";
 +import {
@@ -9632,21 +9667,16 @@ index 0000000000000000000000000000000000000000..086687357b377181943fafabe2f2a4fe
 +    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
 +  }
 +  const runs = selectStepRuns(step, props.steps, projection.runs, props.environmentId);
-+  const last = runs.at(-1);
-+  // Transcript matching tolerates clock skew. Only show a timer inside the recorded step window.
 +  const notice =
-+    last?.status === "failed" &&
-+    last.threadId === props.threadId &&
++    runs.some((run) => run.status === "failed") &&
 +    props.state === "ready" &&
 +    projection.thread.id === props.threadId &&
 +    step.threadId === props.threadId &&
-+    (step.environmentId ?? props.environmentId) === props.threadEnvironmentId &&
-+    DateTime.toEpochMillis(last.requestedAt) >= Date.parse(step.startedAt) &&
-+    (step.endedAt === null ||
-+      DateTime.toEpochMillis(last.requestedAt) < Date.parse(step.endedAt)) ? (
++    (step.environmentId ?? props.environmentId) === props.threadEnvironmentId ? (
 +      <AgentLimit
 +        projection={projection}
-+        runId={last.id}
++        runs={runs}
++        step={step}
 +        agentLink={props.agentLink}
 +        environmentId={props.threadEnvironmentId}
 +      />
@@ -9694,23 +9724,38 @@ index 0000000000000000000000000000000000000000..086687357b377181943fafabe2f2a4fe
 +
 +function AgentLimit({
 +  projection,
-+  runId,
++  runs,
++  step,
 +  agentLink,
 +  environmentId,
 +}: {
 +  projection: OrchestrationV2ThreadProjection;
-+  runId: string;
++  runs: OrchestrationV2ThreadProjection["runs"];
++  step: WorkflowStep;
 +  agentLink: ReactNode;
 +  environmentId: EnvironmentId;
 +}) {
 +  const thread = projection.thread;
 +  const latest = deriveLatestThreadRun(projection);
++  // A queued request can follow the blocked turn. Trace the native selection back to
++  // its original step even when recovery ran after the workflow stopped.
++  const owned = new Set<string>();
++  const start = Date.parse(step.startedAt);
++  const end = step.endedAt === null ? Infinity : Date.parse(step.endedAt);
++  for (const run of runs) {
++    if (run.threadId !== thread.id) continue;
++    const parent = run.usageLimitContinuationOfRunId;
++    const requested = DateTime.toEpochMillis(run.requestedAt);
++    if (parent ? owned.has(parent) : requested >= start && requested < end) {
++      owned.add(run.id);
++    }
++  }
 +  const runtime = deriveThreadStructureRuntime(projection);
 +  const timestampFormat = useEnvironmentSettings(environmentId, (s) => s.timestampFormat);
 +  const messages = useMessages();
 +  const item = useUsageLimitRecoveryBannerItem(
-+    latest?.runId === runId &&
-+      latest.status === "failed" &&
++    latest?.status === "failed" &&
++      owned.has(latest.runId) &&
 +      runtime?.status === "failed" &&
 +      runtime.lastErrorClass === "usage_limit" &&
 +      runtime.usageLimitResetAt &&
@@ -9812,11 +9857,7 @@ index 0000000000000000000000000000000000000000..086687357b377181943fafabe2f2a4fe
 +}
 +
 +/** What the step left when its turns cannot be shown. */
-+function TranscriptFallback(props: {
-+  readonly step: WorkflowStep;
-+  readonly agentLink?: ReactNode;
-+  readonly older?: boolean;
-+}) {
++function TranscriptFallback(props: { readonly step: WorkflowStep; readonly older?: boolean }) {
 +  const text = stepFallbackText(props.step);
 +  let note: ReactNode = null;
 +  if (props.older === true) {
