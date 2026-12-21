@@ -1,0 +1,3725 @@
+diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
+index 25f498b9c087a6705df0b114a0724797d872387d..b67dc6082ca6893f5cb691c078ed7e95f256eeab 100644
+--- a/apps/web/src/components/Sidebar.browser.test.tsx
++++ b/apps/web/src/components/Sidebar.browser.test.tsx
+@@ -59,6 +59,7 @@ import type { Project } from "../types";
+ import Sidebar from "./Sidebar";
+ import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
+ import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
++import { SharedTooltipProvider } from "./ui/shared-tooltip";
+ import { SidebarProvider } from "./ui/sidebar";
+ 
+ vi.mock(import("../state/olderSettledShelf"), async (original) => {
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 2ed4e087211d91566967532d9c0a6144a43e8256..b073d2c2a1544bb218fa7c2afd62096fcd8a276b 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -237,12 +237,7 @@ import {
+ import { SidebarPointerSensor } from "./Sidebar.pointer";
+ import { createSidebarListMotion } from "./Sidebar.motion";
+ import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
+-import {
+-  pickSnoozePreset,
+-  resolveSnoozePresets,
+-  snoozeWakeLabel,
+-  type SnoozePreset,
+-} from "./Sidebar.snooze";
++import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
+ import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+ import { useStableCallback } from "../hooks/useStableCallback";
+ import {
+@@ -3794,15 +3789,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                             dragState?.activeKey === threadKey && dragTargetSection === "pinned"
+                           }
+                           sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
+-                          snoozeWakeLabelText={
+-                            section === "snoozed" &&
+-                            !outline?.sharedWakeAt &&
+-                            thread.snoozedUntil != null
+-                              ? snoozeWakeLabel(
+-                                  thread.snoozedUntil,
+-                                  { now: new Date().toISOString() },
+-                                  messages,
+-                                )
++                          snoozedUntil={
++                            section === "snoozed" && !outline?.sharedWakeAt
++                              ? (thread.snoozedUntil ?? null)
+                               : null
+                           }
+                           wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+@@ -4168,7 +4157,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           ) : null}
+         </SidebarGroup>
+       </SidebarContent>
+-      <SidebarChromeFooter />
++      <SidebarChromeFooter isElectron={isElectron} />
+     </SidebarFolderDrop>
+   );
+ }
+diff --git a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
+index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..badc51eabd9f8c965f216cd88e7c041c3c84941a 100644
+--- a/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
++++ b/apps/web/src/components/chat/ReadOnlyThreadTimeline.tsx
+@@ -14,6 +14,7 @@ import { useRef, useState, type ReactNode } from "react";
+ 
+ import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
+ import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
++import { useStableCallback } from "~/hooks/useStableCallback";
+ import { useTheme } from "~/hooks/useTheme";
+ import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
+ import type { ChatFileAttachment } from "~/types";
+@@ -91,6 +92,7 @@ export function ReadOnlyThreadTimeline(props: {
+     timelineAnchorMessageId: null,
+     setTimelineAnchor: ignore,
+   });
++  const scrollToEnd = useStableCallback(() => follow.scrollToEnd(true));
+   return (
+     <>
+       <div className="relative min-h-0 flex-1">
+@@ -133,14 +135,10 @@ export function ReadOnlyThreadTimeline(props: {
+           />
+         </SideThreadsOpenContext>
+         {follow.showScrollToBottom ? (
+-          <ScrollToEndButton
+-            summary={null}
+-            bottom={4}
+-            onScrollToEnd={() => follow.scrollToEnd(true)}
+-          />
++          <ScrollToEndButton summary={null} bottom={4} onScrollToEnd={scrollToEnd} />
+         ) : null}
+       </div>
+-      {props.children({ scrollToEnd: () => follow.scrollToEnd(true) })}
++      {props.children({ scrollToEnd })}
+     </>
+   );
+ }
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
+index 0f99901b30a81c72cb09d71708deb3df913a7742..895828dab5961e9e4e3b2ccce806a41459b3525f 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
+@@ -7,6 +7,7 @@ import {
+   type ServerProvider,
+ } from "@t3tools/contracts";
+ import * as Cause from "effect/Cause";
++import * as DateTime from "effect/DateTime";
+ import { AsyncResult } from "effect/reactivity";
+ import { expect, it, vi } from "vite-plus/test";
+ import { page } from "vite-plus/test/browser";
+@@ -280,3 +281,94 @@ it("opens an idle child beside the thread, and in its place with the modifier",
+   );
+   expect(panel().surfaces).toHaveLength(1);
+ });
++
++it("lays a right-to-left parent thread title out right to left", async () => {
++  setup();
++  const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
++  state.threadTitles = { source: parentTitle };
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={threadId}
++      showLineage
++      showSideChats
++    />,
++  );
++  const title = screen.getByText(parentTitle, { exact: true });
++  await expect.element(title).toBeVisible();
++  expect(title.element().getAttribute("dir")).toBe("rtl");
++});
++
++it("lays a right-to-left title out right to left in the Lineage row tooltip", async () => {
++  setup();
++  const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
++  state.threadTitles = { source: parentTitle };
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={threadId}
++      showLineage
++      showSideChats
++    />,
++  );
++  await screen.getByText(parentTitle, { exact: true }).hover();
++  const tooltipTitle = page.getByText(parentTitle, { exact: true }).last();
++  await vi.waitFor(() => {
++    expect(page.getByText(parentTitle, { exact: true }).all()).toHaveLength(2);
++  });
++  await expect.element(tooltipTitle).toBeVisible();
++  expect(tooltipTitle.element().closest("button")).toBeNull();
++  expect(tooltipTitle.element().getAttribute("dir")).toBe("rtl");
++});
++
++it("shows a queued follow-up to a linked-environment thread in that thread's one row", async () => {
++  setup();
++  const projection = makeThreadProjectionFixture();
++  const remoteChild = {
++    environmentId: EnvironmentId.make("linked"),
++    threadId: ThreadId.make("remote-thread"),
++    label: "Linked machine",
++  };
++  const task = (id: string, status: string, startedAt: string, completedAt: string | null) => ({
++    id: NodeId.make(id),
++    threadId: projection.thread.id,
++    runId: null,
++    parentNodeId: NodeId.make("parent"),
++    origin: "app_owned",
++    createdBy: "agent",
++    driver: "claudeAgent",
++    providerInstanceId: projection.thread.providerInstanceId,
++    providerThreadId: null,
++    childThreadId: null,
++    remoteChild,
++    nativeTaskRef: null,
++    prompt: id,
++    title: "Remote work",
++    model: null,
++    status,
++    result: null,
++    startedAt: DateTime.makeUnsafe(startedAt),
++    completedAt: completedAt === null ? null : DateTime.makeUnsafe(completedAt),
++    updatedAt: DateTime.makeUnsafe(startedAt),
++  });
++  state.remoteShells.set("linked/remote-thread", { title: "Remote work" });
++  state.projection = {
++    ...projection,
++    subagents: [
++      task("delegate", "completed", "2026-12-17T12:45:00.000Z", "2026-12-17T13:10:59.000Z"),
++      task("follow-up-1", "running", "2026-12-17T13:11:37.000Z", null),
++      task("follow-up-2", "pending", "2026-12-17T13:15:09.000Z", null),
++    ],
++  };
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={projection.thread.id}
++      showLineage
++      showSideChats
++    />,
++  );
++  await expect.element(screen.getByText("Lineage · 1 running")).toBeVisible();
++  // Previous agents stays collapsed, so every visible row is in the active group.
++  expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
++});
+diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index ae2f3058423652052f72653adecf397382440ebd..e56c11b76103b5912e6d78c066514e109038078a 100644
+--- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
++++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+@@ -24,7 +24,10 @@ import {
+   type ThreadRelationshipEdge,
+   type ThreadRelationshipWalkRow,
+ } from "@t3tools/client-runtime/state/thread-relationships";
+-import { partitionProjectionSubagents } from "@t3tools/client-runtime/state/thread-subagents";
++import {
++  isPreferredRemoteSubagent,
++  partitionProjectionSubagents,
++} from "@t3tools/client-runtime/state/thread-subagents";
+ import {
+   canDetachThreadProviderSession,
+   resolveLatestMergeBackRun,
+@@ -91,9 +94,16 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
+ import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
+ import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
+ import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
++import { useStableCallback } from "../../hooks/useStableCallback";
+ import { useOwnerWindow } from "../../lib/ownerWindow";
++import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+ import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
+-import { useRightPanelStore } from "../../rightPanelStore";
++import {
++  rightPanelHostRef,
++  selectThreadRightPanelState,
++  useRightPanelStore,
++  withoutConversationSurfaces,
++} from "../../rightPanelStore";
+ 
+ import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+ import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
+@@ -101,6 +111,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ import { toastManager } from "../ui/toast";
+ import { Spinner } from "../ui/spinner";
+ import { cn } from "~/lib/utils";
++import { textDirection } from "~/textDirection";
+ import {
+   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+   THREAD_DETAILS_PANEL_ICON_CLASS,
+@@ -269,7 +280,9 @@ function relationshipThreadTitle(input: {
+ function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+   return (
+     <>
+-      <span className="block font-medium">{props.title}</span>
++      <span className="block font-medium" dir={textDirection(props.title)}>
++        {props.title}
++      </span>
+       <span className="block text-muted-foreground">{props.hint}</span>
+     </>
+   );
+@@ -547,6 +560,29 @@ export function ThreadRelationshipsPanel(props: {
+   const parentProjection = useQuietThreadProjection(parentRef)?.projection;
+   const navigate = useNavigate();
+   const view = useOwnerWindow();
++  const subagentsOpen = useRightPanelStore((state) => {
++    const stored = selectThreadRightPanelState(state.byThreadKey, rightPanelHostRef(ref));
++    const panel = view !== window ? withoutConversationSurfaces(stored) : stored;
++    return panel.isOpen && panel.activeSurfaceId === "subagents";
++  });
++  const toggleSubagents = () => {
++    const panels = useRightPanelStore.getState();
++    if (subagentsOpen) {
++      panels.setMaximized(rightPanelHostRef(ref), false);
++      panels.close(ref);
++      // Closing the panel can remount this button in the inline details card.
++      requestWorkspaceFocus(
++        {
++          area: "details",
++          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
++        },
++        view.document,
++      );
++    } else {
++      panels.open(ref, "subagents");
++    }
++  };
++  const onToggleSubagents = useStableCallback(toggleSubagents);
+   const trigger = useSideThreadTrigger();
+   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
+   const stopSession = useAtomCommand(threadEnvironment.stopSession);
+@@ -701,15 +737,25 @@ export function ThreadRelationshipsPanel(props: {
+     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
+   );
+   const reopened = useReopenedRemoteTasks(ref);
++  // Each follow-up sent to a linked thread is its own task; the thread gets one row, like local ones.
++  const remoteByChild = new Map<string, RemoteSubagent>();
++  for (const agent of (projection?.subagents ?? []).filter(
++    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
++  )) {
++    // A reopened task runs again; its recorded times belong to the earlier run.
++    const remote = reopened.has(agent.id)
++      ? { ...agent, status: "running" as const, startedAt: null }
++      : agent;
++    const key = scopedThreadKey(
++      scopeThreadRef(remote.remoteChild.environmentId, remote.remoteChild.threadId),
++    );
++    const current = remoteByChild.get(key);
++    if (current === undefined || isPreferredRemoteSubagent(remote, current)) {
++      remoteByChild.set(key, remote);
++    }
++  }
+   const { remoteActive = [], remotePrevious = [] } = groupBy(
+-    (projection?.subagents ?? [])
+-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
+-      // A reopened task runs again; its recorded times belong to the earlier run.
+-      .map((remote) => ({
+-        remote: reopened.has(remote.id)
+-          ? { ...remote, status: "running" as const, startedAt: null }
+-          : remote,
+-      })),
++    [...remoteByChild.values()].map((remote) => ({ remote })),
+     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+   );
+   const groups: ReadonlyArray<{
+@@ -729,10 +775,13 @@ export function ThreadRelationshipsPanel(props: {
+   ];
+   const runningCount =
+     (projection?.subagents.filter(
+-      (agent) => agent.childThreadId === null && agent.status === "running",
++      (agent) =>
++        agent.childThreadId === null &&
++        agent.remoteChild === undefined &&
++        agent.status === "running",
+     ).length ?? 0) +
+     active.filter(({ edge }) => edge.status === "running").length +
+-    reopened.size;
++    remoteActive.filter(({ remote }) => remote.status === "running").length;
+ 
+   // A linked environment's agent may have delegated this thread from there.
+   const delegatedFrom = currentThread?.delegatedFrom;
+@@ -896,6 +945,8 @@ export function ThreadRelationshipsPanel(props: {
+       ? projectedAgent
+       : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
+     const failed = rowStatus === "failed" || rowStatus === "error";
++    // A parked agent is idle but alive; it reads as waiting instead of its finished time.
++    const parked = projectedAgent?.parked === true;
+     const canStop =
+       agent &&
+       (agent.origin === "app_owned" ||
+@@ -951,7 +1002,7 @@ export function ThreadRelationshipsPanel(props: {
+         providers={providers}
+         driver={providerDriver}
+         elapsed={<AgentElapsed agent={agent} />}
+-        status={agent.status}
++        status={parked ? "waiting" : agent.status}
+         result={agent.result}
+         progress={agent.progress}
+         parentThread={currentThread ?? undefined}
+@@ -972,14 +1023,20 @@ export function ThreadRelationshipsPanel(props: {
+           status={rowStatus}
+         />
+         <span className="min-w-0 flex-1">
+-          <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
++          <span
++            className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
++            dir={textDirection(threadTitle)}
++          >
+             {threadTitle}
+           </span>
+         </span>
+         {agent ? null : (
+           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+         )}
+-        {agent && !failed && (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
++        {agent &&
++        !failed &&
++        !parked &&
++        (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+           <span
+             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
+           >
+@@ -993,7 +1050,7 @@ export function ThreadRelationshipsPanel(props: {
+                 : `shrink-0 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"} ${trailingVisibilityClass}`
+             }
+           >
+-            {threadRelationshipStatusLabel(rowStatus, m)}
++            {threadRelationshipStatusLabel(parked ? "waiting" : rowStatus, m)}
+           </span>
+         ) : null}
+       </>
+@@ -1134,6 +1191,7 @@ export function ThreadRelationshipsPanel(props: {
+     remoteActive.length > 0 ||
+     remotePrevious.length > 0 ||
+     hasProjectionSubagents;
++  const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
+ 
+   return (
+     <TooltipProvider>
+@@ -1166,11 +1224,13 @@ export function ThreadRelationshipsPanel(props: {
+                         size="icon-xs"
+                         variant="ghost"
+                         part="icon"
+-                        aria-label={gt`Open subagents in panel`}
+-                        onClick={() => useRightPanelStore.getState().open(ref, "subagents")}
++                        data-lineage-subagents
++                        aria-label={panelLabel}
++                        aria-expanded={subagentsOpen}
++                        onClick={onToggleSubagents}
+                       />
+                     }
+-                    label={gt`Open subagents in panel`}
++                    label={panelLabel}
+                     side="left"
+                   >
+                     <PanelRightIcon className="size-3.5" />
+diff --git a/apps/web/src/components/settings/SidebarRowLayoutRow.tsx b/apps/web/src/components/settings/SidebarRowLayoutRow.tsx
+index 13bbeb53fdf1b9d09aaac67a548b1401d48a55a2..b9dba084fbb6878e9ea14c442d340cd51f713c52 100644
+--- a/apps/web/src/components/settings/SidebarRowLayoutRow.tsx
++++ b/apps/web/src/components/settings/SidebarRowLayoutRow.tsx
+@@ -793,7 +793,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
+                 dropVerb={null}
+                 dragOverPinned={false}
+                 sweepAction={null}
+-                snoozeWakeLabelText={null}
++                snoozedUntil={null}
+                 wokeAt={sample.wokeAt}
+                 isActive={sample.thread.id === selectedId}
+                 isRouteThread={false}
+diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
+index 41d7914bb71c2eb5b732a67e90bd247220f624b7..c3282f2bd906ca65a934e4be1d97300da94d6926 100644
+--- a/apps/web/src/components/sidebar/SidebarChrome.tsx
++++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
+@@ -271,7 +271,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+   };
+ 
+   return (
+-    <SidebarMenu className="flex-row items-center">
++    // Keep room for undo and updates at the minimum sidebar width.
++    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
+       {isOnUtilityPage ? (
+         <SidebarMenuItem className="min-w-0 flex-1">
+           <SidebarMenuButton onClick={handleBackClick}>
+@@ -313,20 +314,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
+       )}
+       <SidebarThreadUndoNotice />
+       <SidebarUpdatePill />
++      <SidebarHostPressureWarning />
+     </SidebarMenu>
+   );
+ });
+ 
+-export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
++export const SidebarChromeFooter = memo(function SidebarChromeFooter({
++  isElectron,
++}: {
++  isElectron: boolean;
++}) {
+   return (
+-    <SidebarFooter>
++    <SidebarFooter className="@container">
+       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+-        <SidebarHostPressureWarning />
+         <SidebarProviderUpdatePill />
+         <SidebarUpdateArchitectureWarning />
+       </div>
+-      <SidebarUtilityMenu />
++      <div className={cn(isElectron && "drag-region")}>
++        <SidebarUtilityMenu />
++      </div>
+     </SidebarFooter>
+   );
+ });
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..dfb02368ea9a4c2840ccfb1017885e3f94f87ef4 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -128,8 +128,13 @@ import {
+   useLinkedThreadPullRequestWithSupport,
+   ThreadSearchPullRequestNumber,
+ } from "../ThreadStatusIndicators";
+-import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
+-import { useThreadShell } from "../../state/entities";
++import {
++  pickSnoozePreset,
++  resolveSnoozePresets,
++  snoozeWakeLabel,
++  type SnoozePreset,
++} from "../Sidebar.snooze";
++import { useQuietThreadShell } from "../../state/entities";
+ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+ import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
+ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
+@@ -196,7 +201,7 @@ function PendingSyncLabel() {
+ 
+ // Subscribes to the minute tick itself, so only the label re-renders each
+ // minute. The minute is passed as the clock so it is the formatter's input.
+-function RelativeTimeLabel(props: { timestamp: string | null }) {
++export function RelativeTimeLabel(props: { timestamp: string | null }) {
+   const nowMinute = useNowMinute();
+   const m = useMessages();
+   return props.timestamp === null
+@@ -204,6 +209,12 @@ function RelativeTimeLabel(props: { timestamp: string | null }) {
+     : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+ }
+ 
++export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
++  const nowMinute = useNowMinute();
++  const m = useMessages();
++  return snoozeWakeLabel(props.snoozedUntil, { now: `${nowMinute}:00.000Z` }, m);
++}
++
+ export function JumpHintBadge(props: { label: string }) {
+   return (
+     <Kbd aria-hidden data-jump-hint>
+@@ -608,9 +619,8 @@ export function SortableThreadRow(
+     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
+     isDragging: isDragging && !contextDrag,
+   };
+-  // The sidebar arranges rows from quiet shells, which hold still while a
+-  // thread streams; reading the live shell here re-renders only this row.
+-  const liveThread = useThreadShell(
++  // Quiet shells skip opens increments and running streaming-tick count/preview churn.
++  const liveThread = useQuietThreadShell(
+     scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id),
+   );
+   // A runtime on the arranged copy but not the run-less live shell is the list's launch overlay.
+@@ -702,7 +712,7 @@ type SidebarThreadRowProps = {
+   dropVerb: SidebarDropVerb | null;
+   dragOverPinned: boolean;
+   sweepAction: SidebarSweepAction | null;
+-  snoozeWakeLabelText: string | null;
++  snoozedUntil: string | null;
+   wokeAt: string | null;
+   isActive: boolean;
+   // Set on the active row only; scrolls it into view when a reveal is owed.
+@@ -1921,11 +1931,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                     <span className="text-xs">
+                       <PendingSyncLabel />
+                     </span>
+-                  ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
++                  ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
+                     <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                       {/* The clock tells a wake time from an age at a glance. */}
+                       <AlarmClockIcon aria-hidden className="size-3" />
+-                      {props.snoozeWakeLabelText}
++                      <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
+                     </span>
+                   ) : (inFolder ? isWokeStatus : isWoke) ? (
+                     <SharedTooltipTrigger
+@@ -2292,7 +2302,8 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
+ }) {
+   const messages = useMessages();
+   const thread =
+-    useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
++    useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
++    props.thread;
+   const accessibility = resolveSidebarRowAccessibility({
+     title: thread.title,
+     statusLabel: null,
+diff --git a/apps/web/src/components/workflows/WorkflowDecision.tsx b/apps/web/src/components/workflows/WorkflowDecision.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..61cd55acbe4979f2b91423f4b359862d5f6b4587
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowDecision.tsx
+@@ -0,0 +1,339 @@
++import { parseUrl } from "@t3tools/shared/url";
++import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
++import { T, useGT, Var } from "gt-react";
++import { useId, useRef, useState } from "react";
++import { useClientSettings } from "../../hooks/useSettings";
++import { formatFullTimestamp } from "../../timestampFormat";
++import { QuestionOption } from "../chat/QuestionOption";
++import { Button } from "../ui/button";
++import { Spinner } from "../ui/spinner";
++import { Textarea } from "../ui/textarea";
++import { type AttentionItem, workflowIpd } from "./workflowAttention";
++import { useWorkflowDecision } from "./workflowDecisionState";
++
++function record(value: unknown): Record<string, unknown> {
++  return typeof value === "object" && value !== null && !Array.isArray(value)
++    ? (value as Record<string, unknown>)
++    : {};
++}
++
++function detailText(value: unknown): string {
++  if (typeof value === "string") return value.trim();
++  if (Array.isArray(value))
++    return value.map((line) => (typeof line === "string" ? line : JSON.stringify(line))).join("\n");
++  return typeof value === "object" && value !== null ? JSON.stringify(value, null, 2) : "";
++}
++
++// Keep the body plain text except for web references. Never render HTML or media.
++function renderQuestionBody(body: string) {
++  const destinations = new Set<string>();
++  const parts = [];
++  let start = 0;
++  for (const match of body.matchAll(/!?\[([^\]\n]*)\]\(([^\s)]+)\)|https?:\/\/[^\s<>()]+/gi)) {
++    const url = match[2] ?? match[0];
++    const parsed = parseUrl(url);
++    if (match[0].startsWith("!") || !/^https?:\/\//i.test(url) || !parsed) continue;
++    if (destinations.has(parsed.href)) continue;
++    destinations.add(parsed.href);
++    parts.push(
++      body.slice(start, match.index),
++      <a
++        key={match.index}
++        href={url}
++        target="_blank"
++        rel="noopener noreferrer"
++        className="text-primary underline"
++      >
++        {match[1] || url}
++      </a>,
++    );
++    start = match.index + match[0].length;
++  }
++  return {
++    destinations,
++    content: (
++      <>
++        {parts}
++        {body.slice(start)}
++      </>
++    ),
++  };
++}
++
++export function WorkflowDecision({ item }: { item: AttentionItem }) {
++  const gt = useGT();
++  const format = useClientSettings((s) => s.timestampFormat);
++  const { question } = item;
++  const { draft, canAnswer, locked, edit, submit, recheck } = useWorkflowDecision(item);
++  const [confirmation, setConfirmation] = useState<typeof draft | null>(null);
++  const [invalid, setInvalid] = useState<typeof draft | null>(null);
++  const reasonRef = useRef<HTMLTextAreaElement>(null);
++  const errorId = useId();
++  const view = readWorkflowQuestion(question);
++  const body = view.body && view.body !== view.title ? renderQuestionBody(view.body) : null;
++  const links = new Map<string, string>();
++  for (const { url, label } of view.links) {
++    const href = new URL(url).href;
++    if (!body?.destinations.has(href)) links.set(href, label);
++  }
++  const source = workflowIpd(question)?.issueUrl;
++  if (source) {
++    const href = new URL(source).href;
++    if (!links.has(href) && !body?.destinations.has(href)) links.set(href, item.source || source);
++  }
++  const request = record(question.request);
++  const values = view.choices.map(({ value }) => value);
++  const valid =
++    Array.isArray(request.choices) &&
++    values.length > 0 &&
++    values.length === request.choices.length &&
++    values.every((value) => value.trim() !== "") &&
++    new Set(values).size === values.length;
++  const data = record(request.data);
++  const policy = question.kind === "approval" && question.name === "human-approval";
++  const recovery = question.kind === "approval-recovery" && question.name === "recover-approval";
++  const kind =
++    item.kindLabel ??
++    (question.kind === "approval"
++      ? gt`Approval needed`
++      : question.kind === "approval-recovery"
++        ? gt`Recovery needed`
++        : gt`Question`);
++  const effects = new Map<string, string>(
++    policy
++      ? [
++          ["approve", gt`Release this scope after workflow checks.`],
++          ["reject", gt`Record a rejection.`],
++          ["defer", gt`End this request without releasing work.`],
++        ]
++      : recovery
++        ? [
++            ["retry", gt`Return to intake for fresh checks without approving.`],
++            ["hold", gt`Stop automatic attempts until a new request without approving.`],
++          ]
++        : [],
++  );
++  const scope = policy ? detailText(data.approvalRequired) : "";
++  const context =
++    policy || recovery
++      ? [
++          [gt`Diagnostic`, data.diagnostic],
++          [gt`Instructions`, data.instructions],
++          [gt`Summary`, data.summary],
++          [gt`Recommendation`, data.recommendation],
++          [gt`Options`, data.options],
++          [gt`Risks`, data.risks],
++          [gt`Council input`, data.councilInput],
++        ]
++          .map(([label, value]) => ({ label: String(label), text: detailText(value) }))
++          .filter(({ text }) => text && text !== scope && !view.body?.includes(text))
++      : [];
++  const selection = view.choices.find((choice) => choice.value === draft.choice);
++  const confirming = confirmation === draft;
++  const required = selection?.requireReason === true;
++  const pending = draft.phase === "sending" || draft.phase === "checking";
++  const closed = draft.phase === "closed" || draft.phase === "sent";
++  const choose = (choice: string) => {
++    if (!locked && valid) edit({ choice });
++  };
++  const send = () => {
++    if (!selection || locked || !valid) return;
++    if (required && !draft.reason.trim()) {
++      setInvalid(draft);
++      reasonRef.current?.focus();
++      return;
++    }
++    if (
++      !confirming &&
++      question.kind === "approval" &&
++      ["approve", "reject"].includes(selection.value)
++    ) {
++      setConfirmation(draft);
++      return;
++    }
++    setConfirmation(null);
++    void submit();
++  };
++
++  return (
++    <section
++      className="flex min-w-0 flex-col gap-2 wrap-anywhere text-sm"
++      aria-label={view.title}
++      onKeyDown={(event) => {
++        event.stopPropagation();
++        if (
++          event.target === reasonRef.current ||
++          event.altKey ||
++          event.ctrlKey ||
++          event.metaKey ||
++          event.repeat ||
++          !/^[1-9]$/.test(event.key)
++        )
++          return;
++        const choice = view.choices[Number(event.key) - 1];
++        if (choice) {
++          event.preventDefault();
++          choose(choice.value);
++        }
++      }}
++    >
++      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
++        <span>{kind}</span>
++        <span>{item.workflow}</span>
++        <span>{item.environmentLabel}</span>
++        <time dateTime={question.askedAt}>{formatFullTimestamp(question.askedAt, format)}</time>
++      </div>
++      <h3 className="whitespace-pre-wrap font-semibold" dir="auto">
++        {view.title}
++      </h3>
++      {scope && !view.body?.includes(scope) ? (
++        <p className="whitespace-pre-wrap">
++          <strong>
++            <T>Approval required</T>
++          </strong>{" "}
++          {scope}
++        </p>
++      ) : null}
++      {body ? (
++        <p className="whitespace-pre-wrap" dir="auto">
++          {body.content}
++        </p>
++      ) : null}
++      {context.length ? (
++        <details open={context.every(({ text }) => text.length < 240)}>
++          <summary className="cursor-pointer text-xs font-medium text-secondary-label">
++            <T>Decision details</T>
++          </summary>
++          <dl>
++            {context.map(({ label, text }) => (
++              <div key={label} className="mt-1">
++                <dt className="text-xs font-medium text-secondary-label">{label}</dt>
++                <dd className="whitespace-pre-wrap">{text}</dd>
++              </div>
++            ))}
++          </dl>
++        </details>
++      ) : null}
++      {links.size ? (
++        <div className="flex flex-wrap gap-x-3">
++          {[...links].map(([url, label]) => (
++            <a
++              key={url}
++              target="_blank"
++              rel="noopener noreferrer"
++              href={url}
++              className="text-primary underline"
++            >
++              {label}
++            </a>
++          ))}
++        </div>
++      ) : null}
++      {!valid ? (
++        <p role="status">
++          <T>Cannot answer this question</T>
++        </p>
++      ) : closed ? (
++        <p role="status">{draft.phase === "sent" ? gt`Answer sent` : gt`No longer pending`}</p>
++      ) : (
++        <>
++          <div>
++            {view.choices.map(({ value, description }, index) => (
++              <QuestionOption
++                key={value}
++                label={value}
++                description={description ?? effects.get(value)}
++                selected={draft.choice === value}
++                onSelect={() => choose(value)}
++                disabled={locked}
++                shortcut={index < 9 && !locked ? String(index + 1) : null}
++              />
++            ))}
++          </div>
++          {item.stale ? (
++            <p role="status">
++              <T>Waiting for synchronization</T>
++            </p>
++          ) : !canAnswer ? (
++            <p role="status">
++              <T>You don’t have permission to answer</T>
++            </p>
++          ) : (
++            <>
++              <Textarea
++                size="sm"
++                rows={1}
++                placeholder={required ? gt`Reason required` : gt`Reason (optional)`}
++                aria-label={gt`Reason`}
++                value={draft.reason}
++                ref={reasonRef}
++                aria-required={required}
++                aria-invalid={invalid === draft}
++                aria-describedby={invalid === draft ? errorId : undefined}
++                disabled={locked}
++                onChange={(event) => edit({ reason: event.target.value })}
++              />
++              {invalid === draft ? (
++                <p id={errorId} role="alert" className="text-xs text-destructive">
++                  <T>This choice requires a reason.</T>
++                </p>
++              ) : null}
++              {draft.error ? (
++                <p role="alert" className="text-xs text-destructive">
++                  {draft.error}
++                </p>
++              ) : null}
++              {confirming && selection ? (
++                <p role="status" className="font-medium">
++                  <T>
++                    Confirm <Var>{selection.value}</Var> for <Var>{scope || view.title}</Var>?
++                  </T>
++                </p>
++              ) : null}
++              <div className="flex flex-wrap items-center gap-2">
++                {pending ? (
++                  <span role="status" className="flex items-center gap-2">
++                    <Spinner />
++                    {draft.phase === "sending"
++                      ? gt`Sending ${{ choice: draft.choice ?? "" }}`
++                      : gt`Checking answer`}
++                  </span>
++                ) : draft.phase === "unknown" ? (
++                  <>
++                    <span role="status">
++                      <T>Waiting for confirmation</T>
++                    </span>
++                    <Button
++                      size="sm"
++                      variant="outline"
++                      type="button"
++                      onClick={() => void recheck()}
++                    >
++                      <T>Check again</T>
++                    </Button>
++                  </>
++                ) : (
++                  <>
++                    {confirming ? (
++                      <Button
++                        type="button"
++                        size="sm"
++                        variant="outline"
++                        onClick={() => setConfirmation(null)}
++                      >
++                        <T>Cancel</T>
++                      </Button>
++                    ) : null}
++                    <Button type="button" size="sm" disabled={locked || !selection} onClick={send}>
++                      {confirming ? gt`Confirm decision` : gt`Submit answer`}
++                    </Button>
++                  </>
++                )}
++              </div>
++            </>
++          )}
++        </>
++      )}
++    </section>
++  );
++}
+diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
+index 0f19cd223321b9ca23f99a6cc9148d4675defba0..cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc 100644
+--- a/apps/web/src/components/workflows/WorkflowInbox.tsx
++++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
+@@ -1,6 +1,6 @@
+ import * as Schema from "effect/Schema";
+ import { Atom } from "effect/reactivity";
+-import { useAtom, useAtomValue } from "@effect/atom-react";
++import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
+ import { LegendList, type LegendListRef } from "@legendapp/list/react";
+ import {
+   isAtomCommandInterrupted,
+@@ -36,7 +36,7 @@ import {
+   PanelsTopLeftIcon,
+   WorkflowIcon,
+ } from "lucide-react";
+-import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
++import { useContext, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+ 
+ import { isCommandPaletteOpen } from "../../commandPaletteBus";
+ import { useMediaQuery } from "../../hooks/useMediaQuery";
+@@ -47,6 +47,7 @@ import { formatRelativeTimeLabel } from "../../timestampFormat";
+ import { useEnvironmentQuery } from "../../state/query";
+ import { serverEnvironment } from "../../state/server";
+ import { useAtomCommand } from "../../state/use-atom-command";
++import { textDirection } from "../../textDirection";
+ import ChatMarkdown from "../ChatMarkdown";
+ import { Button } from "../ui/button";
+ import { Input } from "../ui/input";
+@@ -262,7 +263,11 @@ export function WorkflowInbox({
+   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
+   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
+   const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
+-  const [reasons, setReasons] = useAtom(workflowReasonsAtom(environmentId));
++  // Read on demand: only the preview shows the draft, so typing re-renders it, not the list.
++  const registry = useContext(RegistryContext);
++  const reasonFor = (key: string) =>
++    registry.get(workflowReasonsAtom(environmentId)).get(key)?.trim() ?? "";
++  const setReasons = useAtomSet(workflowReasonsAtom(environmentId));
+   const [armed, setArmed] = useState<{ readonly key: string; readonly choice: string } | null>(
+     null,
+   );
+@@ -675,7 +680,7 @@ export function WorkflowInbox({
+   const submit = async (row: WorkflowInboxRow, choice: WorkflowQuestionChoice) => {
+     const question = row.ask;
+     if (!askOpen(question) || pending.has(question.key) || !canAnswer) return;
+-    const reason = reasons.get(question.key)?.trim() ?? "";
++    const reason = reasonFor(question.key);
+     if (choice.requireReason && reason === "") {
+       setArmed({ key: question.key, choice: choice.value });
+       reasonInput.current?.focus();
+@@ -750,7 +755,7 @@ export function WorkflowInbox({
+       if (choice === undefined || pending.has(ask.key)) return false;
+       event.preventDefault();
+       setArmed({ key: ask.key, choice: choice.value });
+-      if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
++      if (choice.requireReason && reasonFor(ask.key) === "") {
+         reasonInput.current?.focus();
+       } else if (toList) {
+         focusList();
+@@ -1368,7 +1373,7 @@ export function WorkflowInbox({
+               error={errors.get(ask.key) ?? null}
+               armed={armed?.key === ask.key ? armed.choice : null}
+               canAnswer={canAnswer}
+-              reason={reasons.get(ask.key) ?? ""}
++              environmentId={environmentId}
+               reasonRef={reasonInput}
+               steps={detail.data?.steps ?? []}
+               links={links ?? { inApp: [], external: [] }}
+@@ -1588,7 +1593,7 @@ function InboxPreview({
+   error,
+   armed,
+   canAnswer,
+-  reason,
++  environmentId,
+   reasonRef,
+   steps,
+   links,
+@@ -1614,7 +1619,7 @@ function InboxPreview({
+   readonly error: string | null;
+   readonly armed: string | null;
+   readonly canAnswer: boolean;
+-  readonly reason: string;
++  readonly environmentId: EnvironmentId;
+   readonly reasonRef: React.RefObject<HTMLTextAreaElement | null>;
+   readonly steps: ReadonlyArray<WorkflowStep>;
+   readonly links: WorkflowInboxLinks;
+@@ -1635,6 +1640,7 @@ function InboxPreview({
+   readonly runDetail: ReactNode;
+ }) {
+   const gt = useGT();
++  const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
+   const [reasonFocused, setReasonFocused] = useState(false);
+   const { view } = ask;
+   const { run } = row;
+@@ -1793,6 +1799,7 @@ function InboxPreview({
+               rows={2}
+               className="mt-2"
+               value={reason}
++              dir={textDirection(reason) ?? "auto"}
+               disabled={locked}
+               aria-label={gt`Reason for ${{ title: view.title }}`}
+               placeholder={gt`Reason (r). Goes with whichever answer you pick.`}
+diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7 100644
+--- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
++++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
+@@ -2074,6 +2074,7 @@ function WorkflowQuestionCard({
+             size="sm"
+             autoFocus
+             value={reason}
++            dir={textDirection(reason) ?? "auto"}
+             disabled={busy || !canAnswer}
+             aria-label={gt`Reason for ${{ title: view.title }}`}
+             placeholder={gt`Why, in a sentence. It goes with whichever answer you pick.`}
+diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
+index d5695508aa8127c9c16b5abc2b54c3c17f72e22c..11c7c030bf02c3869df1b1e7833709a5be279d6c 100644
+--- a/apps/web/src/i18n/translations/de.json
++++ b/apps/web/src/i18n/translations/de.json
+@@ -3635,6 +3635,9 @@
+   "d6e16bc660376879": ["Läuft · ", ["label"]],
+   "82aeb2358dc16045": ["Wartet auf ", ["groups"]],
+   "1bd9dfcadea4c554": ["Führt ", ["groups"], " aus"],
++  "4b4347a583a51a97": "Braucht dich",
++  "2b33fbdee40824e8": "Braucht dich",
++  "94d9357656f20c22": ["Wartet auf dich · ", ["tasks"]],
+   "d0a56145cb89b208": "Wartet auf einen Subagenten",
+   "b20c254fc4f4c948": "Führt einen Subagenten aus",
+   "70e182db5b885c48": "Wartet auf einen Befehl",
+@@ -23342,6 +23345,7 @@
+   "37369a29116b293b": "Zurück zu Subagenten",
+   "8d085c9ed0273724": "Gesamten Workflow stoppen",
+   "e7f34f4a3a1ad8ad": "Subagent stoppen",
++  "dff03ea9a1e7f90c": "Rechtes Panel schließen",
+   "06dea1c0b1c820eb": "Subagenten im Panel öffnen",
+   "ab3eb29c2afd79f9": "Eingabe erforderlich",
+   "bb587c71ad619254": "Subagenten konnten nicht geladen werden",
+@@ -23491,5 +23495,221 @@
+   "020d18c320e5dd3f": "Nach unten",
+   "f706aecb14cff5d5": ["Eingabe: ", ["tokens"], ", ", ["cached"], " im Cache"],
+   "4dfea773d58f15a8": ["Eingabe: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Ausgabe: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Nichts ausgewählt",
++  "6a1d62b29c4562f0": "Labs-Funktionen sind nicht stabil",
++  "d35a2f7b216acf35": "Alles in Labs ist noch in Arbeit. Die Funktionen hier können sich mit jedem Update ändern, kaputtgehen oder verschwinden, und manche wirken sich auf deine Threads und Rechner aus.",
++  "66825eec862c9c1c": "Schalte nur ein, was du ausprobieren möchtest. Du kannst alles hier später wieder ausschalten.",
++  "454bb336dd9f898e": "Zurück",
++  "0cba1f5dd57f69fe": "Verstanden",
++  "7fb7ec3e37bcad13": "Speichern fehlgeschlagen. Versuch es noch einmal.",
++  "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
++  "7396d44bd1e6a2d7": "Suche leeren",
++  "17465962a6b31078": "Keine passenden archivierten Threads",
++  "bf48d23c0e9359d6": "Versuch einen anderen Titel, ein anderes Projekt oder eine andere Umgebung.",
++  "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
++  "c38ec1ad5100c82e": "Manuelles Update erforderlich",
++  "bfd4ecb7c3b3287e": "Downloads öffnen",
++  "f463760dbdf1e4fa": ["Aktualisiere T3 Code auf diesem Computer manuell auf ", ["version"], "."],
++  "280f5129804c69ed": [["label"], " (optional)"],
++  "025dcc42eb22e58a": "Threads bei deiner letzten Nachricht öffnen",
++  "3b2d9ef9d4799c03": "Threads öffnen",
++  "a4b4399b75cd2179": "Zeigt deine letzte Nachricht oben und die Antwort darunter, statt ans Ende zu springen.",
++  "1b8cfc667adcf52e": "Threads bei deiner letzten Nachricht öffnen auf Standard zurücksetzen",
++  "e49e4b1059a2797c": "scrollen position anker springen unten ende letzte nachricht antwort anfang lesen",
++  "f2e105ed82b1ed6f": "Übersprungene Einträge werden geladen…",
++  "6b499328e2821246": "Übersprungene Einträge laden",
++  "8e13d7c081a05ceb": "Gruppe bearbeiten",
++  "4ee6b4e9f9d6e111": "Ändere Name, Symbol und Farbe der Gruppe.",
++  "6e2bc642c17e5d14": "Symbol entfernen",
++  "69d1141bccec3edb": "Gruppe bearbeiten",
++  "59ca3b2b117d0f54": "Arbeit",
++  "afbbef0baf3004c3": "Code",
++  "24d6ed67b6dcbe09": "Dateien",
++  "a3a314ba1c5a1eb1": "Status",
++  "ef680014dbe0b225": "Objekte",
++  "09836b4f20f745f2": "Orte",
++  "fa2be7d39b4fcad2": "Arbeit und Technik",
++  "a20c235845dc6f7e": "Ideen und Status",
++  "f98a3eced4876b0c": "Freizeit und Leben",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monogramm",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " T3-Feedbackbericht verfasst"],
++        "other": [["count"], " T3-Feedbackberichte verfasst"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Versucht, ", ["count"], " T3-Feedbackbericht zu verfassen"],
++        "other": ["Versucht, ", ["count"], " T3-Feedbackberichte zu verfassen"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3-Feedback verfasst",
++        "declined": "Verfassen von T3-Feedback abgelehnt",
++        "failed": "T3-Feedback konnte nicht verfasst werden",
++        "inProgress": "T3-Feedback wird verfasst",
++        "other": "T3-Feedback wird verfasst",
++        "stopped": "Verfassen von T3-Feedback abgebrochen"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["T3-Tools ", ["count"], "-mal durchsucht"],
++        "other": ["T3-Tools ", ["count"], "-mal durchsucht"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"],
++        "other": ["Versucht, T3-Tools ", ["count"], "-mal zu durchsuchen"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3-Tools durchsucht",
++        "declined": "Durchsuchen von T3-Tools abgelehnt",
++        "failed": "T3-Tools konnten nicht durchsucht werden",
++        "inProgress": "T3-Tools werden durchsucht",
++        "other": "T3-Tools werden durchsucht",
++        "stopped": "Durchsuchen von T3-Tools abgebrochen"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal festgelegt"],
++        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal festgelegt"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal festzulegen"],
++        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal festzulegen"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"],
++        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal aufgelistet"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"],
++        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal aufzulisten"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Home-Bildschirm-Widget ", ["count"], "-mal gelöscht"],
++        "other": ["Home-Bildschirm-Widgets ", ["count"], "-mal gelöscht"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Versucht, ein Home-Bildschirm-Widget ", ["count"], "-mal zu löschen"],
++        "other": ["Versucht, Home-Bildschirm-Widgets ", ["count"], "-mal zu löschen"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Home-Bildschirm-Widget",
++  "f50e3d0a2b067ba7": "Home-Bildschirm-Widgets werden auf dieser Plattform nicht unterstützt. Die nächste Version der T3 Code-App für Handys kann dieses Widget hinzufügen.",
++  "a0a40e4f3b7652dd": [["label"], ": Einträge"],
++  "6bfbb7478e35f0f6": "Wörterbuch",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
++  "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
++  "215ec8bfe5df602c": "Die Skill-Anweisungen werden noch in diese Nachricht eingefügt.",
++  "3f03e263cdc77407": "Sende erneut, sobald sie im Entwurf erscheinen.",
++  "1774ab1bf4f8947d": "Gemeinsame Panelbreite",
++  "0a29678f5952bd2d": "rechts Seite Panel Diff Änderungen Browser Größe anpassen alle jeder Threads",
++  "b782e83d7a9d58a7": "In jedem Thread dieselbe Breite für das rechte Panel verwenden. Wenn deaktiviert, behält jeder Thread seine eigene Breite.",
++  "73002d07c97d5cdf": "Gemeinsame Panelbreite auf Standard zurücksetzen",
++  "7617d40445b3d64c": "In jedem Thread dieselbe Breite für das rechte Panel verwenden",
++  "ecc1823f3b7b99dc": [["label"], " Konto für ", ["owner"], " auf ", ["host"]],
++  "371d90deafc56de4": [["label"], " Konto für ", ["repository"], " auf ", ["host"]],
++  "54603e12d94d2b7d": [["label"], " Konto · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], " Konto"],
++  "639231705b9eebf8": "Die gewählte Anmeldung ist nicht mehr angemeldet, daher wird das Standardkonto verwendet.",
++  "cdea84304882e4b6": [
++    "Die Anmeldung, mit der Pull Requests in ",
++    ["repository"],
++    " gelesen und geschrieben werden. Standard folgt dem Besitzer ",
++    ["owner"],
++    " in den Versionskontrolle-Einstellungen."
++  ],
++  "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Standard",
++  "9074ac3bf0bf490a": [
++    "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
++    { "i": 1, "v": "v" },
++    " das Standardkonto."
++  ],
++  "4e1b110c75783939": "Überschreibung entfernen",
++  "8c55d525001ecbb6": "Repository-Besitzer",
++  "4e15e440ba9dc3f5": "Repositorys",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " ist auf dem Server gesetzt und überschreibt diese Auswahl, bis es entfernt wird."
++  ],
++  "aaa9c9ba42349d8f": ["Überschreibung entfernen für ", ["name"]],
++  "a53fb5c2c4ea1862": "Standardkonto",
++  "db7510b9fd01d062": "Überschreibungen",
++  "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
++  "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
++  "d474542c17ada902": "Überschreibung hinzufügen"
+ }
+diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
+index 868b828c4fc5a0ed35b1e8ee8ca958750b83e807..f8290ab33b4e1e14ea25d3a275288fc87b4954f1 100644
+--- a/apps/web/src/i18n/translations/en.json
++++ b/apps/web/src/i18n/translations/en.json
+@@ -3513,6 +3513,9 @@
+   "d6e16bc660376879": ["Running · ", ["label"]],
+   "82aeb2358dc16045": ["Waiting on ", ["groups"]],
+   "1bd9dfcadea4c554": ["Running ", ["groups"]],
++  "4b4347a583a51a97": "Needs you",
++  "2b33fbdee40824e8": "Needs you",
++  "94d9357656f20c22": ["Waiting on you · ", ["tasks"]],
+   "d0a56145cb89b208": "Waiting on a subagent",
+   "b20c254fc4f4c948": "Running a subagent",
+   "70e182db5b885c48": "Waiting on a command",
+@@ -22978,6 +22981,7 @@
+   "37369a29116b293b": "Back to subagents",
+   "8d085c9ed0273724": "Stop entire workflow",
+   "e7f34f4a3a1ad8ad": "Stop subagent",
++  "dff03ea9a1e7f90c": "Close right panel",
+   "06dea1c0b1c820eb": "Open subagents in panel",
+   "ab3eb29c2afd79f9": "Needs input",
+   "bb587c71ad619254": "Could not load subagents",
+@@ -23121,5 +23125,221 @@
+   "020d18c320e5dd3f": "Move down",
+   "f706aecb14cff5d5": ["Input: ", ["tokens"], ", ", ["cached"], " cached"],
+   "4dfea773d58f15a8": ["Input: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Output: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Output: ", ["tokens"]],
++  "eaf3beb8101eccd9": "None selected",
++  "6a1d62b29c4562f0": "Labs features are not stable",
++  "d35a2f7b216acf35": "Everything in Labs is still being built. Features here can change, break, or go away in any update, and some act on your threads and machines.",
++  "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
++  "454bb336dd9f898e": "Go back",
++  "0cba1f5dd57f69fe": "I understand",
++  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
++  "a1cf50ddc345b7f3": "Search archived threads",
++  "7396d44bd1e6a2d7": "Clear search",
++  "17465962a6b31078": "No matching archived threads",
++  "bf48d23c0e9359d6": "Try another title, project, or environment.",
++  "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
++  "c38ec1ad5100c82e": "Manual update required",
++  "bfd4ecb7c3b3287e": "Open downloads",
++  "f463760dbdf1e4fa": ["Update T3 Code to ", ["version"], " manually on this machine."],
++  "280f5129804c69ed": [["label"], " (optional)"],
++  "025dcc42eb22e58a": "Open threads at your last message",
++  "3b2d9ef9d4799c03": "Opening threads",
++  "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",
++  "1b8cfc667adcf52e": "Reset open threads at your last message to default",
++  "e49e4b1059a2797c": "scroll position anchor jump bottom end last message reply start reading",
++  "f2e105ed82b1ed6f": "Loading skipped items…",
++  "6b499328e2821246": "Load skipped items",
++  "8e13d7c081a05ceb": "Edit group",
++  "4ee6b4e9f9d6e111": "Change the group's name, icon, and color.",
++  "6e2bc642c17e5d14": "Remove icon",
++  "69d1141bccec3edb": "Edit group",
++  "59ca3b2b117d0f54": "Work",
++  "afbbef0baf3004c3": "Code",
++  "24d6ed67b6dcbe09": "Files",
++  "a3a314ba1c5a1eb1": "Status",
++  "ef680014dbe0b225": "Objects",
++  "09836b4f20f745f2": "Places",
++  "fa2be7d39b4fcad2": "Work and tech",
++  "a20c235845dc6f7e": "Ideas and status",
++  "f98a3eced4876b0c": "Fun and life",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monogram",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Wrote ", ["count"], " T3 feedback report"],
++        "other": ["Wrote ", ["count"], " T3 feedback reports"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tried to write ", ["count"], " T3 feedback report"],
++        "other": ["Tried to write ", ["count"], " T3 feedback reports"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Wrote T3 feedback",
++        "declined": "Declined to write T3 feedback",
++        "failed": "Failed to write T3 feedback",
++        "inProgress": "Writing T3 feedback",
++        "other": "Writing T3 feedback",
++        "stopped": "Stopped writing T3 feedback"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Searched T3 tools ", ["count"], " time"],
++        "other": ["Searched T3 tools ", ["count"], " times"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tried to search T3 tools ", ["count"], " time"],
++        "other": ["Tried to search T3 tools ", ["count"], " times"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Searched T3 tools",
++        "declined": "Declined to search T3 tools",
++        "failed": "Failed to search T3 tools",
++        "inProgress": "Searching T3 tools",
++        "other": "Searching T3 tools",
++        "stopped": "Stopped searching T3 tools"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Set a Home Screen widget ", ["count"], " time"],
++        "other": ["Set Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tried to set a Home Screen widget ", ["count"], " time"],
++        "other": ["Tried to set Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Listed Home Screen widgets ", ["count"], " time"],
++        "other": ["Listed Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tried to list Home Screen widgets ", ["count"], " time"],
++        "other": ["Tried to list Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Deleted a Home Screen widget ", ["count"], " time"],
++        "other": ["Deleted Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tried to delete a Home Screen widget ", ["count"], " time"],
++        "other": ["Tried to delete Home Screen widgets ", ["count"], " times"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Home Screen widget",
++  "f50e3d0a2b067ba7": "Home Screen widgets aren't supported on this platform. The next version of the T3 Code phone app can add this widget.",
++  "a0a40e4f3b7652dd": [["label"], " entries"],
++  "6bfbb7478e35f0f6": "dictionary",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
++  "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
++  "215ec8bfe5df602c": "Still inserting skill instructions into this message.",
++  "3f03e263cdc77407": "Send again once they appear in the draft.",
++  "b782e83d7a9d58a7": "Use one right panel width in every thread. When off, each thread keeps its own width.",
++  "73002d07c97d5cdf": "Reset shared panel width to default",
++  "7617d40445b3d64c": "Use the same right panel width in every thread",
++  "1774ab1bf4f8947d": "Shared panel width",
++  "0a29678f5952bd2d": "right side panel diff changes browser resize size every all threads",
++  "ecc1823f3b7b99dc": [["label"], " account for ", ["owner"], " on ", ["host"]],
++  "371d90deafc56de4": [["label"], " account for ", ["repository"], " on ", ["host"]],
++  "54603e12d94d2b7d": [["label"], " account · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], " account"],
++  "639231705b9eebf8": "The chosen login is no longer signed in, so the default account is used.",
++  "cdea84304882e4b6": [
++    "The login pull requests in ",
++    ["repository"],
++    " are read and written as. Default follows the ",
++    ["owner"],
++    " owner in Source control settings."
++  ],
++  "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Default",
++  "9074ac3bf0bf490a": [
++    "This login is no longer signed in, so ",
++    { "i": 1, "v": "v" },
++    " uses the default account."
++  ],
++  "4e1b110c75783939": "Clear override",
++  "8c55d525001ecbb6": "Repository owners",
++  "4e15e440ba9dc3f5": "Repositories",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " is set on the server, so it overrides this choice until it is unset."
++  ],
++  "aaa9c9ba42349d8f": ["Remove override for ", ["name"]],
++  "a53fb5c2c4ea1862": "Default account",
++  "db7510b9fd01d062": "Overrides",
++  "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
++  "1c62629150f90c20": "All of this owner's repositories",
++  "d474542c17ada902": "Add override"
+ }
+diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
+index 91a6da805d0342efbc1c80c778d737252cd15943..f137b6d6fe85c1a681ba413e6efa205b7ed24e26 100644
+--- a/apps/web/src/i18n/translations/es.json
++++ b/apps/web/src/i18n/translations/es.json
+@@ -3594,6 +3594,9 @@
+   "d6e16bc660376879": ["Ejecutando · ", ["label"]],
+   "82aeb2358dc16045": ["Esperando a ", ["groups"]],
+   "1bd9dfcadea4c554": ["Ejecutando ", ["groups"]],
++  "4b4347a583a51a97": "Te necesita",
++  "2b33fbdee40824e8": "Te necesita",
++  "94d9357656f20c22": ["Esperándote · ", ["tasks"]],
+   "d0a56145cb89b208": "Esperando a un subagente",
+   "b20c254fc4f4c948": "Ejecutando un subagente",
+   "70e182db5b885c48": "Esperando a un comando",
+@@ -23271,6 +23274,7 @@
+   "37369a29116b293b": "Volver a subagentes",
+   "8d085c9ed0273724": "Detener todo el flujo de trabajo",
+   "e7f34f4a3a1ad8ad": "Detener subagente",
++  "dff03ea9a1e7f90c": "Cerrar el panel derecho",
+   "06dea1c0b1c820eb": "Abrir subagentes en el panel",
+   "ab3eb29c2afd79f9": "Necesita respuesta",
+   "bb587c71ad619254": "No se pudieron cargar los subagentes",
+@@ -23421,5 +23425,225 @@
+   "020d18c320e5dd3f": "Bajar",
+   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
+   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
++  "6a1d62b29c4562f0": "Las funciones de Labs no son estables",
++  "d35a2f7b216acf35": "Todo lo que hay en Labs sigue en desarrollo. Estas funciones pueden cambiar, fallar o desaparecer en cualquier actualización, y algunas actúan sobre tus hilos y máquinas.",
++  "66825eec862c9c1c": "Activa solo lo que quieras probar. Puedes desactivar cualquiera de ellas aquí más adelante.",
++  "454bb336dd9f898e": "Volver",
++  "0cba1f5dd57f69fe": "Entendido",
++  "7fb7ec3e37bcad13": "No se pudo guardar. Inténtalo de nuevo.",
++  "a1cf50ddc345b7f3": "Buscar hilos archivados",
++  "7396d44bd1e6a2d7": "Borrar búsqueda",
++  "17465962a6b31078": "No hay hilos archivados que coincidan",
++  "bf48d23c0e9359d6": "Prueba otro título, proyecto o entorno.",
++  "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
++  "c38ec1ad5100c82e": "Se requiere una actualización manual",
++  "bfd4ecb7c3b3287e": "Abrir descargas",
++  "f463760dbdf1e4fa": [
++    "Actualiza T3 Code a la versión ",
++    ["version"],
++    " manualmente en este equipo."
++  ],
++  "280f5129804c69ed": [["label"], " (opcional)"],
++  "025dcc42eb22e58a": "Abrir los hilos en tu último mensaje",
++  "3b2d9ef9d4799c03": "Abrir hilos",
++  "a4b4399b75cd2179": "Muestra tu último mensaje arriba con la respuesta debajo, en lugar de saltar al final.",
++  "1b8cfc667adcf52e": "Restablecer abrir los hilos en tu último mensaje",
++  "e49e4b1059a2797c": "desplazamiento posición anclar saltar abajo final último mensaje respuesta inicio leer",
++  "f2e105ed82b1ed6f": "Cargando elementos omitidos…",
++  "6b499328e2821246": "Cargar elementos omitidos",
++  "8e13d7c081a05ceb": "Editar grupo",
++  "4ee6b4e9f9d6e111": "Cambia el nombre, el icono y el color del grupo.",
++  "6e2bc642c17e5d14": "Quitar icono",
++  "69d1141bccec3edb": "Editar grupo",
++  "59ca3b2b117d0f54": "Trabajo",
++  "afbbef0baf3004c3": "Código",
++  "24d6ed67b6dcbe09": "Archivos",
++  "a3a314ba1c5a1eb1": "Estado",
++  "ef680014dbe0b225": "Objetos",
++  "09836b4f20f745f2": "Lugares",
++  "fa2be7d39b4fcad2": "Trabajo y tecnología",
++  "a20c235845dc6f7e": "Ideas y estado",
++  "f98a3eced4876b0c": "Ocio y vida",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monograma",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Redactó ", ["count"], " informe de comentarios de T3"],
++        "other": ["Redactó ", ["count"], " informes de comentarios de T3"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Intentó redactar ", ["count"], " informe de comentarios de T3"],
++        "other": ["Intentó redactar ", ["count"], " informes de comentarios de T3"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Redactó comentarios de T3",
++        "declined": "Se rechazó redactar comentarios de T3",
++        "failed": "No se pudieron redactar comentarios de T3",
++        "inProgress": "Redactando comentarios de T3",
++        "other": "Redactando comentarios de T3",
++        "stopped": "Se dejó de redactar comentarios de T3"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Buscó herramientas de T3 ", ["count"], " vez"],
++        "other": ["Buscó herramientas de T3 ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Intentó buscar herramientas de T3 ", ["count"], " vez"],
++        "other": ["Intentó buscar herramientas de T3 ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Buscó herramientas de T3",
++        "declined": "Se rechazó buscar herramientas de T3",
++        "failed": "No se pudieron buscar herramientas de T3",
++        "inProgress": "Buscando herramientas de T3",
++        "other": "Buscando herramientas de T3",
++        "stopped": "Se dejó de buscar herramientas de T3"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Configuró un widget de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Configuró widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Intentó configurar un widget de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Intentó configurar widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Listó los widgets de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Listó los widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Intentó listar los widgets de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Intentó listar los widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Eliminó un widget de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Eliminó widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Intentó eliminar un widget de la pantalla de inicio ", ["count"], " vez"],
++        "other": ["Intentó eliminar widgets de la pantalla de inicio ", ["count"], " veces"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Widget de la pantalla de inicio",
++  "f50e3d0a2b067ba7": "Los widgets de la pantalla de inicio no son compatibles con esta plataforma. La próxima versión de la app de T3 Code para teléfonos podrá añadir este widget.",
++  "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
++  "6bfbb7478e35f0f6": "diccionario",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
++  "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
++  "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
++  "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
++  "1774ab1bf4f8947d": "Ancho de panel compartido",
++  "0a29678f5952bd2d": "derecho lateral panel diff cambios navegador redimensionar tamaño cada todos hilos",
++  "b782e83d7a9d58a7": "Usa un mismo ancho para el panel derecho en todos los hilos. Si está desactivado, cada hilo conserva su propio ancho.",
++  "73002d07c97d5cdf": "Restablecer el ancho de panel compartido al valor predeterminado",
++  "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos",
++  "ecc1823f3b7b99dc": ["Cuenta de ", ["label"], " para ", ["owner"], " en ", ["host"]],
++  "371d90deafc56de4": ["Cuenta de ", ["label"], " para ", ["repository"], " en ", ["host"]],
++  "54603e12d94d2b7d": ["Cuenta de ", ["label"], " · ", ["environment"]],
++  "d9d03bb9f1e156ab": ["Cuenta de ", ["label"]],
++  "639231705b9eebf8": "El inicio de sesión elegido ya no está activo, así que se usa la cuenta predeterminada.",
++  "cdea84304882e4b6": [
++    "El inicio de sesión con el que se leen y escriben las pull requests de ",
++    ["repository"],
++    ". Predeterminado sigue al propietario ",
++    ["owner"],
++    " en la configuración de Control de versiones."
++  ],
++  "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Predeterminada",
++  "9074ac3bf0bf490a": [
++    "Este inicio de sesión ya no está activo, así que ",
++    { "i": 1, "v": "v" },
++    " usa la cuenta predeterminada."
++  ],
++  "4e1b110c75783939": "Quitar anulación",
++  "8c55d525001ecbb6": "Propietarios de repositorios",
++  "4e15e440ba9dc3f5": "Repositorios",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " está definido en el servidor, así que anula esta elección hasta que se quite."
++  ],
++  "aaa9c9ba42349d8f": ["Quitar anulación de ", ["name"]],
++  "a53fb5c2c4ea1862": "Cuenta predeterminada",
++  "db7510b9fd01d062": "Anulaciones",
++  "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
++  "1c62629150f90c20": "Todos los repositorios de este propietario",
++  "d474542c17ada902": "Añadir anulación"
+ }
+diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
+index 491244b3a535ab6394aff1b8599f02274e511bd5..cd5a501449f29728843fbf2dacce0fe5d16b46a7 100644
+--- a/apps/web/src/i18n/translations/fr.json
++++ b/apps/web/src/i18n/translations/fr.json
+@@ -3623,6 +3623,9 @@
+   "d6e16bc660376879": ["En cours · ", ["label"]],
+   "82aeb2358dc16045": ["En attente de ", ["groups"]],
+   "1bd9dfcadea4c554": ["Exécution de ", ["groups"]],
++  "4b4347a583a51a97": "Attend ton action",
++  "2b33fbdee40824e8": "Attend ton action",
++  "94d9357656f20c22": ["En attente de toi · ", ["tasks"]],
+   "d0a56145cb89b208": "En attente d’un sous-agent",
+   "b20c254fc4f4c948": "Exécution d’un sous-agent",
+   "70e182db5b885c48": "En attente d’une commande",
+@@ -23378,6 +23381,7 @@
+   "37369a29116b293b": "Retour aux sous-agents",
+   "8d085c9ed0273724": "Arrêter tout le flux de travail",
+   "e7f34f4a3a1ad8ad": "Arrêter le sous-agent",
++  "dff03ea9a1e7f90c": "Fermer le panneau de droite",
+   "06dea1c0b1c820eb": "Ouvrir les sous-agents dans le panneau",
+   "ab3eb29c2afd79f9": "Réponse requise",
+   "bb587c71ad619254": "Impossible de charger les sous-agents",
+@@ -23528,5 +23532,225 @@
+   "020d18c320e5dd3f": "Descendre",
+   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
+   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
++  "eaf3beb8101eccd9": "Aucune sélection",
++  "6a1d62b29c4562f0": "Les fonctionnalités Labs ne sont pas stables",
++  "d35a2f7b216acf35": "Tout ce qui se trouve dans Labs est encore en cours de développement. Ces fonctionnalités peuvent changer, cesser de fonctionner ou disparaître à chaque mise à jour, et certaines agissent sur vos fils et vos machines.",
++  "66825eec862c9c1c": "N’activez que ce que vous voulez essayer. Vous pourrez les désactiver ici plus tard.",
++  "454bb336dd9f898e": "Retour",
++  "0cba1f5dd57f69fe": "J’ai compris",
++  "7fb7ec3e37bcad13": "Impossible d’enregistrer. Réessayez.",
++  "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
++  "7396d44bd1e6a2d7": "Effacer la recherche",
++  "17465962a6b31078": "Aucun fil archivé correspondant",
++  "bf48d23c0e9359d6": "Essayez un autre titre, projet ou environnement.",
++  "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
++  "c38ec1ad5100c82e": "Mise à jour manuelle requise",
++  "bfd4ecb7c3b3287e": "Voir les téléchargements",
++  "f463760dbdf1e4fa": [
++    "Sur cette machine, mettez T3 Code à jour manuellement vers la version ",
++    ["version"],
++    "."
++  ],
++  "280f5129804c69ed": [["label"], " (facultatif)"],
++  "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
++  "3b2d9ef9d4799c03": "Ouverture des fils",
++  "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",
++  "1b8cfc667adcf52e": "Réinitialiser l’ouverture des fils à votre dernier message",
++  "e49e4b1059a2797c": "défilement position ancre sauter bas fin dernier message réponse début lire",
++  "f2e105ed82b1ed6f": "Chargement des éléments ignorés…",
++  "6b499328e2821246": "Charger les éléments ignorés",
++  "8e13d7c081a05ceb": "Modifier le groupe",
++  "4ee6b4e9f9d6e111": "Modifiez le nom, l’icône et la couleur du groupe.",
++  "6e2bc642c17e5d14": "Retirer l’icône",
++  "69d1141bccec3edb": "Modifier le groupe",
++  "59ca3b2b117d0f54": "Travail",
++  "afbbef0baf3004c3": "Code",
++  "24d6ed67b6dcbe09": "Fichiers",
++  "a3a314ba1c5a1eb1": "Statut",
++  "ef680014dbe0b225": "Objets",
++  "09836b4f20f745f2": "Lieux",
++  "fa2be7d39b4fcad2": "Travail et technologie",
++  "a20c235845dc6f7e": "Idées et statut",
++  "f98a3eced4876b0c": "Loisirs et vie",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monogramme",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": [["count"], " rapport de retour T3 rédigé"],
++        "other": [["count"], " rapports de retour T3 rédigés"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentative de rédaction de ", ["count"], " rapport de retour T3"],
++        "other": ["Tentative de rédaction de ", ["count"], " rapports de retour T3"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Retour T3 rédigé",
++        "declined": "Refus de rédiger un retour T3",
++        "failed": "Impossible de rédiger un retour T3",
++        "inProgress": "Rédaction d’un retour T3",
++        "other": "Rédaction d’un retour T3",
++        "stopped": "Arrêt de la rédaction d’un retour T3"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Outils T3 recherchés ", ["count"], " fois"],
++        "other": ["Outils T3 recherchés ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentative de recherche d’outils T3 ", ["count"], " fois"],
++        "other": ["Tentative de recherche d’outils T3 ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Outils T3 recherchés",
++        "declined": "Refus de rechercher des outils T3",
++        "failed": "Impossible de rechercher des outils T3",
++        "inProgress": "Recherche d’outils T3",
++        "other": "Recherche d’outils T3",
++        "stopped": "Arrêt de la recherche d’outils T3"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Widget de l’écran d’accueil défini ", ["count"], " fois"],
++        "other": ["Widgets de l’écran d’accueil définis ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentative de définir un widget de l’écran d’accueil ", ["count"], " fois"],
++        "other": ["Tentative de définir des widgets de l’écran d’accueil ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"],
++        "other": ["Widgets de l’écran d’accueil listés ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"],
++        "other": ["Tentative de lister les widgets de l’écran d’accueil ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Widget de l’écran d’accueil supprimé ", ["count"], " fois"],
++        "other": ["Widgets de l’écran d’accueil supprimés ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentative de supprimer un widget de l’écran d’accueil ", ["count"], " fois"],
++        "other": ["Tentative de supprimer des widgets de l’écran d’accueil ", ["count"], " fois"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Widget de l’écran d’accueil",
++  "f50e3d0a2b067ba7": "Les widgets de l’écran d’accueil ne sont pas pris en charge sur cette plateforme. La prochaine version de l’app T3 Code pour téléphone pourra ajouter ce widget.",
++  "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
++  "6bfbb7478e35f0f6": "dictionnaire",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
++  "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
++  "215ec8bfe5df602c": "Insertion des instructions de la compétence dans ce message en cours.",
++  "3f03e263cdc77407": "Renvoyez quand elles apparaissent dans le brouillon.",
++  "1774ab1bf4f8947d": "Largeur de panneau partagée",
++  "0a29678f5952bd2d": "droite latéral panneau diff modifications navigateur redimensionner taille chaque tous fils",
++  "b782e83d7a9d58a7": "Utilise la même largeur de panneau de droite dans chaque fil. Si désactivé, chaque fil conserve sa propre largeur.",
++  "73002d07c97d5cdf": "Réinitialiser la largeur de panneau partagée à la valeur par défaut",
++  "7617d40445b3d64c": "Utiliser la même largeur de panneau de droite dans chaque fil",
++  "ecc1823f3b7b99dc": ["Compte ", ["label"], " pour ", ["owner"], " sur ", ["host"]],
++  "371d90deafc56de4": ["Compte ", ["label"], " pour ", ["repository"], " sur ", ["host"]],
++  "54603e12d94d2b7d": ["Compte ", ["label"], " · ", ["environment"]],
++  "d9d03bb9f1e156ab": ["Compte ", ["label"]],
++  "639231705b9eebf8": "L’identifiant choisi n’est plus connecté, le compte par défaut est donc utilisé.",
++  "cdea84304882e4b6": [
++    "L’identifiant avec lequel les pull requests de ",
++    ["repository"],
++    " sont lues et écrites. Par défaut suit le propriétaire ",
++    ["owner"],
++    " dans les réglages de Gestion de versions."
++  ],
++  "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Par défaut",
++  "9074ac3bf0bf490a": [
++    "Cet identifiant n’est plus connecté, ",
++    { "i": 1, "v": "v" },
++    " utilise donc le compte par défaut."
++  ],
++  "4e1b110c75783939": "Supprimer le remplacement",
++  "8c55d525001ecbb6": "Propriétaires de dépôts",
++  "4e15e440ba9dc3f5": "Dépôts",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " est défini sur le serveur et remplace ce choix tant qu’il n’est pas supprimé."
++  ],
++  "aaa9c9ba42349d8f": ["Supprimer le remplacement pour ", ["name"]],
++  "a53fb5c2c4ea1862": "Compte par défaut",
++  "db7510b9fd01d062": "Remplacements",
++  "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
++  "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
++  "d474542c17ada902": "Ajouter un remplacement"
+ }
+diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
+index 912d1f6e02986b9ff1d2ada5e53b55fe1c6bf0c6..37ad8e33be3f6f6853998360176b79a925f3ca98 100644
+--- a/apps/web/src/i18n/translations/ja.json
++++ b/apps/web/src/i18n/translations/ja.json
+@@ -3310,6 +3310,9 @@
+   "d6e16bc660376879": ["実行中 · ", ["label"]],
+   "82aeb2358dc16045": [["groups"], " を待っています"],
+   "1bd9dfcadea4c554": [["groups"], " を実行中"],
++  "4b4347a583a51a97": "対応待ち",
++  "2b33fbdee40824e8": "対応待ち",
++  "94d9357656f20c22": ["あなたの操作待ち · ", ["tasks"]],
+   "d0a56145cb89b208": "サブエージェントを待っています",
+   "b20c254fc4f4c948": "サブエージェントを実行中",
+   "70e182db5b885c48": "コマンドを待っています",
+@@ -22248,6 +22251,7 @@
+   "37369a29116b293b": "サブエージェント一覧に戻る",
+   "8d085c9ed0273724": "ワークフロー全体を停止",
+   "e7f34f4a3a1ad8ad": "サブエージェントを停止",
++  "dff03ea9a1e7f90c": "右パネルを閉じる",
+   "06dea1c0b1c820eb": "サブエージェントをパネルで開く",
+   "ab3eb29c2afd79f9": "入力待ち",
+   "bb587c71ad619254": "サブエージェントを読み込めませんでした",
+@@ -22382,5 +22386,187 @@
+   "020d18c320e5dd3f": "下へ移動",
+   "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
+   "4dfea773d58f15a8": ["入力: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["出力: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
++  "eaf3beb8101eccd9": "選択なし",
++  "6a1d62b29c4562f0": "Labs の機能は安定していません",
++  "d35a2f7b216acf35": "Labs の機能はすべて開発中です。アップデートのたびに変更されたり、動かなくなったり、削除されたりすることがあり、スレッドやマシンに影響するものもあります。",
++  "66825eec862c9c1c": "試したい機能だけをオンにしてください。後からここでいつでもオフにできます。",
++  "454bb336dd9f898e": "戻る",
++  "0cba1f5dd57f69fe": "理解しました",
++  "7fb7ec3e37bcad13": "保存できませんでした。もう一度お試しください。",
++  "a1cf50ddc345b7f3": "アーカイブ済みのスレッドを検索",
++  "7396d44bd1e6a2d7": "検索をクリア",
++  "17465962a6b31078": "一致するアーカイブ済みのスレッドはありません",
++  "bf48d23c0e9359d6": "別のタイトル、プロジェクト、または環境を試してください。",
++  "50423d47fe8e463f": "このコピーでは更新をインストールできません。AppImage を直接実行するか、Ubuntu または Debian で .deb パッケージをインストールしてください。",
++  "c38ec1ad5100c82e": "手動更新が必要です",
++  "bfd4ecb7c3b3287e": "ダウンロードページを開く",
++  "f463760dbdf1e4fa": ["このマシンで T3 Code を手動で ", ["version"], " に更新してください。"],
++  "280f5129804c69ed": [["label"], "（任意）"],
++  "025dcc42eb22e58a": "スレッドを最後のメッセージから開く",
++  "3b2d9ef9d4799c03": "スレッドを開くとき",
++  "a4b4399b75cd2179": "末尾に移動する代わりに、最後に送ったメッセージを上部に表示し、その下に返信を表示します。",
++  "1b8cfc667adcf52e": "スレッドを最後のメッセージから開く設定をデフォルトに戻す",
++  "e49e4b1059a2797c": "スクロール 位置 アンカー ジャンプ 下 末尾 最後のメッセージ 返信 先頭 読む",
++  "f2e105ed82b1ed6f": "スキップした項目を読み込んでいます…",
++  "6b499328e2821246": "スキップした項目を読み込む",
++  "8e13d7c081a05ceb": "グループを編集",
++  "4ee6b4e9f9d6e111": "グループの名前、アイコン、色を変更します。",
++  "6e2bc642c17e5d14": "アイコンを削除",
++  "69d1141bccec3edb": "グループを編集",
++  "59ca3b2b117d0f54": "仕事",
++  "afbbef0baf3004c3": "コード",
++  "24d6ed67b6dcbe09": "ファイル",
++  "a3a314ba1c5a1eb1": "ステータス",
++  "ef680014dbe0b225": "オブジェクト",
++  "09836b4f20f745f2": "場所",
++  "fa2be7d39b4fcad2": "仕事とテクノロジー",
++  "a20c235845dc6f7e": "アイデアとステータス",
++  "f98a3eced4876b0c": "趣味と生活",
++  "99787fcc8906b220": "絵文字",
++  "9f218771174cc38d": "モノグラム",
++  "d181b3bad4079daa": [
++    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックを作成しました"] }]
++  ],
++  "e7c9da1231bedb7a": [
++    ["count", "plural", { "other": [["count"], " 件の T3 フィードバックの作成を試みました"] }]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3 フィードバックを作成しました",
++        "declined": "T3 フィードバックの作成は拒否されました",
++        "failed": "T3 フィードバックを作成できませんでした",
++        "inProgress": "T3 フィードバックを作成しています",
++        "other": "T3 フィードバックを作成しています",
++        "stopped": "T3 フィードバックの作成を中止しました"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    ["count", "plural", { "other": ["T3 ツールを ", ["count"], " 回検索しました"] }]
++  ],
++  "8da6d26f2524bdc3": [
++    ["count", "plural", { "other": ["T3 ツールの検索を ", ["count"], " 回試みました"] }]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3 ツールを検索しました",
++        "declined": "T3 ツールの検索は拒否されました",
++        "failed": "T3 ツールを検索できませんでした",
++        "inProgress": "T3 ツールを検索しています",
++        "other": "T3 ツールを検索しています",
++        "stopped": "T3 ツールの検索を中止しました"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回設定しました"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回設定しようとしました"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回一覧表示しました"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回一覧表示しようとしました"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回削除しました"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["ホーム画面ウィジェットを ", ["count"], " 回削除しようとしました"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "ホーム画面ウィジェット",
++  "f50e3d0a2b067ba7": "このプラットフォームではホーム画面ウィジェットに対応していません。T3 Code スマートフォンアプリの次のバージョンでこのウィジェットを追加できます。",
++  "a0a40e4f3b7652dd": [["label"], "の項目"],
++  "6bfbb7478e35f0f6": "辞書",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" (", { "i": 3, "v": "v" }, " 経由)"] }
++  ],
++  "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
++  "c626556267b04869": "音声入力は送信されませんでした。元の下書きのキーを安全に保存するか削除してから、もう一度送信してください。",
++  "215ec8bfe5df602c": "スキルの指示をまだこのメッセージに挿入しています。",
++  "3f03e263cdc77407": "下書きに表示されたら、もう一度送信してください。",
++  "1774ab1bf4f8947d": "パネル幅の共有",
++  "0a29678f5952bd2d": "右 サイド パネル 差分 変更 ブラウザー リサイズ サイズ すべて 各 スレッド panel width",
++  "b782e83d7a9d58a7": "すべてのスレッドで同じ右パネルの幅を使用します。オフにすると、スレッドごとに独自の幅を保持します。",
++  "73002d07c97d5cdf": "パネル幅の共有をデフォルトにリセット",
++  "7617d40445b3d64c": "すべてのスレッドで同じ右パネルの幅を使用する",
++  "ecc1823f3b7b99dc": [["owner"], " の ", ["label"], " アカウント（", ["host"], "）"],
++  "371d90deafc56de4": [["repository"], " の ", ["label"], " アカウント（", ["host"], "）"],
++  "54603e12d94d2b7d": [["label"], " アカウント · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], " アカウント"],
++  "639231705b9eebf8": "選択したログインはサインインしていないため、デフォルトのアカウントを使用します。",
++  "cdea84304882e4b6": [
++    ["repository"],
++    " のプルリクエストを読み書きするログインです。デフォルトはソース管理設定の ",
++    ["owner"],
++    " オーナーの設定に従います。"
++  ],
++  "a21254b9f28477f8": [["repository"], " の ", ["label"], " アカウント"],
++  "ee6b90e6f14ca6b5": ["デフォルト（", { "t": "RedactedLogin", "i": 1 }, "）"],
++  "affaa9baf4210546": "デフォルト",
++  "9074ac3bf0bf490a": [
++    "このログインはサインインしていないため、",
++    { "i": 1, "v": "v" },
++    " はデフォルトのアカウントを使用します。"
++  ],
++  "4e1b110c75783939": "上書きを解除",
++  "8c55d525001ecbb6": "リポジトリのオーナー",
++  "4e15e440ba9dc3f5": "リポジトリ",
++  "3835b3c7433ed636": [
++    "サーバーで ",
++    ["variable"],
++    " が設定されているため、解除するまでこの選択より優先されます。"
++  ],
++  "aaa9c9ba42349d8f": [["name"], " の上書きを解除"],
++  "a53fb5c2c4ea1862": "デフォルトのアカウント",
++  "db7510b9fd01d062": "上書き",
++  "4b0d04596075e4c8": "すべてのリポジトリでデフォルトのアカウントを使用します。オーナーやリポジトリごとに別のログインを使うには、上書きを追加してください。",
++  "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
++  "d474542c17ada902": "上書きを追加"
+ }
+diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
+index 67590f70eaf86dbd79e5df540e4647ca36ac3c1d..2a48d5dc80b1cef8954aaea22655ae267f474190 100644
+--- a/apps/web/src/i18n/translations/ko.json
++++ b/apps/web/src/i18n/translations/ko.json
+@@ -3218,6 +3218,9 @@
+   "d6e16bc660376879": ["실행 중 · ", ["label"]],
+   "82aeb2358dc16045": [["groups"], " 대기 중"],
+   "1bd9dfcadea4c554": [["groups"], " 실행 중"],
++  "4b4347a583a51a97": "조치 필요",
++  "2b33fbdee40824e8": "조치 필요",
++  "94d9357656f20c22": ["사용자 작업 대기 중 · ", ["tasks"]],
+   "d0a56145cb89b208": "서브에이전트 대기 중",
+   "b20c254fc4f4c948": "서브에이전트 실행 중",
+   "70e182db5b885c48": "명령 대기 중",
+@@ -22081,6 +22084,7 @@
+   "37369a29116b293b": "서브에이전트 목록으로 돌아가기",
+   "8d085c9ed0273724": "전체 워크플로 중지",
+   "e7f34f4a3a1ad8ad": "서브에이전트 중지",
++  "dff03ea9a1e7f90c": "오른쪽 패널 닫기",
+   "06dea1c0b1c820eb": "패널에서 서브에이전트 열기",
+   "ab3eb29c2afd79f9": "입력 필요",
+   "bb587c71ad619254": "서브에이전트를 불러올 수 없습니다",
+@@ -22215,5 +22219,179 @@
+   "020d18c320e5dd3f": "아래로 이동",
+   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
+   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["출력: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
++  "eaf3beb8101eccd9": "선택한 항목 없음",
++  "6a1d62b29c4562f0": "Labs 기능은 안정적이지 않습니다",
++  "d35a2f7b216acf35": "Labs의 모든 기능은 아직 개발 중입니다. 업데이트마다 바뀌거나, 작동하지 않거나, 사라질 수 있으며, 일부는 스레드와 머신에 영향을 줍니다.",
++  "66825eec862c9c1c": "사용해 보고 싶은 기능만 켜세요. 나중에 여기서 언제든 끌 수 있습니다.",
++  "454bb336dd9f898e": "돌아가기",
++  "0cba1f5dd57f69fe": "이해했습니다",
++  "7fb7ec3e37bcad13": "저장하지 못했습니다. 다시 시도하세요.",
++  "a1cf50ddc345b7f3": "보관된 스레드 검색",
++  "7396d44bd1e6a2d7": "검색어 지우기",
++  "17465962a6b31078": "일치하는 보관된 스레드 없음",
++  "bf48d23c0e9359d6": "다른 제목, 프로젝트 또는 환경을 사용해 보세요.",
++  "50423d47fe8e463f": "이 복사본은 업데이트를 설치할 수 없습니다. AppImage를 직접 실행하거나 Ubuntu 또는 Debian에서 .deb 패키지를 설치하세요.",
++  "c38ec1ad5100c82e": "수동 업데이트 필요",
++  "bfd4ecb7c3b3287e": "다운로드 페이지 열기",
++  "f463760dbdf1e4fa": ["이 컴퓨터에서 T3 Code를 ", ["version"], " 버전으로 수동 업데이트하세요."],
++  "280f5129804c69ed": [["label"], " (선택 사항)"],
++  "025dcc42eb22e58a": "마지막 메시지에서 스레드 열기",
++  "3b2d9ef9d4799c03": "스레드 열기",
++  "a4b4399b75cd2179": "끝으로 이동하는 대신 마지막으로 보낸 메시지를 맨 위에, 답변을 그 아래에 표시합니다.",
++  "1b8cfc667adcf52e": "마지막 메시지에서 스레드 열기를 기본값으로 재설정",
++  "e49e4b1059a2797c": "스크롤 위치 고정 이동 아래 끝 마지막 메시지 답변 시작 읽기",
++  "f2e105ed82b1ed6f": "건너뛴 항목을 불러오는 중…",
++  "6b499328e2821246": "건너뛴 항목 불러오기",
++  "8e13d7c081a05ceb": "그룹 편집",
++  "4ee6b4e9f9d6e111": "그룹의 이름, 아이콘, 색상을 변경합니다.",
++  "6e2bc642c17e5d14": "아이콘 제거",
++  "69d1141bccec3edb": "그룹 편집",
++  "59ca3b2b117d0f54": "업무",
++  "afbbef0baf3004c3": "코드",
++  "24d6ed67b6dcbe09": "파일",
++  "a3a314ba1c5a1eb1": "상태",
++  "ef680014dbe0b225": "사물",
++  "09836b4f20f745f2": "장소",
++  "fa2be7d39b4fcad2": "업무와 기술",
++  "a20c235845dc6f7e": "아이디어와 상태",
++  "f98a3eced4876b0c": "취미와 생활",
++  "99787fcc8906b220": "이모지",
++  "9f218771174cc38d": "모노그램",
++  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
++  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3 피드백 작성 완료",
++        "declined": "T3 피드백 작성 거부됨",
++        "failed": "T3 피드백 작성 실패",
++        "inProgress": "T3 피드백 작성 중",
++        "other": "T3 피드백 작성 중",
++        "stopped": "T3 피드백 작성 중지됨"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
++  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "T3 도구 검색 완료",
++        "declined": "T3 도구 검색 거부됨",
++        "failed": "T3 도구 검색 실패",
++        "inProgress": "T3 도구 검색 중",
++        "other": "T3 도구 검색 중",
++        "stopped": "T3 도구 검색 중지됨"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 ", ["count"], "회 설정함"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 설정 ", ["count"], "회 시도함"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 목록 ", ["count"], "회 조회함"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 목록 조회 ", ["count"], "회 시도함"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 ", ["count"], "회 삭제함"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["홈 화면 위젯 삭제 ", ["count"], "회 시도함"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "홈 화면 위젯",
++  "f50e3d0a2b067ba7": "이 플랫폼에서는 홈 화면 위젯을 지원하지 않습니다. T3 Code 휴대폰 앱의 다음 버전에서 이 위젯을 추가할 수 있습니다.",
++  "a0a40e4f3b7652dd": [["label"], " 항목"],
++  "6bfbb7478e35f0f6": "사전",
++  "08af79b31299d04c": [
++    { "t": "span", "i": 2, "c": [{ "i": 3, "v": "v" }, "을(를) 통한 "] },
++    { "i": 1, "v": "v" }
++  ],
++  "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
++  "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
++  "215ec8bfe5df602c": "스킬 지침을 아직 이 메시지에 삽입하는 중입니다.",
++  "3f03e263cdc77407": "초안에 표시되면 다시 보내세요.",
++  "1774ab1bf4f8947d": "공유 패널 너비",
++  "0a29678f5952bd2d": "오른쪽 사이드 패널 diff 변경 사항 브라우저 크기 조절 크기 모든 각 스레드 panel width",
++  "b782e83d7a9d58a7": "모든 스레드에서 동일한 오른쪽 패널 너비를 사용합니다. 끄면 각 스레드가 자체 너비를 유지합니다.",
++  "73002d07c97d5cdf": "공유 패널 너비 기본값으로 재설정",
++  "7617d40445b3d64c": "모든 스레드에서 동일한 오른쪽 패널 너비 사용",
++  "ecc1823f3b7b99dc": [["host"], "의 ", ["owner"], "에 대한 ", ["label"], " 계정"],
++  "371d90deafc56de4": [["host"], "의 ", ["repository"], "에 대한 ", ["label"], " 계정"],
++  "54603e12d94d2b7d": [["label"], " 계정 · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], " 계정"],
++  "639231705b9eebf8": "선택한 로그인이 더 이상 로그인되어 있지 않아 기본 계정을 사용합니다.",
++  "cdea84304882e4b6": [
++    ["repository"],
++    "의 풀 리퀘스트를 읽고 쓰는 로그인입니다. 기본값은 소스 제어 설정의 ",
++    ["owner"],
++    " 소유자 설정을 따릅니다."
++  ],
++  "a21254b9f28477f8": [["repository"], "에 대한 ", ["label"], " 계정"],
++  "ee6b90e6f14ca6b5": ["기본값(", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "기본값",
++  "9074ac3bf0bf490a": [
++    "이 로그인이 더 이상 로그인되어 있지 않아 ",
++    { "i": 1, "v": "v" },
++    "은(는) 기본 계정을 사용합니다."
++  ],
++  "4e1b110c75783939": "재정의 해제",
++  "8c55d525001ecbb6": "저장소 소유자",
++  "4e15e440ba9dc3f5": "저장소",
++  "3835b3c7433ed636": [
++    "서버에 ",
++    ["variable"],
++    "이(가) 설정되어 있어 해제할 때까지 이 선택보다 우선합니다."
++  ],
++  "aaa9c9ba42349d8f": [["name"], "의 재정의 해제"],
++  "a53fb5c2c4ea1862": "기본 계정",
++  "db7510b9fd01d062": "재정의",
++  "4b0d04596075e4c8": "모든 저장소가 기본 계정을 사용합니다. 소유자나 저장소별로 다른 로그인을 사용하려면 재정의를 추가하세요.",
++  "1c62629150f90c20": "이 소유자의 모든 저장소",
++  "d474542c17ada902": "재정의 추가"
+ }
+diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
+index d925c500b54db170ae2bc4db10663bc756c8084e..3f19f94c9da380d50ee695db4f23ca8aec50454c 100644
+--- a/apps/web/src/i18n/translations/pl.json
++++ b/apps/web/src/i18n/translations/pl.json
+@@ -4272,6 +4272,9 @@
+   "d6e16bc660376879": ["Wykonywanie · ", ["label"]],
+   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
+   "1bd9dfcadea4c554": ["Wykonywanie: ", ["groups"]],
++  "4b4347a583a51a97": "Czeka na ciebie",
++  "2b33fbdee40824e8": "Czeka na ciebie",
++  "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
+   "d0a56145cb89b208": "Oczekiwanie na subagenta",
+   "b20c254fc4f4c948": "Działa subagent",
+   "70e182db5b885c48": "Oczekiwanie na polecenie",
+@@ -24916,6 +24919,7 @@
+   "37369a29116b293b": "Wróć do subagentów",
+   "8d085c9ed0273724": "Zatrzymaj cały przepływ pracy",
+   "e7f34f4a3a1ad8ad": "Zatrzymaj subagenta",
++  "dff03ea9a1e7f90c": "Zamknij prawy panel",
+   "06dea1c0b1c820eb": "Otwórz subagentów w panelu",
+   "ab3eb29c2afd79f9": "Wymaga odpowiedzi",
+   "bb587c71ad619254": "Nie udało się załadować subagentów",
+@@ -25067,5 +25071,245 @@
+   "020d18c320e5dd3f": "Przenieś niżej",
+   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
+   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Nic nie wybrano",
++  "6a1d62b29c4562f0": "Funkcje Labs nie są stabilne",
++  "d35a2f7b216acf35": "Wszystko w Labs jest wciąż w budowie. Te funkcje mogą się zmienić, przestać działać lub zniknąć w dowolnej aktualizacji, a niektóre działają na Twoich wątkach i maszynach.",
++  "66825eec862c9c1c": "Włącz tylko to, co chcesz wypróbować. Każdą z nich możesz później wyłączyć tutaj.",
++  "454bb336dd9f898e": "Wróć",
++  "0cba1f5dd57f69fe": "Rozumiem",
++  "7fb7ec3e37bcad13": "Nie udało się zapisać. Spróbuj ponownie.",
++  "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
++  "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
++  "17465962a6b31078": "Brak pasujących zarchiwizowanych wątków",
++  "bf48d23c0e9359d6": "Spróbuj innego tytułu, projektu albo środowiska.",
++  "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
++  "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
++  "bfd4ecb7c3b3287e": "Otwórz stronę pobierania",
++  "f463760dbdf1e4fa": [
++    "Zaktualizuj ręcznie T3 Code do wersji ",
++    ["version"],
++    " na tym komputerze."
++  ],
++  "280f5129804c69ed": [["label"], " (opcjonalnie)"],
++  "025dcc42eb22e58a": "Otwieraj wątki od ostatniej wiadomości",
++  "3b2d9ef9d4799c03": "Otwieranie wątków",
++  "a4b4399b75cd2179": "Pokazuje Twoją ostatnią wiadomość u góry, a odpowiedź pod nią, zamiast przewijać na koniec.",
++  "1b8cfc667adcf52e": "Przywróć domyślne otwieranie wątków od ostatniej wiadomości",
++  "e49e4b1059a2797c": "przewijanie pozycja kotwica skok dół koniec ostatnia wiadomość odpowiedź początek czytanie",
++  "f2e105ed82b1ed6f": "Wczytywanie pominiętych elementów…",
++  "6b499328e2821246": "Wczytaj pominięte elementy",
++  "8e13d7c081a05ceb": "Edytuj grupę",
++  "4ee6b4e9f9d6e111": "Zmień nazwę, ikonę i kolor grupy.",
++  "6e2bc642c17e5d14": "Usuń ikonę",
++  "69d1141bccec3edb": "Edytuj grupę",
++  "59ca3b2b117d0f54": "Praca",
++  "afbbef0baf3004c3": "Kod",
++  "24d6ed67b6dcbe09": "Pliki",
++  "a3a314ba1c5a1eb1": "Status",
++  "ef680014dbe0b225": "Przedmioty",
++  "09836b4f20f745f2": "Miejsca",
++  "fa2be7d39b4fcad2": "Praca i technologia",
++  "a20c235845dc6f7e": "Pomysły i status",
++  "f98a3eced4876b0c": "Rozrywka i życie",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monogram",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Napisano ", ["count"], " raport opinii T3"],
++        "few": ["Napisano ", ["count"], " raporty opinii T3"],
++        "many": ["Napisano ", ["count"], " raportów opinii T3"],
++        "other": ["Napisano ", ["count"], " raportu opinii T3"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Próbowano napisać ", ["count"], " raport opinii T3"],
++        "few": ["Próbowano napisać ", ["count"], " raporty opinii T3"],
++        "many": ["Próbowano napisać ", ["count"], " raportów opinii T3"],
++        "other": ["Próbowano napisać ", ["count"], " raportu opinii T3"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Napisano opinię T3",
++        "declined": "Odrzucono pisanie opinii T3",
++        "failed": "Nie udało się napisać opinii T3",
++        "inProgress": "Pisanie opinii T3",
++        "other": "Pisanie opinii T3",
++        "stopped": "Zatrzymano pisanie opinii T3"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Przeszukano narzędzia T3 ", ["count"], " raz"],
++        "few": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
++        "many": ["Przeszukano narzędzia T3 ", ["count"], " razy"],
++        "other": ["Przeszukano narzędzia T3 ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Próbowano przeszukać narzędzia T3 ", ["count"], " raz"],
++        "few": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
++        "many": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"],
++        "other": ["Próbowano przeszukać narzędzia T3 ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Przeszukano narzędzia T3",
++        "declined": "Odrzucono przeszukiwanie narzędzi T3",
++        "failed": "Nie udało się przeszukać narzędzi T3",
++        "inProgress": "Przeszukiwanie narzędzi T3",
++        "other": "Przeszukiwanie narzędzi T3",
++        "stopped": "Zatrzymano przeszukiwanie narzędzi T3"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
++        "many": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"],
++        "one": ["Ustawiono widżet ekranu początkowego ", ["count"], " raz"],
++        "other": ["Ustawiono widżety ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
++        "many": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"],
++        "one": ["Próbowano ustawić widżet ekranu początkowego ", ["count"], " raz"],
++        "other": ["Próbowano ustawić widżety ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
++        "many": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"],
++        "one": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " raz"],
++        "other": ["Wyświetlono listę widżetów ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
++        "many": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"],
++        "one": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " raz"],
++        "other": ["Próbowano wyświetlić listę widżetów ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
++        "many": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"],
++        "one": ["Usunięto widżet ekranu początkowego ", ["count"], " raz"],
++        "other": ["Usunięto widżety ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
++        "many": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"],
++        "one": ["Próbowano usunąć widżet ekranu początkowego ", ["count"], " raz"],
++        "other": ["Próbowano usunąć widżety ekranu początkowego ", ["count"], " razy"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Widżet ekranu głównego",
++  "f50e3d0a2b067ba7": "Widżety ekranu głównego nie są obsługiwane na tej platformie. Następna wersja aplikacji T3 Code na telefon pozwoli dodać ten widżet.",
++  "a0a40e4f3b7652dd": [["label"], ": wpisy"],
++  "6bfbb7478e35f0f6": "słownik",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
++  "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
++  "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
++  "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
++  "1774ab1bf4f8947d": "Wspólna szerokość panelu",
++  "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
++  "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",
++  "73002d07c97d5cdf": "Przywróć domyślną wspólną szerokość panelu",
++  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku",
++  "ecc1823f3b7b99dc": ["Konto ", ["label"], " dla ", ["owner"], " na ", ["host"]],
++  "371d90deafc56de4": ["Konto ", ["label"], " dla ", ["repository"], " na ", ["host"]],
++  "54603e12d94d2b7d": ["Konto ", ["label"], " · ", ["environment"]],
++  "d9d03bb9f1e156ab": ["Konto ", ["label"]],
++  "639231705b9eebf8": "Wybrany login nie jest już zalogowany, więc używane jest konto domyślne.",
++  "cdea84304882e4b6": [
++    "Login, jako który odczytywane i zapisywane są pull requesty w ",
++    ["repository"],
++    ". Domyślne podąża za właścicielem ",
++    ["owner"],
++    " w ustawieniach Kontroli wersji."
++  ],
++  "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Domyślne",
++  "9074ac3bf0bf490a": [
++    "Ten login nie jest już zalogowany, więc ",
++    { "i": 1, "v": "v" },
++    " używa konta domyślnego."
++  ],
++  "4e1b110c75783939": "Usuń nadpisanie",
++  "8c55d525001ecbb6": "Właściciele repozytoriów",
++  "4e15e440ba9dc3f5": "Repozytoria",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " jest ustawione na serwerze, więc zastępuje ten wybór, dopóki nie zostanie usunięte."
++  ],
++  "aaa9c9ba42349d8f": ["Usuń nadpisanie dla ", ["name"]],
++  "a53fb5c2c4ea1862": "Konto domyślne",
++  "db7510b9fd01d062": "Nadpisania",
++  "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
++  "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
++  "d474542c17ada902": "Dodaj nadpisanie"
+ }
+diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
+index 99d5da89bbaa085cb2ac6e3df4a197c685e35e96..f5e4218ad5a7e3233a417205c8e7081a6a3b4fe2 100644
+--- a/apps/web/src/i18n/translations/pt-BR.json
++++ b/apps/web/src/i18n/translations/pt-BR.json
+@@ -3600,6 +3600,9 @@
+   "d6e16bc660376879": ["Executando · ", ["label"]],
+   "82aeb2358dc16045": ["Aguardando ", ["groups"]],
+   "1bd9dfcadea4c554": ["Executando ", ["groups"]],
++  "4b4347a583a51a97": "Precisa de você",
++  "2b33fbdee40824e8": "Precisa de você",
++  "94d9357656f20c22": ["Aguardando você · ", ["tasks"]],
+   "d0a56145cb89b208": "Aguardando um subagente",
+   "b20c254fc4f4c948": "Executando um subagente",
+   "70e182db5b885c48": "Aguardando um comando",
+@@ -23279,6 +23282,7 @@
+   "37369a29116b293b": "Voltar para subagentes",
+   "8d085c9ed0273724": "Parar todo o fluxo de trabalho",
+   "e7f34f4a3a1ad8ad": "Parar subagente",
++  "dff03ea9a1e7f90c": "Fechar painel direito",
+   "06dea1c0b1c820eb": "Abrir subagentes no painel",
+   "ab3eb29c2afd79f9": "Precisa de resposta",
+   "bb587c71ad619254": "Não foi possível carregar os subagentes",
+@@ -23429,5 +23433,225 @@
+   "020d18c320e5dd3f": "Mover para baixo",
+   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
+   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
++  "6a1d62b29c4562f0": "Os recursos do Labs não são estáveis",
++  "d35a2f7b216acf35": "Tudo no Labs ainda está em desenvolvimento. Estes recursos podem mudar, quebrar ou sumir em qualquer atualização, e alguns agem sobre suas threads e máquinas.",
++  "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
++  "454bb336dd9f898e": "Voltar",
++  "0cba1f5dd57f69fe": "Entendi",
++  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
++  "a1cf50ddc345b7f3": "Pesquisar threads arquivadas",
++  "7396d44bd1e6a2d7": "Limpar pesquisa",
++  "17465962a6b31078": "Nenhuma thread arquivada correspondente",
++  "bf48d23c0e9359d6": "Tente outro título, projeto ou ambiente.",
++  "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
++  "c38ec1ad5100c82e": "Atualização manual necessária",
++  "bfd4ecb7c3b3287e": "Abrir página de downloads",
++  "f463760dbdf1e4fa": [
++    "Atualize o T3 Code manualmente para a versão ",
++    ["version"],
++    " nesta máquina."
++  ],
++  "280f5129804c69ed": [["label"], " (opcional)"],
++  "025dcc42eb22e58a": "Abrir conversas na sua última mensagem",
++  "3b2d9ef9d4799c03": "Abrir conversas",
++  "a4b4399b75cd2179": "Mostra sua última mensagem no topo com a resposta abaixo, em vez de pular para o fim.",
++  "1b8cfc667adcf52e": "Redefinir abrir conversas na sua última mensagem para o padrão",
++  "e49e4b1059a2797c": "rolagem posição âncora pular baixo fim última mensagem resposta início ler",
++  "f2e105ed82b1ed6f": "Carregando itens ignorados…",
++  "6b499328e2821246": "Carregar itens ignorados",
++  "8e13d7c081a05ceb": "Editar grupo",
++  "4ee6b4e9f9d6e111": "Altere o nome, o ícone e a cor do grupo.",
++  "6e2bc642c17e5d14": "Remover ícone",
++  "69d1141bccec3edb": "Editar grupo",
++  "59ca3b2b117d0f54": "Trabalho",
++  "afbbef0baf3004c3": "Código",
++  "24d6ed67b6dcbe09": "Arquivos",
++  "a3a314ba1c5a1eb1": "Status",
++  "ef680014dbe0b225": "Objetos",
++  "09836b4f20f745f2": "Lugares",
++  "fa2be7d39b4fcad2": "Trabalho e tecnologia",
++  "a20c235845dc6f7e": "Ideias e status",
++  "f98a3eced4876b0c": "Lazer e vida",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monograma",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Escreveu ", ["count"], " relatório de feedback do T3"],
++        "other": ["Escreveu ", ["count"], " relatórios de feedback do T3"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentou escrever ", ["count"], " relatório de feedback do T3"],
++        "other": ["Tentou escrever ", ["count"], " relatórios de feedback do T3"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Escreveu feedback do T3",
++        "declined": "Recusou-se a escrever feedback do T3",
++        "failed": "Falha ao escrever feedback do T3",
++        "inProgress": "Escrevendo feedback do T3",
++        "other": "Escrevendo feedback do T3",
++        "stopped": "Parou de escrever feedback do T3"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Pesquisou ferramentas do T3 ", ["count"], " vez"],
++        "other": ["Pesquisou ferramentas do T3 ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vez"],
++        "other": ["Tentou pesquisar ferramentas do T3 ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Pesquisou ferramentas do T3",
++        "declined": "Recusou-se a pesquisar ferramentas do T3",
++        "failed": "Falha ao pesquisar ferramentas do T3",
++        "inProgress": "Pesquisando ferramentas do T3",
++        "other": "Pesquisando ferramentas do T3",
++        "stopped": "Parou de pesquisar ferramentas do T3"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Definiu um widget da Tela de Início ", ["count"], " vez"],
++        "other": ["Definiu widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentou definir um widget da Tela de Início ", ["count"], " vez"],
++        "other": ["Tentou definir widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Listou os widgets da Tela de Início ", ["count"], " vez"],
++        "other": ["Listou os widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentou listar os widgets da Tela de Início ", ["count"], " vez"],
++        "other": ["Tentou listar os widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Excluiu um widget da Tela de Início ", ["count"], " vez"],
++        "other": ["Excluiu widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tentou excluir um widget da Tela de Início ", ["count"], " vez"],
++        "other": ["Tentou excluir widgets da Tela de Início ", ["count"], " vezes"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Widget da Tela de Início",
++  "f50e3d0a2b067ba7": "Widgets da Tela de Início não são compatíveis com esta plataforma. A próxima versão do app T3 Code para celular poderá adicionar este widget.",
++  "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
++  "6bfbb7478e35f0f6": "dicionário",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
++  "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
++  "215ec8bfe5df602c": "Ainda inserindo as instruções da habilidade nesta mensagem.",
++  "3f03e263cdc77407": "Envie novamente quando elas aparecerem no rascunho.",
++  "1774ab1bf4f8947d": "Largura de painel compartilhada",
++  "0a29678f5952bd2d": "direito lateral painel diff alterações navegador redimensionar tamanho cada todas threads",
++  "b782e83d7a9d58a7": "Usa uma única largura do painel direito em todas as threads. Quando desativado, cada thread mantém sua própria largura.",
++  "73002d07c97d5cdf": "Redefinir a largura de painel compartilhada para o padrão",
++  "7617d40445b3d64c": "Usar a mesma largura do painel direito em todas as threads",
++  "ecc1823f3b7b99dc": ["Conta do ", ["label"], " para ", ["owner"], " em ", ["host"]],
++  "371d90deafc56de4": ["Conta do ", ["label"], " para ", ["repository"], " em ", ["host"]],
++  "54603e12d94d2b7d": ["Conta do ", ["label"], " · ", ["environment"]],
++  "d9d03bb9f1e156ab": ["Conta do ", ["label"]],
++  "639231705b9eebf8": "O login escolhido não está mais conectado, então a conta padrão é usada.",
++  "cdea84304882e4b6": [
++    "O login usado para ler e escrever pull requests em ",
++    ["repository"],
++    ". Padrão segue o proprietário ",
++    ["owner"],
++    " nas configurações de Controle de versão."
++  ],
++  "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Padrão",
++  "9074ac3bf0bf490a": [
++    "Este login não está mais conectado, então ",
++    { "i": 1, "v": "v" },
++    " usa a conta padrão."
++  ],
++  "4e1b110c75783939": "Remover substituição",
++  "8c55d525001ecbb6": "Proprietários de repositórios",
++  "4e15e440ba9dc3f5": "Repositórios",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " está definido no servidor, então substitui esta escolha até ser removido."
++  ],
++  "aaa9c9ba42349d8f": ["Remover substituição de ", ["name"]],
++  "a53fb5c2c4ea1862": "Conta padrão",
++  "db7510b9fd01d062": "Substituições",
++  "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
++  "1c62629150f90c20": "Todos os repositórios deste proprietário",
++  "d474542c17ada902": "Adicionar substituição"
+ }
+diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
+index d1bdbc74eb6cf7e0c10a25484b90a7bec5660cd5..517c6ba44df866235b7c681067ff2c0bf49a85be 100644
+--- a/apps/web/src/i18n/translations/ru.json
++++ b/apps/web/src/i18n/translations/ru.json
+@@ -4195,6 +4195,9 @@
+   "d6e16bc660376879": ["Выполняется · ", ["label"]],
+   "82aeb2358dc16045": ["Ожидание: ", ["groups"]],
+   "1bd9dfcadea4c554": ["Выполняется: ", ["groups"]],
++  "4b4347a583a51a97": "Ждёт вас",
++  "2b33fbdee40824e8": "Ждёт вас",
++  "94d9357656f20c22": ["Ждёт вас · ", ["tasks"]],
+   "d0a56145cb89b208": "Ожидание субагента",
+   "b20c254fc4f4c948": "Работает субагент",
+   "70e182db5b885c48": "Ожидание команды",
+@@ -24754,6 +24757,7 @@
+   "37369a29116b293b": "Назад к субагентам",
+   "8d085c9ed0273724": "Остановить весь рабочий процесс",
+   "e7f34f4a3a1ad8ad": "Остановить субагента",
++  "dff03ea9a1e7f90c": "Закрыть правую панель",
+   "06dea1c0b1c820eb": "Открыть субагентов в панели",
+   "ab3eb29c2afd79f9": "Нужен ответ",
+   "bb587c71ad619254": "Не удалось загрузить субагентов",
+@@ -24913,5 +24917,241 @@
+   "020d18c320e5dd3f": "Переместить вниз",
+   "f706aecb14cff5d5": ["Ввод: ", ["tokens"], ", ", ["cached"], " из кэша"],
+   "4dfea773d58f15a8": ["Ввод: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Вывод: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Ничего не выбрано",
++  "6a1d62b29c4562f0": "Функции Labs нестабильны",
++  "d35a2f7b216acf35": "Всё в Labs ещё в разработке. Эти функции могут измениться, сломаться или исчезнуть в любом обновлении, а некоторые затрагивают ваши треды и машины.",
++  "66825eec862c9c1c": "Включайте только то, что хотите попробовать. Позже любую из них можно выключить здесь.",
++  "454bb336dd9f898e": "Назад",
++  "0cba1f5dd57f69fe": "Понятно",
++  "7fb7ec3e37bcad13": "Не удалось сохранить. Попробуйте ещё раз.",
++  "a1cf50ddc345b7f3": "Поиск архивных тредов",
++  "7396d44bd1e6a2d7": "Очистить поиск",
++  "17465962a6b31078": "Нет подходящих архивных тредов",
++  "bf48d23c0e9359d6": "Попробуйте другое название, проект или окружение.",
++  "50423d47fe8e463f": "Эта копия не может устанавливать обновления. Запускайте AppImage напрямую или установите пакет .deb в Ubuntu или Debian.",
++  "c38ec1ad5100c82e": "Требуется обновление вручную",
++  "bfd4ecb7c3b3287e": "Открыть страницу загрузки",
++  "f463760dbdf1e4fa": ["Обновите T3 Code до версии ", ["version"], " на этом компьютере вручную."],
++  "280f5129804c69ed": [["label"], " (необязательно)"],
++  "025dcc42eb22e58a": "Открывать треды с последнего сообщения",
++  "3b2d9ef9d4799c03": "Открытие тредов",
++  "a4b4399b75cd2179": "Показывает ваше последнее сообщение вверху, а ответ под ним, вместо перехода в конец.",
++  "1b8cfc667adcf52e": "Сбросить открытие тредов с последнего сообщения",
++  "e49e4b1059a2797c": "прокрутка позиция якорь переход низ конец последнее сообщение ответ начало чтение",
++  "f2e105ed82b1ed6f": "Загрузка пропущенных элементов…",
++  "6b499328e2821246": "Загрузить пропущенные элементы",
++  "8e13d7c081a05ceb": "Изменить группу",
++  "4ee6b4e9f9d6e111": "Измените название, значок и цвет группы.",
++  "6e2bc642c17e5d14": "Удалить значок",
++  "69d1141bccec3edb": "Изменить группу",
++  "59ca3b2b117d0f54": "Работа",
++  "afbbef0baf3004c3": "Код",
++  "24d6ed67b6dcbe09": "Файлы",
++  "a3a314ba1c5a1eb1": "Статус",
++  "ef680014dbe0b225": "Предметы",
++  "09836b4f20f745f2": "Места",
++  "fa2be7d39b4fcad2": "Работа и техника",
++  "a20c235845dc6f7e": "Идеи и статус",
++  "f98a3eced4876b0c": "Досуг и жизнь",
++  "99787fcc8906b220": "Эмодзи",
++  "9f218771174cc38d": "Монограмма",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Составлен ", ["count"], " отзыв о T3"],
++        "few": ["Составлено ", ["count"], " отзыва о T3"],
++        "many": ["Составлено ", ["count"], " отзывов о T3"],
++        "other": ["Составлено ", ["count"], " отзыва о T3"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Попытка составить ", ["count"], " отзыв о T3"],
++        "few": ["Попытка составить ", ["count"], " отзыва о T3"],
++        "many": ["Попытка составить ", ["count"], " отзывов о T3"],
++        "other": ["Попытка составить ", ["count"], " отзыва о T3"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Отзыв о T3 составлен",
++        "declined": "Отклонено: составление отзыва о T3",
++        "failed": "Не удалось составить отзыв о T3",
++        "inProgress": "Составление отзыва о T3",
++        "other": "Составление отзыва о T3",
++        "stopped": "Остановлено: составление отзыва о T3"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Поиск инструментов T3: ", ["count"], " раз"],
++        "few": ["Поиск инструментов T3: ", ["count"], " раза"],
++        "many": ["Поиск инструментов T3: ", ["count"], " раз"],
++        "other": ["Поиск инструментов T3: ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Попытка поиска инструментов T3: ", ["count"], " раз"],
++        "few": ["Попытка поиска инструментов T3: ", ["count"], " раза"],
++        "many": ["Попытка поиска инструментов T3: ", ["count"], " раз"],
++        "other": ["Попытка поиска инструментов T3: ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Выполнен поиск инструментов T3",
++        "declined": "Отклонено: поиск инструментов T3",
++        "failed": "Не удалось выполнить поиск инструментов T3",
++        "inProgress": "Поиск инструментов T3",
++        "other": "Поиск инструментов T3",
++        "stopped": "Остановлено: поиск инструментов T3"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Виджеты экрана «Домой» заданы ", ["count"], " раза"],
++        "many": ["Виджеты экрана «Домой» заданы ", ["count"], " раз"],
++        "one": ["Виджет экрана «Домой» задан ", ["count"], " раз"],
++        "other": ["Виджеты экрана «Домой» заданы ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Попытка задать виджеты экрана «Домой»: ", ["count"], " раза"],
++        "many": ["Попытка задать виджеты экрана «Домой»: ", ["count"], " раз"],
++        "one": ["Попытка задать виджет экрана «Домой»: ", ["count"], " раз"],
++        "other": ["Попытка задать виджеты экрана «Домой»: ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Список виджетов экрана «Домой» получен ", ["count"], " раза"],
++        "many": ["Список виджетов экрана «Домой» получен ", ["count"], " раз"],
++        "one": ["Список виджетов экрана «Домой» получен ", ["count"], " раз"],
++        "other": ["Список виджетов экрана «Домой» получен ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Попытка получить список виджетов экрана «Домой»: ", ["count"], " раза"],
++        "many": ["Попытка получить список виджетов экрана «Домой»: ", ["count"], " раз"],
++        "one": ["Попытка получить список виджетов экрана «Домой»: ", ["count"], " раз"],
++        "other": ["Попытка получить список виджетов экрана «Домой»: ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Виджеты экрана «Домой» удалены ", ["count"], " раза"],
++        "many": ["Виджеты экрана «Домой» удалены ", ["count"], " раз"],
++        "one": ["Виджет экрана «Домой» удалён ", ["count"], " раз"],
++        "other": ["Виджеты экрана «Домой» удалены ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "few": ["Попытка удалить виджеты экрана «Домой»: ", ["count"], " раза"],
++        "many": ["Попытка удалить виджеты экрана «Домой»: ", ["count"], " раз"],
++        "one": ["Попытка удалить виджет экрана «Домой»: ", ["count"], " раз"],
++        "other": ["Попытка удалить виджеты экрана «Домой»: ", ["count"], " раза"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Виджет экрана «Домой»",
++  "f50e3d0a2b067ba7": "Виджеты экрана «Домой» не поддерживаются на этой платформе. Добавить этот виджет можно будет в следующей версии приложения T3 Code для телефона.",
++  "a0a40e4f3b7652dd": [["label"], ": записи"],
++  "6bfbb7478e35f0f6": "словарь",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" через ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
++  "c626556267b04869": "Продиктованный текст не отправлен. Сохраните ключи из исходного черновика в защищённом виде или удалите их и повторите отправку.",
++  "215ec8bfe5df602c": "Инструкции навыка ещё вставляются в сообщение.",
++  "3f03e263cdc77407": "Отправьте снова, когда они появятся в черновике.",
++  "1774ab1bf4f8947d": "Общая ширина панели",
++  "0a29678f5952bd2d": "правая боковая панель diff изменения браузер изменение размера размер каждый все треды",
++  "b782e83d7a9d58a7": "Использовать одну ширину правой панели во всех тредах. Если выключено, каждый тред сохраняет свою ширину.",
++  "73002d07c97d5cdf": "Сбросить общую ширину панели к значению по умолчанию",
++  "7617d40445b3d64c": "Использовать одинаковую ширину правой панели во всех тредах",
++  "ecc1823f3b7b99dc": ["Аккаунт ", ["label"], " для ", ["owner"], " на ", ["host"]],
++  "371d90deafc56de4": ["Аккаунт ", ["label"], " для ", ["repository"], " на ", ["host"]],
++  "54603e12d94d2b7d": ["Аккаунт ", ["label"], " · ", ["environment"]],
++  "d9d03bb9f1e156ab": ["Аккаунт ", ["label"]],
++  "639231705b9eebf8": "Выбранный вход больше не активен, поэтому используется аккаунт по умолчанию.",
++  "cdea84304882e4b6": [
++    "Вход, от имени которого читаются и пишутся пул-реквесты в ",
++    ["repository"],
++    ". «По умолчанию» следует правилу владельца ",
++    ["owner"],
++    " в настройках контроля версий."
++  ],
++  "a21254b9f28477f8": ["Аккаунт ", ["label"], " для ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["По умолчанию (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "По умолчанию",
++  "9074ac3bf0bf490a": [
++    "Этот вход больше не активен, поэтому ",
++    { "i": 1, "v": "v" },
++    " использует аккаунт по умолчанию."
++  ],
++  "4e1b110c75783939": "Сбросить переопределение",
++  "8c55d525001ecbb6": "Владельцы репозиториев",
++  "4e15e440ba9dc3f5": "Репозитории",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " задана на сервере, поэтому переопределяет этот выбор, пока её не уберут."
++  ],
++  "aaa9c9ba42349d8f": ["Удалить переопределение для ", ["name"]],
++  "a53fb5c2c4ea1862": "Аккаунт по умолчанию",
++  "db7510b9fd01d062": "Переопределения",
++  "4b0d04596075e4c8": "Все репозитории используют аккаунт по умолчанию. Добавьте переопределение, чтобы использовать другой вход для владельца или репозитория.",
++  "1c62629150f90c20": "Все репозитории этого владельца",
++  "d474542c17ada902": "Добавить переопределение"
+ }
+diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
+index e2a657fa1748d5cbeceeb776d26fdba1a8dc0798..644fda045e6e14ac59df20cf5554abf11b514800 100644
+--- a/apps/web/src/i18n/translations/sv.json
++++ b/apps/web/src/i18n/translations/sv.json
+@@ -3569,6 +3569,9 @@
+   "d6e16bc660376879": ["Kör · ", ["label"]],
+   "82aeb2358dc16045": ["Väntar på ", ["groups"]],
+   "1bd9dfcadea4c554": ["Kör ", ["groups"]],
++  "4b4347a583a51a97": "Behöver dig",
++  "2b33fbdee40824e8": "Behöver dig",
++  "94d9357656f20c22": ["Väntar på dig · ", ["tasks"]],
+   "d0a56145cb89b208": "Väntar på en subagent",
+   "b20c254fc4f4c948": "Kör en subagent",
+   "70e182db5b885c48": "Väntar på ett kommando",
+@@ -23112,6 +23115,7 @@
+   "37369a29116b293b": "Tillbaka till subagenter",
+   "8d085c9ed0273724": "Stoppa hela arbetsflödet",
+   "e7f34f4a3a1ad8ad": "Stoppa subagent",
++  "dff03ea9a1e7f90c": "Stäng högerpanelen",
+   "06dea1c0b1c820eb": "Öppna subagenter i panelen",
+   "ab3eb29c2afd79f9": "Behöver svar",
+   "bb587c71ad619254": "Kunde inte läsa in subagenter",
+@@ -23262,5 +23266,221 @@
+   "020d18c320e5dd3f": "Flytta ned",
+   "f706aecb14cff5d5": ["Indata: ", ["tokens"], ", ", ["cached"], " cachade"],
+   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
+-  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]]
++  "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
++  "eaf3beb8101eccd9": "Inget valt",
++  "6a1d62b29c4562f0": "Labs-funktioner är inte stabila",
++  "d35a2f7b216acf35": "Allt i Labs är fortfarande under utveckling. Funktionerna här kan ändras, sluta fungera eller försvinna i vilken uppdatering som helst, och vissa påverkar dina trådar och datorer.",
++  "66825eec862c9c1c": "Slå bara på det du vill prova. Du kan stänga av dem här senare.",
++  "454bb336dd9f898e": "Tillbaka",
++  "0cba1f5dd57f69fe": "Jag förstår",
++  "7fb7ec3e37bcad13": "Det gick inte att spara. Försök igen.",
++  "a1cf50ddc345b7f3": "Sök arkiverade trådar",
++  "7396d44bd1e6a2d7": "Rensa sökning",
++  "17465962a6b31078": "Inga matchande arkiverade trådar",
++  "bf48d23c0e9359d6": "Prova en annan titel, ett annat projekt eller en annan miljö.",
++  "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
++  "c38ec1ad5100c82e": "Manuell uppdatering krävs",
++  "bfd4ecb7c3b3287e": "Öppna nedladdningssidan",
++  "f463760dbdf1e4fa": ["Uppdatera T3 Code till ", ["version"], " manuellt på den här datorn."],
++  "280f5129804c69ed": [["label"], " (valfritt)"],
++  "025dcc42eb22e58a": "Öppna trådar vid ditt senaste meddelande",
++  "3b2d9ef9d4799c03": "Öppna trådar",
++  "a4b4399b75cd2179": "Visar ditt senaste meddelande överst med svaret under, i stället för att hoppa till slutet.",
++  "1b8cfc667adcf52e": "Återställ öppna trådar vid ditt senaste meddelande",
++  "e49e4b1059a2797c": "rulla position ankare hoppa botten slut senaste meddelande svar början läsa",
++  "f2e105ed82b1ed6f": "Läser in överhoppade objekt…",
++  "6b499328e2821246": "Läs in överhoppade objekt",
++  "8e13d7c081a05ceb": "Redigera grupp",
++  "4ee6b4e9f9d6e111": "Ändra gruppens namn, ikon och färg.",
++  "6e2bc642c17e5d14": "Ta bort ikon",
++  "69d1141bccec3edb": "Redigera grupp",
++  "59ca3b2b117d0f54": "Arbete",
++  "afbbef0baf3004c3": "Kod",
++  "24d6ed67b6dcbe09": "Filer",
++  "a3a314ba1c5a1eb1": "Status",
++  "ef680014dbe0b225": "Föremål",
++  "09836b4f20f745f2": "Platser",
++  "fa2be7d39b4fcad2": "Arbete och teknik",
++  "a20c235845dc6f7e": "Idéer och status",
++  "f98a3eced4876b0c": "Fritid och liv",
++  "99787fcc8906b220": "Emoji",
++  "9f218771174cc38d": "Monogram",
++  "d181b3bad4079daa": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Skrev ", ["count"], " T3-feedbackrapport"],
++        "other": ["Skrev ", ["count"], " T3-feedbackrapporter"]
++      }
++    ]
++  ],
++  "e7c9da1231bedb7a": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Försökte skriva ", ["count"], " T3-feedbackrapport"],
++        "other": ["Försökte skriva ", ["count"], " T3-feedbackrapporter"]
++      }
++    ]
++  ],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Skrev T3-feedback",
++        "declined": "Avböjde att skriva T3-feedback",
++        "failed": "Kunde inte skriva T3-feedback",
++        "inProgress": "Skriver T3-feedback",
++        "other": "Skriver T3-feedback",
++        "stopped": "Slutade skriva T3-feedback"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Sökte bland T3-verktyg ", ["count"], " gång"],
++        "other": ["Sökte bland T3-verktyg ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "8da6d26f2524bdc3": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Försökte söka bland T3-verktyg ", ["count"], " gång"],
++        "other": ["Försökte söka bland T3-verktyg ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "Sökte bland T3-verktyg",
++        "declined": "Avböjde att söka bland T3-verktyg",
++        "failed": "Kunde inte söka bland T3-verktyg",
++        "inProgress": "Söker bland T3-verktyg",
++        "other": "Söker bland T3-verktyg",
++        "stopped": "Slutade söka bland T3-verktyg"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Ställde in en hemskärmswidget ", ["count"], " gång"],
++        "other": ["Ställde in hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Försökte ställa in en hemskärmswidget ", ["count"], " gång"],
++        "other": ["Försökte ställa in hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Listade hemskärmswidgetar ", ["count"], " gång"],
++        "other": ["Listade hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Försökte lista hemskärmswidgetar ", ["count"], " gång"],
++        "other": ["Försökte lista hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Tog bort en hemskärmswidget ", ["count"], " gång"],
++        "other": ["Tog bort hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "one": ["Försökte ta bort en hemskärmswidget ", ["count"], " gång"],
++        "other": ["Försökte ta bort hemskärmswidgetar ", ["count"], " gånger"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "Hemskärmswidget",
++  "f50e3d0a2b067ba7": "Hemskärmswidgetar stöds inte på den här plattformen. Nästa version av T3 Code-appen för telefonen kan lägga till den här widgeten.",
++  "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
++  "6bfbb7478e35f0f6": "ordlistan",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
++  ],
++  "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
++  "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
++  "215ec8bfe5df602c": "Infogar fortfarande färdighetens instruktioner i det här meddelandet.",
++  "3f03e263cdc77407": "Skicka igen när de visas i utkastet.",
++  "1774ab1bf4f8947d": "Delad panelbredd",
++  "0a29678f5952bd2d": "höger sida panel diff ändringar webbläsare ändra storlek storlek varje alla trådar",
++  "b782e83d7a9d58a7": "Använd samma bredd för högerpanelen i varje tråd. När avstängt behåller varje tråd sin egen bredd.",
++  "73002d07c97d5cdf": "Återställ delad panelbredd till standard",
++  "7617d40445b3d64c": "Använd samma bredd för högerpanelen i varje tråd",
++  "ecc1823f3b7b99dc": [["label"], "-konto för ", ["owner"], " på ", ["host"]],
++  "371d90deafc56de4": [["label"], "-konto för ", ["repository"], " på ", ["host"]],
++  "54603e12d94d2b7d": [["label"], "-konto · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], "-konto"],
++  "639231705b9eebf8": "Den valda inloggningen är inte längre inloggad, så standardkontot används.",
++  "cdea84304882e4b6": [
++    "Inloggningen som pull requests i ",
++    ["repository"],
++    " läses och skrivs som. Standard följer ägaren ",
++    ["owner"],
++    " i inställningarna för versionshantering."
++  ],
++  "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
++  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
++  "affaa9baf4210546": "Standard",
++  "9074ac3bf0bf490a": [
++    "Den här inloggningen är inte längre inloggad, så ",
++    { "i": 1, "v": "v" },
++    " använder standardkontot."
++  ],
++  "4e1b110c75783939": "Ta bort åsidosättning",
++  "8c55d525001ecbb6": "Ägare av repon",
++  "4e15e440ba9dc3f5": "Repon",
++  "3835b3c7433ed636": [
++    ["variable"],
++    " är satt på servern, så den åsidosätter det här valet tills den tas bort."
++  ],
++  "aaa9c9ba42349d8f": ["Ta bort åsidosättning för ", ["name"]],
++  "a53fb5c2c4ea1862": "Standardkonto",
++  "db7510b9fd01d062": "Åsidosättningar",
++  "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
++  "1c62629150f90c20": "Alla repon som ägaren har",
++  "d474542c17ada902": "Lägg till åsidosättning"
+ }
+diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
+index 304e4f6728ee3db8c04188ca4d6dfd6fa87797ae..d7dc15554b38afd4474842f10552c2030571af6b 100644
+--- a/apps/web/src/i18n/translations/zh.json
++++ b/apps/web/src/i18n/translations/zh.json
+@@ -3098,6 +3098,9 @@
+   "d6e16bc660376879": ["运行中 · ", ["label"]],
+   "82aeb2358dc16045": ["正在等待 ", ["groups"]],
+   "1bd9dfcadea4c554": ["正在运行 ", ["groups"]],
++  "4b4347a583a51a97": "需要你",
++  "2b33fbdee40824e8": "需要你",
++  "94d9357656f20c22": ["等待你操作 · ", ["tasks"]],
+   "d0a56145cb89b208": "正在等待子智能体",
+   "b20c254fc4f4c948": "正在运行子智能体",
+   "70e182db5b885c48": "正在等待命令",
+@@ -21703,6 +21706,7 @@
+   "37369a29116b293b": "返回子智能体列表",
+   "8d085c9ed0273724": "停止整个工作流",
+   "e7f34f4a3a1ad8ad": "停止子智能体",
++  "dff03ea9a1e7f90c": "关闭右侧面板",
+   "06dea1c0b1c820eb": "在面板中打开子智能体",
+   "ab3eb29c2afd79f9": "需要输入",
+   "bb587c71ad619254": "无法加载子智能体",
+@@ -21838,5 +21842,172 @@
+   "020d18c320e5dd3f": "下移",
+   "f706aecb14cff5d5": ["输入：", ["tokens"], ", ", ["cached"], " 已缓存"],
+   "4dfea773d58f15a8": ["输入：", ["tokens"]],
+-  "a9de1f058a7e1f55": ["输出：", ["tokens"]]
++  "a9de1f058a7e1f55": ["输出：", ["tokens"]],
++  "eaf3beb8101eccd9": "未选择任何选项",
++  "6a1d62b29c4562f0": "Labs 功能尚不稳定",
++  "d35a2f7b216acf35": "Labs 中的所有功能仍在开发中。这些功能可能在任何更新中发生变化、出现故障或被移除，其中一些会影响你的线程和机器。",
++  "66825eec862c9c1c": "只开启你想尝试的功能。之后可以随时在这里关闭。",
++  "454bb336dd9f898e": "返回",
++  "0cba1f5dd57f69fe": "我明白了",
++  "7fb7ec3e37bcad13": "无法保存，请重试。",
++  "a1cf50ddc345b7f3": "搜索已归档的会话",
++  "7396d44bd1e6a2d7": "清除搜索",
++  "17465962a6b31078": "没有匹配的已归档会话",
++  "bf48d23c0e9359d6": "请尝试其他标题、项目或环境。",
++  "50423d47fe8e463f": "此副本无法安装更新。请直接运行 AppImage，或在 Ubuntu 或 Debian 上安装 .deb 软件包。",
++  "c38ec1ad5100c82e": "需要手动更新",
++  "bfd4ecb7c3b3287e": "打开下载页面",
++  "f463760dbdf1e4fa": ["请在这台设备上手动将 T3 Code 更新到 ", ["version"], " 版本。"],
++  "280f5129804c69ed": [["label"], "（可选）"],
++  "025dcc42eb22e58a": "在你的最后一条消息处打开线程",
++  "3b2d9ef9d4799c03": "打开线程",
++  "a4b4399b75cd2179": "将你最后发送的消息显示在顶部、回复显示在其下方，而不是跳到末尾。",
++  "1b8cfc667adcf52e": "将在最后一条消息处打开线程重置为默认值",
++  "e49e4b1059a2797c": "滚动 位置 锚定 跳转 底部 末尾 最后消息 回复 开头 阅读",
++  "f2e105ed82b1ed6f": "正在加载跳过的项目…",
++  "6b499328e2821246": "加载跳过的项目",
++  "8e13d7c081a05ceb": "编辑分组",
++  "4ee6b4e9f9d6e111": "更改分组的名称、图标和颜色。",
++  "6e2bc642c17e5d14": "移除图标",
++  "69d1141bccec3edb": "编辑分组",
++  "59ca3b2b117d0f54": "工作",
++  "afbbef0baf3004c3": "代码",
++  "24d6ed67b6dcbe09": "文件",
++  "a3a314ba1c5a1eb1": "状态",
++  "ef680014dbe0b225": "物品",
++  "09836b4f20f745f2": "地点",
++  "fa2be7d39b4fcad2": "工作与技术",
++  "a20c235845dc6f7e": "想法与状态",
++  "f98a3eced4876b0c": "娱乐与生活",
++  "99787fcc8906b220": "表情",
++  "9f218771174cc38d": "字母图标",
++  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
++  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
++  "99d5c1ebf7b55fa5": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "已撰写 T3 反馈",
++        "declined": "已拒绝撰写 T3 反馈",
++        "failed": "撰写 T3 反馈失败",
++        "inProgress": "正在撰写 T3 反馈",
++        "other": "正在撰写 T3 反馈",
++        "stopped": "已停止撰写 T3 反馈"
++      }
++    ]
++  ],
++  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
++  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
++  "0bbbf11cb77ddc50": [
++    [
++      "status",
++      "select",
++      {
++        "completed": "已搜索 T3 工具",
++        "declined": "已拒绝搜索 T3 工具",
++        "failed": "搜索 T3 工具失败",
++        "inProgress": "正在搜索 T3 工具",
++        "other": "正在搜索 T3 工具",
++        "stopped": "已停止搜索 T3 工具"
++      }
++    ]
++  ],
++  "b4ed5e8267765416": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["已设置主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "47aa325158f38dbc": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["尝试设置主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "b987a78de71290c0": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["已列出主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "a08fea400d088350": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["尝试列出主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "08021c171417a26b": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["已删除主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "e80093ecda79faa5": [
++    [
++      "count",
++      "plural",
++      {
++        "other": ["尝试删除主屏幕小组件 ", ["count"], " 次"]
++      }
++    ]
++  ],
++  "c9dfe145a351c5d0": "主屏幕小组件",
++  "f50e3d0a2b067ba7": "此平台不支持主屏幕小组件。下一版 T3 Code 手机应用可以添加此小组件。",
++  "a0a40e4f3b7652dd": [["label"], "条目"],
++  "6bfbb7478e35f0f6": "词典",
++  "08af79b31299d04c": [
++    { "i": 1, "v": "v" },
++    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
++  ],
++  "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
++  "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
++  "215ec8bfe5df602c": "仍在把技能说明插入这条消息。",
++  "3f03e263cdc77407": "说明出现在草稿中后请再次发送。",
++  "1774ab1bf4f8947d": "共享面板宽度",
++  "0a29678f5952bd2d": "右侧 侧边 面板 差异 更改 浏览器 调整大小 尺寸 每个 所有 会话 panel width",
++  "b782e83d7a9d58a7": "在所有会话中使用统一的右侧面板宽度。关闭后，每个会话会保留各自的宽度。",
++  "73002d07c97d5cdf": "重置共享面板宽度为默认值",
++  "7617d40445b3d64c": "在所有会话中使用相同的右侧面板宽度",
++  "ecc1823f3b7b99dc": [["host"], " 上 ", ["owner"], " 使用的 ", ["label"], " 账户"],
++  "371d90deafc56de4": [["host"], " 上 ", ["repository"], " 使用的 ", ["label"], " 账户"],
++  "54603e12d94d2b7d": [["label"], " 账户 · ", ["environment"]],
++  "d9d03bb9f1e156ab": [["label"], " 账户"],
++  "639231705b9eebf8": "所选登录账户已不再登录，因此使用默认账户。",
++  "cdea84304882e4b6": [
++    "读写 ",
++    ["repository"],
++    " 中拉取请求所用的登录账户。默认值遵循版本控制设置中 ",
++    ["owner"],
++    " 所有者的设置。"
++  ],
++  "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
++  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
++  "affaa9baf4210546": "默认",
++  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
++  "4e1b110c75783939": "清除覆盖",
++  "8c55d525001ecbb6": "仓库所有者",
++  "4e15e440ba9dc3f5": "仓库",
++  "3835b3c7433ed636": ["服务器上设置了 ", ["variable"], "，因此在取消设置前它会覆盖此选择。"],
++  "aaa9c9ba42349d8f": ["移除 ", ["name"], " 的覆盖"],
++  "a53fb5c2c4ea1862": "默认账户",
++  "db7510b9fd01d062": "覆盖",
++  "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
++  "1c62629150f90c20": "此所有者的所有仓库",
++  "d474542c17ada902": "添加覆盖"
+ }
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index 718164bcafb262454d067f47d7d6b461c5f38489..a186393fcb0f24a2d04ee47221bed8ce8bee2161 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -401,10 +401,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+   }
+ }
+ 
++@utility glass-backdrop {
++  -webkit-backdrop-filter: var(
++    --glass-backdrop-filter,
++    blur(var(--glass-blur)) saturate(var(--glass-saturation))
++  );
++  backdrop-filter: var(
++    --glass-backdrop-filter,
++    blur(var(--glass-blur)) saturate(var(--glass-saturation))
++  );
++}
++
+ @utility surface-glass {
+   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
++  @apply glass-backdrop;
+ 
+   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+     background: var(--background) !important;
+@@ -419,8 +429,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+       color-mix(in srgb, var(--alert-glass-tint) 4%, transparent)
+     ),
+     color-mix(in srgb, var(--background) var(--glass-opacity), transparent) !important;
+-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
++  @apply glass-backdrop;
+ 
+   &[data-variant="error"] {
+     --alert-glass-tint: var(--destructive);
+@@ -500,8 +509,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+ 
+ @utility dialog-glass {
+   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
+-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+-  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
++  @apply glass-backdrop;
+   border-color: color-mix(
+     in srgb,
+     color-mix(in srgb, var(--contrast-foreground) 10%, transparent),
+@@ -545,8 +553,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+     var(--dropdown-glass-surface) 18%,
+     color-mix(in srgb, var(--dropdown-glass-surface) var(--glass-opacity), transparent)
+   );
+-  -webkit-backdrop-filter: blur(var(--glass-blur));
+-  backdrop-filter: blur(var(--glass-blur));
++  -webkit-backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
++  backdrop-filter: var(--glass-backdrop-filter, blur(var(--glass-blur)));
+   border: 1px solid
+     color-mix(
+       in srgb,
+diff --git a/apps/web/src/terminal/ghostty/surface.ts b/apps/web/src/terminal/ghostty/surface.ts
+index e7de96f381e641be21ae862fa799e3d8a689bb61..c8ed44d1843904f12cc413c77d85214a28daa09d 100644
+--- a/apps/web/src/terminal/ghostty/surface.ts
++++ b/apps/web/src/terminal/ghostty/surface.ts
+@@ -1287,9 +1287,10 @@ export class GhosttyTerminalSurface {
+         return;
+       }
+     }
+-    if (isTerminalCopyShortcut(event) && this.hasSelection()) {
++    const copyShortcut = isTerminalCopyShortcut(event);
++    const selection = copyShortcut ? this.getSelection() : "";
++    if (selection.length > 0) {
+       // WebKit can omit copy without DOM selection. Ctrl+Shift+C and Ctrl+Insert need synthesized copy events.
+-      const selection = this.getSelection();
+       this.primeCopy(selection);
+       if (event.shiftKey || event.key.toLowerCase() === "insert") {
+         event.preventDefault();
+@@ -1326,7 +1327,7 @@ export class GhosttyTerminalSurface {
+       primaryModifier &&
+       !event.altKey &&
+       (mac ? !event.shiftKey : event.shiftKey || event.key.toLowerCase() === "insert");
+-    if (copyChord && isTerminalCopyShortcut(event)) {
++    if (copyChord && copyShortcut) {
+       event.preventDefault();
+       event.stopPropagation();
+       return;
