@@ -3129,6 +3129,50 @@ index 78d8a3bed04e03aa780f876d32abbbdea347ba9e..a22ab57e9df982d7e9906f8c68d286da
            <ScrollToEndButton
              summary={null}
              bottom={4}
+diff --git a/apps/web/src/components/chat/SideThreadPane.tsx b/apps/web/src/components/chat/SideThreadPane.tsx
+index f4b8a1f37be99f0b2fcf8819a3c8fde4f4fde35f..3be0ef8e68d32b866db699794bd167b2f4486172 100644
+--- a/apps/web/src/components/chat/SideThreadPane.tsx
++++ b/apps/web/src/components/chat/SideThreadPane.tsx
+@@ -1,3 +1,4 @@
++import { InlineThreadPanelContext } from "./inlineThreadPanel";
+ import { useAtomValue } from "@effect/atom-react";
+ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+@@ -21,7 +22,7 @@ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+ import { T, useGT, useMessages } from "gt-react";
+ import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+-import { useEffect, useState, type ReactNode } from "react";
++import { use, useEffect, useState, type ReactNode } from "react";
+ 
+ import { useClosedViewStore } from "../../closedViewStore";
+ import { useComposerDraftStore } from "../../composerDraftStore";
+@@ -140,6 +141,7 @@ export default function SideThreadPane(props: {
+   readonly onOpenInMainView?: (() => void) | undefined;
+ }) {
+   const { parentRef, surface } = props;
++  const inlinePanel = use(InlineThreadPanelContext) !== null;
+   const { threadId } = surface;
+   const gt = useGT();
+   const m = useMessages();
+@@ -148,7 +150,7 @@ export default function SideThreadPane(props: {
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
+   useEffect(() => {
+     // A popped-out thread is not shown here, so its panel actions stay its own.
+-    if (poppedOut) return;
++    if (poppedOut || inlinePanel) return;
+     const ref = scopeThreadRef(parentRef.environmentId, threadId);
+     const unhost = hostRightPanel(ref, parentRef);
+     return () => {
+@@ -158,7 +160,7 @@ export default function SideThreadPane(props: {
+         if (rightPanelHostRef(ref) === ref) closeThreadFindIn(scopedThreadKey(ref));
+       });
+     };
+-  }, [parentRef, poppedOut, threadId]);
++  }, [parentRef, poppedOut, threadId, inlinePanel]);
+   const shell = useQuietThreadShell(threadRef);
+   const bootstrapComplete = isThreadRouteSnapshotAuthoritative(
+     useEnvironmentShellStatus(parentRef.environmentId),
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..2cfc7329b5f1521ba6ca12c60c2e1331b92a20eb
@@ -7571,44 +7615,6 @@ index ce23d25af593a6658712c6b260f4cebb1e2e89f5..96581202b7bc2701490aade3112caecc
    const gt = useGT();
    const [pending, setPending] = useState(false);
  
-diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
-index c41db1e7e7b68e30b1dded514cd4ac826ff789da..aa7331e04570e8e80b7f8b0ae192e6e625c990af 100644
---- a/apps/web/src/components/chat/V2LifecycleRow.tsx
-+++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
-@@ -1,3 +1,5 @@
-+import { InlineThreadPanelContext } from "./inlineThreadPanel";
-+import { linkedThreadSurface } from "../../linkedThreadSurface";
- import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
- import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
- import { ThreadHoverCardPopup } from "../ThreadHoverCard";
-@@ -488,11 +490,26 @@ function SubagentTimelineLink(props: {
-   const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
-   const trigger = useSideThreadTrigger();
-   const canOpen = use(SideThreadsOpenContext);
-+  const inlinePanel = use(InlineThreadPanelContext);
-   const open = !canOpen
-     ? null
-     : threadId !== null
-       ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
--      : (remoteOpener?.open ?? null);
-+      : inlinePanel && remote && remoteOpener?.mode === "linked"
-+        ? (intent: SideThreadOpenIntent) =>
-+            inlinePanel(
-+              {
-+                parent: props.parentRef,
-+                target: scopeThreadRef(remote.environmentId, remote.threadId),
-+                linked: linkedThreadSurface({
-+                  ...remote,
-+                  viaEnvironmentId: props.parentRef.environmentId,
-+                  title: props.title,
-+                }),
-+              },
-+              intent,
-+            )
-+        : (remoteOpener?.open ?? null);
-   // A task on a connected linked environment opens there, on the main screen only.
-   const panel = threadId !== null || remoteOpener?.mode === "linked";
-   const liveStatus = agent?.status ?? props.status;
 diff --git a/apps/web/src/components/chat/inlineThreadPanel.ts b/apps/web/src/components/chat/inlineThreadPanel.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..671a73342a0b0442c4eea4897e096e5eea56b550
@@ -7892,11 +7898,100 @@ index 0000000000000000000000000000000000000000..d7cacfefa6a0e0478b18e3538e4a6d60
 +      node,
 +    }));
 +}
+diff --git a/apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx b/apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx
+index 1d89fe021ac687a2c797a9462e63ae0dc8abd74e..0f9cae987d3ccdc625ceab4d9753ac7e0446912b 100644
+--- a/apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx
++++ b/apps/web/src/components/chat/useThreadLifecycle.browser.test.tsx
+@@ -1,3 +1,5 @@
++import { InlineThreadPanelContext } from "./inlineThreadPanel";
++import { rightPanelHostRef, useRightPanelStore } from "../../rightPanelStore";
+ import * as Cause from "effect/Cause";
+ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+@@ -152,6 +154,14 @@ function RestoreBranchHarness(props: {
+       {lifecycle.childInputNow?.description}
+       {lifecycle.childInputNow?.actions}
+       {lifecycle.workNow?.actions}
++      <button
++        type="button"
++        onClick={() =>
++          void lifecycle.onOpenRelatedThreadStable(ThreadId.make("nested"), undefined, "primary")
++        }
++      >
++        Open nested
++      </button>
+       <button
+         type="button"
+         disabled={lifecycle.isRestoringThreadBranch}
+@@ -323,3 +333,30 @@ it.each([{ switchThread: false, resets: 1 }])(
+     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
+   },
+ );
++
++it("routes nested subagents to the inline panel without changing the saved chat panel", async () => {
++  setup();
++  const child = threadInput("child", "main");
++  const open = vi.fn();
++  await using screen = await render(
++    <InlineThreadPanelContext value={open}>
++      <RestoreBranchHarness
++        thread={child}
++        currentRouteThreadKeyRef={{ current: child.routeThreadKey }}
++        refreshGitStatus={() => undefined}
++        focusComposer={() => undefined}
++      />
++    </InlineThreadPanelContext>,
++  );
++  const before = useRightPanelStore.getState();
++  await screen.getByRole("button", { name: "Open nested" }).click();
++  expect(open).toHaveBeenCalledWith(
++    {
++      parent: child.activeThreadRef,
++      target: scopeThreadRef(environmentId, ThreadId.make("nested")),
++    },
++    "primary",
++  );
++  expect(useRightPanelStore.getState()).toBe(before);
++  expect(rightPanelHostRef(child.activeThreadRef)).toEqual(child.activeThreadRef);
++});
 diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
-index 05e337b343c63f399e6c50a1e1ba470d66f94a0d..9c87cfb97a2b1ffcb7106e7e9bedf238a669380e 100644
+index 05e337b343c63f399e6c50a1e1ba470d66f94a0d..0fa2bc08dd7498cfbbac17ff781c3aacf584798a 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
 +++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
-@@ -730,6 +730,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -1,3 +1,4 @@
++import { InlineThreadPanelContext } from "./inlineThreadPanel";
+ import { msg, useGT, useMessages } from "gt-react";
+ import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { m } from "~/i18n/messages";
+@@ -44,7 +45,7 @@ import type { ChatShortcutCommands } from "./useChatShortcuts";
+ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "./composerFocusRedirect";
+ import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
+ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+-import { type SetStateAction, useRef, useState } from "react";
++import { type SetStateAction, use, useRef, useState } from "react";
+ import { useNavigate, useRouter } from "@tanstack/react-router";
+ import {
+   isAtomCommandInterrupted,
+@@ -491,6 +492,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+     }
+   };
+   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
++  const inlinePanel = use(InlineThreadPanelContext);
+   const openRelatedThreadGenerationRef = useRef(0);
+   // A task delegated to a linked environment opens there; the default is this thread's own.
+   // `intent` comes from the rows that open a subagent, and says the thread is one.
+@@ -531,6 +533,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
+       activeThread?.lineage?.parentThreadId !== threadId
+     ) {
++      if (inlinePanel && activeThreadRef) {
++        inlinePanel({ parent: activeThreadRef, target: threadRef }, intent ?? "primary");
++        return;
++      }
+       openSideThread({
+         threadRef,
+         panelRef: activeThreadRef,
+@@ -730,6 +736,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
      };
    const shortcuts = {
      "thread.settle": ({ event }) => {
@@ -7904,7 +7999,7 @@ index 05e337b343c63f399e6c50a1e1ba470d66f94a0d..9c87cfb97a2b1ffcb7106e7e9bedf238
        if (eventDocument(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
          return false;
        if (!threadTriagePermitted(environmentId)) return false;
-@@ -745,6 +746,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -745,6 +752,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
        );
      },
      "thread.pin": ({ event }) => {
@@ -9909,12 +10004,14 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8df98f7640010f1894e1f8fda6e40b8828ff132d
+index 0000000000000000000000000000000000000000..fffb167cd7ee7f0c5781e92fac9a4c04c3da187d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,370 @@
++import { rightPanelHostRef } from "../../rightPanelStore";
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import { WorkflowSubagentPanel } from "./WorkflowSubagentPanel";
-+import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
++import { ThreadId, EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
 +
@@ -10264,6 +10361,8 @@ index 0000000000000000000000000000000000000000..8df98f7640010f1894e1f8fda6e40b88
 +        .element(screen.getByRole("complementary").getByText(remote ? "on Peer" : "on Worker"))
 +        .toBeVisible();
 +    }
++    const parent = scopeThreadRef(environmentId, ThreadId.make("child-42"));
++    expect(rightPanelHostRef(parent)).toEqual(parent);
 +    expect(screen.router?.state.location.pathname).toBe("/");
 +    await screen.getByRole("button", { name: "Close", exact: true }).click();
 +    expect(screen.container.querySelector("aside")).toBeNull();
@@ -14834,7 +14933,7 @@ index 9f1702fa0157fe598d2a0dfd4ec6c6cb18462be9..4dc81eba346c050c5ff321b966600fee
 -}
 diff --git a/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx b/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b182fb126f3e2c26b95114b4d1c64cf2d105dec4
+index 0000000000000000000000000000000000000000..51329248c6e0f79c49ce8eaae42dc4ad779d87b9
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowSubagentPanel.tsx
 @@ -0,0 +1,77 @@
@@ -14853,7 +14952,7 @@ index 0000000000000000000000000000000000000000..b182fb126f3e2c26b95114b4d1c64cf2
 +export function WorkflowSubagentPanel({ children }: { children: ReactNode }) {
 +  const [child, setChild] = useState<InlineChild | null>(null);
 +  const openPage = useOpenThreadPage();
-+  const open = (next: InlineChild, intent: SideThreadOpenIntent = "primary") => {
++  const open = (next: InlineChild, intent: SideThreadOpenIntent = "main") => {
 +    const place = resolveSideThreadOpenTarget({
 +      preference: getClientSettings().sideThreadOpenTarget,
 +      intent,
@@ -14864,21 +14963,21 @@ index 0000000000000000000000000000000000000000..b182fb126f3e2c26b95114b4d1c64cf2
 +    else openPage(next.target, next.linked?.viaEnvironmentId);
 +  };
 +  return (
-+    <div className="@container relative flex min-h-0 min-w-0 flex-1">
-+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-+        <InlineThreadPanelContext value={open}>{children}</InlineThreadPanelContext>
++    <InlineThreadPanelContext value={open}>
++      <div className="@container relative flex min-h-0 min-w-0 flex-1">
++        <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div>
++        {child && (
++          <aside className="absolute inset-0 z-10 flex min-h-0 flex-col border-l bg-background @3xl:static @3xl:w-[42%] @3xl:min-w-88 @3xl:max-w-2xl">
++            <ChildPane
++              key={child.linked?.id ?? scopedThreadKey(child.target)}
++              child={child}
++              onClose={() => setChild(null)}
++              onOpenInMainView={() => open(child, "main")}
++            />
++          </aside>
++        )}
 +      </div>
-+      {child && (
-+        <aside className="absolute inset-0 z-10 flex min-h-0 flex-col border-l bg-background @3xl:static @3xl:w-[42%] @3xl:min-w-88 @3xl:max-w-2xl">
-+          <ChildPane
-+            key={child.linked?.id ?? scopedThreadKey(child.target)}
-+            child={child}
-+            onClose={() => setChild(null)}
-+            onOpenInMainView={() => open(child, "main")}
-+          />
-+        </aside>
-+      )}
-+    </div>
++    </InlineThreadPanelContext>
 +  );
 +}
 +function ChildPane({
@@ -21642,6 +21741,71 @@ index 12e84f1a8486cde0375960f57f4b9312036083ed..dc7325cdf46684f5b9a0fd7f51c099cb
  interface SubagentChild {
    readonly threadId: ThreadId;
    /** Set when the task ran on a linked environment, which holds its thread. */
+diff --git a/apps/web/src/state/linkedThreadView.ts b/apps/web/src/state/linkedThreadView.ts
+index 9b5e9c1250681cf5e9165e2017127b84b75f9b6e..55ef3793e806af9737ae96a9d7609eb35367549a 100644
+--- a/apps/web/src/state/linkedThreadView.ts
++++ b/apps/web/src/state/linkedThreadView.ts
+@@ -1,3 +1,5 @@
++import { use } from "react";
++import { InlineThreadPanelContext } from "../components/chat/inlineThreadPanel";
+ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+@@ -18,7 +20,7 @@ import {
+ } from "../rightPanelStore";
+ import { connectPairing, reachesEnvironment } from "../connection/onboarding";
+ import { openLinkedThreadRead } from "../lib/sideChatPane";
+-import type { LinkedThreadSurface } from "../linkedThreadSurface";
++import { linkedThreadSurface, type LinkedThreadSurface } from "../linkedThreadSurface";
+ import { buildThreadRouteParams } from "../threadRoutes";
+ import { useEnvironment } from "./environments";
+ import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
+@@ -45,6 +47,7 @@ export function useLinkedThreadOpener(
+   readonly open: (intent: SideThreadOpenIntent) => void;
+ } | null {
+   const navigate = useNavigate();
++  const inlinePanel = use(InlineThreadPanelContext);
+   const viaEnvironmentId = panelRef.environmentId;
+   const own = useEnvironment(thread?.environmentId ?? null);
+   const connected = own?.connection.phase === "connected";
+@@ -64,18 +67,25 @@ export function useLinkedThreadOpener(
+     mode,
+     open: (intent) => {
+       if (mode === "linked") {
+-        openLinkedThreadRead({
+-          panelRef,
+-          target: {
+-            viaEnvironmentId,
+-            environmentId: thread.environmentId,
+-            threadId: thread.threadId,
+-            label: own?.label ?? thread.label,
+-            title,
+-          },
+-          intent,
+-          navigate,
+-        });
++        const target = {
++          viaEnvironmentId,
++          environmentId: thread.environmentId,
++          threadId: thread.threadId,
++          label: own?.label ?? thread.label,
++          title,
++        };
++        if (inlinePanel) {
++          inlinePanel(
++            {
++              parent: panelRef,
++              target: scopeThreadRef(thread.environmentId, thread.threadId),
++              linked: linkedThreadSurface(target),
++            },
++            intent,
++          );
++          return;
++        }
++        openLinkedThreadRead({ panelRef, target, intent, navigate });
+         return;
+       }
+       void navigate({
 diff --git a/apps/web/src/terminal/ghostty/surface.test.ts b/apps/web/src/terminal/ghostty/surface.test.ts
 index b267ffa45b511885a8ea14072e2e8054c9a08157..5961a1d2eff010ebd3fea31be427057c39e4c9fa 100644
 --- a/apps/web/src/terminal/ghostty/surface.test.ts
