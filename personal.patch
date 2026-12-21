@@ -247,7 +247,7 @@ index 0000000000000000000000000000000000000000..f08deb18996df13bb6bbb407c0fa2af4
 +  );
 +}
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index 25f498b9c087a6705df0b114a0724797d872387d..440d237dabc09dd95cc0d3be9392e2a845b21a69 100644
+index 25f498b9c087a6705df0b114a0724797d872387d..e09b386524b65654447cab2fff2ce5c9d60f7b30 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,6 @@
@@ -411,7 +411,7 @@ index 25f498b9c087a6705df0b114a0724797d872387d..440d237dabc09dd95cc0d3be9392e2a8
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -1365,3 +1484,742 @@ describe("sidebar thread group collapse", () => {
+@@ -1365,3 +1484,747 @@ describe("sidebar thread group collapse", () => {
      expect(heading("active").getAttribute("aria-expanded")).toBe("true");
    });
  });
@@ -919,6 +919,11 @@ index 25f498b9c087a6705df0b114a0724797d872387d..440d237dabc09dd95cc0d3be9392e2a8
 +    search: { env: p.environmentId, run: "run-1", view: "conversation" },
 +  });
 +  first.element().focus();
++  await userEvent.keyboard("{ArrowLeft}");
++  expect(document.activeElement).toBe(root.element());
++  await userEvent.keyboard("{ArrowRight}");
++  expect(document.activeElement?.getAttribute("data-sidebar-parent")).toBe("shelf:workflows");
++  first.element().focus();
 +  await userEvent.keyboard("{Enter}");
 +  expect(navigate).toHaveBeenLastCalledWith({
 +    to: "/workflows",
@@ -1360,7 +1365,7 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..52c49bd8f41f47c0155678c2e78443ad
  
  export function resolveSidebarRowAccessibility(input: {
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f0264922a62 100644
+index 2ed4e087211d91566967532d9c0a6144a43e8256..cf4ecfcb9f99cb492467a3ff2d7641b504d2f765 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,3 +1,15 @@
@@ -1637,7 +1642,23 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
      }
    };
-@@ -2069,6 +2150,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1884,15 +1965,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     };
+   };
+ 
+-  const attachTreeRef = (node: HTMLUListElement) => {
+-    const detachMotion = attachListMotionRef(node);
+-    const detachTree = attachSidebarTree(node);
+-    return () => {
+-      detachTree?.();
+-      detachMotion();
+-    };
+-  };
+-
+   // Folder rows drag out to the composer or onto another project's folder. Folders own their
+   // order, so nothing sorts in the list.
+   const isContextDrag =
+@@ -2069,6 +2141,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          const thread = threadByKeyRef.current.get(key);
          return (
            thread !== undefined &&
@@ -1645,7 +1666,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
            sectionByThreadKeyRef.current.get(key) === originSection &&
            serverConfigs.has(thread.environmentId)
          );
-@@ -2262,6 +2344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2262,6 +2335,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -1653,7 +1674,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2304,14 +2387,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2304,14 +2378,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              key,
              section,
              group,
@@ -1673,7 +1694,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2794,9 +2880,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2794,9 +2871,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        const api = readLocalApi();
        if (!api) return;
        const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
@@ -1687,7 +1708,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
        if (threadKeys.length === 0) return;
        const count = threadKeys.length;
        const selectionNow = new Date();
-@@ -3118,16 +3205,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3118,16 +3196,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        threadRef: ScopedThreadRef,
        position: { x: number; y: number },
        source: ContextMenuSource,
@@ -1707,7 +1728,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
            selectionState.hasSelection() &&
            selectionState.selectedThreadKeys.has(threadKey)
          ) {
-@@ -3137,7 +3224,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3137,7 +3215,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          // Search results also reach threads in collapsed shelves, which are not rendered rows.
          const thread =
            threadByKeyRef.current.get(threadKey) ??
@@ -1719,7 +1740,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
          if (!thread) return;
          const threadWorkspacePath =
            thread.worktreePath ??
-@@ -3163,7 +3253,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3163,7 +3244,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  AuthOrchestrationOperateScope,
                ),
                canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -1728,7 +1749,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                  ? { grouped: !!thread.group }
                  : {}),
                branch: thread.branch ?? null,
-@@ -3182,7 +3272,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3182,7 +3263,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  threadCanStartHandoff(thread.handoff) &&
                  readCanMoveThreads(threadRef.environmentId),
                canTurnIntoProject: canTurnThreadIntoProject(threadRef),
@@ -1737,7 +1758,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                // With Labs off, an open window still offers its way back.
                canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                isPoppedOut: wasPoppedOut,
-@@ -3190,9 +3280,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3190,9 +3271,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  ? { shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command) }
                  : {}),
                supports: {
@@ -1750,7 +1771,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                  titleRegeneration: configLoaded,
                },
                snoozePresets,
-@@ -3380,7 +3470,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3380,7 +3461,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        })();
      },
    );
@@ -1759,7 +1780,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
      (threadRef: ScopedThreadRef, position: { x: number; y: number }, source: ContextMenuSource) =>
        handleThreadContextMenu(threadRef, position, source, true),
    );
-@@ -3501,9 +3591,163 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3501,9 +3582,165 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        ? shortcutLabelForCommand(keybindings, "chat.newLocal")
        : undefined);
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
@@ -1822,11 +1843,13 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
 +        layout={rowLayout}
 +        section={workflowPreview ? undefined : section}
 +        navigationParent={
-+          outline?.id ??
-+          folderRow ??
-+          (section === "working" || section === "snoozed" || section === "settled"
-+            ? `shelf:${section}`
-+            : undefined)
++          workflowPreview
++            ? "shelf:workflows"
++            : (outline?.id ??
++              folderRow ??
++              (section === "working" || section === "snoozed" || section === "settled"
++                ? `shelf:${section}`
++                : undefined))
 +        }
 +        variantAction={
 +          section === "snoozed" ? "unsnooze" : section === "settled" ? "unsettle" : "settle"
@@ -1924,7 +1947,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3513,6 +3757,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3513,6 +3750,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                hasProjects={projectGroups.length > 0}
                projectScope={
                  <SidebarProjectScopeMenu
@@ -1932,7 +1955,20 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                    scopeGroups={scopeGroups}
                    scopedProjectGroups={scopedProjectGroups}
                    projectScopeKeys={projectScopeKeys}
-@@ -3618,7 +3863,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3553,7 +3791,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           </SidebarGroup>
+         }
+       >
+-        <SidebarGroup className="flex-1" role="presentation">
++        <SidebarGroup
++          ref={isSearchingThreads ? undefined : attachSidebarTree}
++          className="flex-1"
++          role="presentation"
++        >
+           {isSearchingThreads ? (
+             threadSearchResults.length > 0 ? (
+               <DndContext
+@@ -3618,7 +3860,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            setActiveSearchResultIndex(index);
                          }}
                          onSelect={() => selectThreadSearchResult(thread)}
@@ -1941,7 +1977,16 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                          onFileDropThreads={handleThreadFileDrop}
                        />
                      );
-@@ -3716,141 +3961,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3699,7 +3941,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                 snoozedThreadCount={snoozedThreads.length}
+               >
+                 <ul
+-                  ref={attachTreeRef}
++                  ref={attachListMotionRef}
+                   // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
+                   // controls.
+                   role="presentation"
+@@ -3716,141 +3958,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                    )}
                  >
                    {(() => {
@@ -2083,7 +2128,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                      const from =
                        isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
                      const items: ReactNode[] = [
-@@ -3961,6 +4071,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3961,6 +4068,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -2107,7 +2152,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3969,6 +4096,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3969,6 +4093,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -2115,7 +2160,7 @@ index 2ed4e087211d91566967532d9c0a6144a43e8256..fd22fe6c44e04c33fd6ffb4ef1924f02
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4166,9 +4294,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4166,9 +4291,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -7744,7 +7789,7 @@ index 2e6b6582fb8c1a201f2dad3e2c6b48ed3d947b35..ffac22cd566d74229085cf372a886c7a
              <ClockIcon className="size-3" />
              {sharedWake}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276ea18ba77 100644
+index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..d40639e4a18e039e778b6ed281320a0eab0fb076 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,5 @@
@@ -7753,7 +7798,11 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  import { formatModelSlugName } from "@t3tools/shared/model";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -52,6 +54,7 @@ import {
+@@ -49,9 +51,11 @@ import {
+   CircleAlertIcon,
+   CircleCheckIcon,
+   CircleDashedIcon,
++  CirclePauseIcon,
    CircleDotDashedIcon,
    ClockIcon,
    FolderGit2Icon,
@@ -7761,7 +7810,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    GitBranchIcon,
    MessageCircleQuestionIcon,
    PinIcon,
-@@ -70,7 +73,6 @@ import {
+@@ -70,7 +74,6 @@ import {
    useRef,
    useState,
    useSyncExternalStore,
@@ -7769,7 +7818,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    type KeyboardEvent as ReactKeyboardEvent,
    type MouseEvent as ReactMouseEvent,
    type PointerEvent as ReactPointerEvent,
-@@ -97,6 +99,13 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+@@ -97,6 +100,13 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
  import type { SidebarThreadSummary } from "../../types";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
  import { cn } from "~/lib/utils";
@@ -7783,7 +7832,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  import { textDirection } from "~/textDirection";
  import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import {
-@@ -115,6 +124,7 @@ import {
+@@ -115,6 +125,7 @@ import {
    withoutRemovedCheckout,
    useSidebarRowSubscriptionLease,
    setFileDragActive,
@@ -7791,7 +7840,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  } from "../Sidebar.logic";
  import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
  import {
-@@ -194,6 +204,26 @@ function PendingSyncLabel() {
+@@ -194,6 +205,26 @@ function PendingSyncLabel() {
    );
  }
  
@@ -7818,7 +7867,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  // Subscribes to the minute tick itself, so only the label re-renders each
  // minute. The minute is passed as the clock so it is the formatter's input.
  function RelativeTimeLabel(props: { timestamp: string | null }) {
-@@ -318,6 +348,7 @@ function SidebarThreadTooltip({
+@@ -318,6 +349,7 @@ function SidebarThreadTooltip({
    branchMismatch,
    terminalStatus,
    terminalProcessCount,
@@ -7826,7 +7875,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  }: {
    thread: SidebarThreadSummary;
    project: ProjectFaviconProject | null;
-@@ -336,6 +367,7 @@ function SidebarThreadTooltip({
+@@ -336,6 +368,7 @@ function SidebarThreadTooltip({
    } | null;
    terminalStatus: TerminalStatusIndicator | null;
    terminalProcessCount: number;
@@ -7834,7 +7883,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  }) {
    const driverKind = providerEntry?.driverKind ?? null;
    const worktreePath = thread.worktreePath?.trim();
-@@ -451,7 +483,9 @@ function SidebarThreadTooltip({
+@@ -451,7 +484,9 @@ function SidebarThreadTooltip({
              </div>
            </div>
          ) : null}
@@ -7845,7 +7894,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
            <div
              className={cn(
                "flex min-w-0 items-center gap-2",
-@@ -546,23 +580,6 @@ type SortableThreadRowBag = Pick<
+@@ -546,23 +581,6 @@ type SortableThreadRowBag = Pick<
  export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
  export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
  
@@ -7869,7 +7918,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  // useSortable memoizes on its `disabled` object, so a fresh one per render
  // re-renders every row and marker on each sidebar update.
  /**
-@@ -608,6 +625,10 @@ export function SortableThreadRow(
+@@ -608,6 +626,10 @@ export function SortableThreadRow(
      transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
      isDragging: isDragging && !contextDrag,
    };
@@ -7880,7 +7929,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    // The sidebar arranges rows from quiet shells, which hold still while a
    // thread streams; reading the live shell here re-renders only this row.
    const liveThread = useThreadShell(
-@@ -621,7 +642,7 @@ export function SortableThreadRow(
+@@ -621,7 +643,7 @@ export function SortableThreadRow(
          ? asLaunchingThread(liveThread)
          : liveThread;
    // Keyed by variant so a card/slim switch remounts the row.
@@ -7889,7 +7938,15 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
  }
  export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
  const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
-@@ -674,7 +695,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
+@@ -664,6 +686,7 @@ const TOP_STATUS_ICONS = {
+   input: MessageCircleQuestionIcon,
+   request: UserRoundIcon,
+   approval: ShieldQuestionIcon,
++  paused: CirclePauseIcon,
+   failed: CircleAlertIcon,
+   done: CircleCheckIcon,
+   woke: AlarmClockIcon,
+@@ -674,7 +697,17 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
    return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
  }
  
@@ -7907,7 +7964,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    thread: SidebarThreadSummary;
    // "folder" is a one-line row inside a boring sidebar project folder;
    // "folder-multiline" adds the card's top and bottom line items under it.
-@@ -703,6 +734,8 @@ type SidebarThreadRowProps = {
+@@ -703,6 +736,8 @@ type SidebarThreadRowProps = {
    dragOverPinned: boolean;
    sweepAction: SidebarSweepAction | null;
    snoozeWakeLabelText: string | null;
@@ -7916,7 +7973,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    wokeAt: string | null;
    isActive: boolean;
    // Set on the active row only; scrolls it into view when a reveal is owed.
-@@ -926,13 +959,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -926,13 +961,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      wokeAtDate !== null &&
      (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
      thread.settledOverride !== "settled";
@@ -7939,7 +7996,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    const runStatus =
      status === "preparing" || status === "working"
        ? {
-@@ -994,8 +1029,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -994,8 +1031,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                            className: "text-success-foreground",
                          }
                        : null;
@@ -7952,7 +8009,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
        ? {
            label:
              status === "connecting"
-@@ -1006,7 +1044,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1006,7 +1046,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            icon: "connection" as const,
            className: "text-muted-foreground",
          }
@@ -7963,7 +8020,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
    const isWokeStatus = topStatus?.icon === "woke";
  
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
-@@ -1046,6 +1086,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1046,6 +1088,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        branchMismatch={branchMismatch}
        terminalStatus={terminalStatus}
        terminalProcessCount={terminalProcessCount}
@@ -7971,7 +8028,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
      />
    );
  
-@@ -1065,11 +1106,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1065,11 +1108,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      event.preventDefault();
      onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
    };
@@ -7985,7 +8042,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
        readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
      ) {
        event.preventDefault();
-@@ -1078,12 +1120,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1078,12 +1122,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      }
      if (event.key !== "Enter" && event.key !== " ") return;
      event.preventDefault();
@@ -8001,7 +8058,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
        event.metaKey ||
        event.ctrlKey ||
        event.shiftKey ||
-@@ -1177,7 +1221,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1177,7 +1223,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    };
  
    const rowSurfaceClassName = cn(
@@ -8009,7 +8066,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
      variantAction === "unsettle" &&
        !props.isActive &&
        "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-@@ -1189,7 +1232,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1189,7 +1234,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            ? cn(draftSurfaceClassName, "text-sidebar-foreground")
            : shouldRecede
              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
@@ -8018,7 +8075,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
      shouldRecede &&
        (status === "preparing" || status === "working") &&
        "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
-@@ -1232,9 +1275,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1232,9 +1277,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
@@ -8042,7 +8099,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1295,11 +1350,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1295,11 +1352,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                        : "text-secondary-label/70",
                ),
        )}
@@ -8057,7 +8114,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
        ) : null}
      </span>
    );
-@@ -1543,7 +1598,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1543,7 +1600,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              BackgroundThreadAnnouncer and the open thread's
              timeline speak status changes instead. */}
          {topStatus.label}
@@ -8066,7 +8123,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
            <span aria-hidden>
              <WorkingDuration
                environmentId={thread.environmentId}
-@@ -1818,10 +1873,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1818,10 +1875,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -8078,7 +8135,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -1873,6 +1926,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1873,6 +1928,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline ? projectFavicon : null}
@@ -8086,7 +8143,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
              {draftIndicator}
              {title}
              {outline ? (
-@@ -1921,6 +1975,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1921,6 +1977,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      <span className="text-xs">
                        <PendingSyncLabel />
                      </span>
@@ -8100,7 +8157,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
                    ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                        {/* The clock tells a wake time from an age at a glance. */}
-@@ -2069,7 +2130,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2069,7 +2132,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -8109,7 +8166,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2077,20 +2138,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2077,20 +2140,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -8134,7 +8191,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2108,15 +2168,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2108,15 +2170,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -8151,7 +8208,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2131,6 +2183,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2131,6 +2185,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -8159,7 +8216,7 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..48679321f01a7f3febe0cbd721f88276
                {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2254,9 +2307,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2254,9 +2309,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
@@ -8321,10 +8378,10 @@ index 0000000000000000000000000000000000000000..3ce6a865b8b275a45019aa090fe9effc
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d369b3c49
+index 0000000000000000000000000000000000000000..8df112e68b676ca5912c165a744e40d946709b4a
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,535 @@
+@@ -0,0 +1,539 @@
 +import {
 +  allWorkflowRunNodes,
 +  groupWorkflowRuns,
@@ -8363,7 +8420,7 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +  running: "bg-info",
 +  input: "bg-warning",
 +  waiting: "bg-muted-foreground",
-+  paused: "bg-destructive",
++  paused: "bg-violet-500 dark:bg-violet-300/90",
 +  connecting: "bg-muted-foreground",
 +  reconnecting: "bg-muted-foreground",
 +  offline: "bg-muted-foreground",
@@ -8523,6 +8580,7 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +    <>
 +      <div className="relative mx-0.5 h-8">
 +        <CollapsibleSectionHeader
++          data-sidebar-row="shelf:workflows"
 +          expanded={open}
 +          onClick={() => setOpen(!open)}
 +          title={Array.from(counts, ([state, count]) => labels[state] + " " + count).join(" · ")}
@@ -8540,11 +8598,7 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +          {name}
 +        </CollapsibleSectionHeader>
 +      </div>
-+      {open ? (
-+        <div className="max-h-[35dvh] overflow-y-auto overscroll-contain">
-+          <Sessions sessions={sessions} {...nav} />
-+        </div>
-+      ) : null}
++      {open ? <Sessions sessions={sessions} {...nav} /> : null}
 +    </>
 +  );
 +}
@@ -8613,7 +8667,10 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +      <div className="truncate font-medium">{workflowLabel(session)}</div>
 +      <div className="flex items-center justify-between gap-3 font-medium">
 +        <span className="flex min-w-0 items-center gap-1.5">
-+          <span aria-hidden className={`size-2 shrink-0 rounded-full ${runDots[state.tone]}`} />
++          <span
++            aria-hidden
++            className={`size-2 shrink-0 rounded-full ${run.status === "paused" && state.tone === "failed" ? dots.paused : runDots[state.tone]}`}
++          />
 +          {state.word}
 +        </span>
 +        <span className="shrink-0 tabular-nums text-muted-foreground">
@@ -8718,7 +8775,7 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +  running: ["working", "text-info-foreground"],
 +  input: ["input", "text-warning-foreground"],
 +  waiting: ["waiting", "text-muted-foreground"],
-+  paused: ["failed", "text-error-foreground"],
++  paused: ["paused", "text-violet-700 dark:text-violet-300"],
 +  failed: ["failed", "text-error-foreground"],
 +  completed: ["done", "text-success-foreground"],
 +  idle: ["waiting", "text-muted-foreground"],
@@ -8764,6 +8821,8 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +        <button
 +          type="button"
 +          className={row + " text-muted-foreground"}
++          data-sidebar-row="workflows:more"
++          data-sidebar-parent="shelf:workflows"
 +          onClick={() => setLimit(limit + 10)}
 +        >
 +          {gt`Show more`} · {remaining}
@@ -8773,6 +8832,8 @@ index 0000000000000000000000000000000000000000..05127744db6bdff75f579ec3f388989d
 +        <button
 +          type="button"
 +          className={row + " text-muted-foreground"}
++          data-sidebar-row="workflows:less"
++          data-sidebar-parent="shelf:workflows"
 +          onClick={() => setLimit(0)}
 +        >{gt`Show less`}</button>
 +      ) : null}
