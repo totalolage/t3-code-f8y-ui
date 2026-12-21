@@ -5766,10 +5766,10 @@ index 0000000000000000000000000000000000000000..4b26f2efe14d78daff68ad74e7db012a
 +}
 diff --git a/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a216444727
+index 0000000000000000000000000000000000000000..a01fc46d174597ca3ca478a0af49eb13ca502211
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadSubscriptions.browser.test.tsx
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,400 @@
 +import { RegistryProvider } from "@effect/atom-react";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 +import { expect, it, vi } from "vite-plus/test";
@@ -5908,6 +5908,7 @@ index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a2
 +  await expect.element(screen.getByRole("img", { name: "Watching" })).toBeVisible();
 +  expect(screen.container.querySelectorAll("li")).toHaveLength(1);
 +  expect(screen.getByRole("img", { name: "sample" }).element().getAttribute("src")).toContain(svg);
++  expect(screen.container.querySelector('[aria-label="Workflow"]')).toBeNull();
 +  expect(screen.container.textContent).not.toContain("issue:");
 +  await expect.element(screen.getByText("Follow the sample item")).toBeVisible();
 +  expect(net.streamUrls[0]!.searchParams.getAll("target")).toEqual(["t3:sample"]);
@@ -6026,6 +6027,8 @@ index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a2
 +  using net = daemon([row({ id: "sub_w", wakeTarget: flowTarget, displayName: "ITEM-9" })]);
 +  await using screen = await render(panel({ monitors: [monitor()] }));
 +  await expect.element(screen.getByRole("img", { name: "Watching" })).toBeVisible();
++  await expect.element(screen.getByRole("img", { name: "Workflow" })).toBeVisible();
++  await expect.element(screen.getByRole("img", { name: "sample" })).toBeVisible();
 +  const link = screen.getByRole("link", { name: "ITEM-9" });
 +  expect(
 +    Object.fromEntries(new URL(link.element().getAttribute("href")!, location.href).searchParams),
@@ -6067,7 +6070,7 @@ index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a2
 +  await using screen = await render(
 +    panel({
 +      monitors: [
-+        monitor(),
++        monitor({ connector: "sample" }),
 +        monitor({
 +          runId: "run_b",
 +          channel: "wake-run_b",
@@ -6084,6 +6087,7 @@ index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a2
 +  await expect.element(screen.getByText("Setting up")).toBeVisible();
 +  await expect.element(screen.getByText("Unavailable")).toBeVisible();
 +  await expect.element(screen.getByText("Checked only on the device that runs it.")).toBeVisible();
++  await expect.element(screen.getByRole("img", { name: "sample" })).toBeVisible();
 +  expect(screen.container.textContent).not.toContain("Finished monitor");
 +  expect(
 +    screen.getByRole("link", { name: "Sample monitor" }).element().getAttribute("href"),
@@ -6168,15 +6172,15 @@ index 0000000000000000000000000000000000000000..7a6ac1f18a91cfc8f052a761e321b6a2
 +});
 diff --git a/apps/web/src/components/chat/ThreadSubscriptions.tsx b/apps/web/src/components/chat/ThreadSubscriptions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b8521bb81f8a
+index 0000000000000000000000000000000000000000..77dee0f1747205154b7e99981cac875631b7d73f
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadSubscriptions.tsx
-@@ -0,0 +1,758 @@
+@@ -0,0 +1,802 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { Link, useNavigate } from "@tanstack/react-router";
 +import { useGT, useLocale } from "gt-react";
-+import { EllipsisIcon } from "lucide-react";
++import { EllipsisIcon, WorkflowIcon } from "lucide-react";
 +import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 +
 +import { useNowMinute } from "../../hooks/useNowMinute";
@@ -6212,9 +6216,10 @@ index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b852
 +import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import { ThreadDetailsSection } from "./ThreadDetailsSection";
-+import { connectorLabels } from "./threadActivityLabels";
++import { connectorPng, connectorLabels } from "./threadActivityLabels";
 +
 +export interface SubscriptionMonitor {
++  connector?: string | undefined;
 +  environmentId: string;
 +  runId: string;
 +  workflow: string;
@@ -6612,28 +6617,73 @@ index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b852
 +  return { env: monitor.environmentId, run: monitor.runId, detail: "run" as const };
 +}
 +
-+function ConnectorMark({ row }: { row: SubscriptionRow }) {
-+  const [broken, setBroken] = useState<string | null>(null);
-+  const label = connectorLabels.get(row.connector) ?? row.connector;
-+  const icon = row.icon;
-+  const valid =
-+    icon &&
-+    icon.data.length <= 43692 &&
-+    /^[A-Za-z0-9+/]+=*$/.test(icon.data) &&
-+    broken !== icon.data;
-+  if (valid) {
++function ConnectorMark({
++  connector,
++  icon,
++  workflow,
++}: {
++  connector: string | undefined;
++  icon?: SubscriptionRow["icon"];
++  workflow: boolean;
++}) {
++  const gt = useGT();
++  const [broken, setBroken] = useState<readonly string[]>([]);
++  const labels = connectorLabels;
++  const route = gt`Workflow`;
++  if (!connector) {
 +    return (
-+      <img
-+        className="mt-0.5 size-4 shrink-0 object-contain"
-+        src={`data:${icon.mediaType};base64,${icon.data}`}
-+        alt={label}
-+        onError={() => setBroken(icon.data)}
-+      />
++      <WorkflowIcon className="mt-0.5 size-5 shrink-0 text-info" role="img" aria-label={route} />
++    );
++  }
++  const label = labels.get(connector) ?? connector;
++  const fallback = connectorPng.get(connector);
++  const artwork =
++    icon &&
++    icon.data.length > 0 &&
++    icon.data.length <= 43692 &&
++    /^[A-Za-z0-9+/]+=*$/.test(icon.data)
++      ? `data:${icon.mediaType};base64,${icon.data}`
++      : undefined;
++  const src =
++    artwork && !broken.includes(artwork)
++      ? artwork
++      : fallback
++        ? `data:image/png;base64,${fallback}`
++        : undefined;
++  if (!workflow && (!src || broken.includes(src))) {
++    return (
++      <span className="mt-px shrink-0 rounded-sm border border-border/70 bg-muted px-1 text-2xs leading-4 text-muted-foreground">
++        {label}
++      </span>
 +    );
 +  }
 +  return (
-+    <span className="mt-px shrink-0 rounded-sm border border-border/70 bg-muted px-1 text-2xs leading-4 text-muted-foreground">
-+      {label}
++    <span className="relative mt-0.5 size-5 shrink-0">
++      {src && !broken.includes(src) ? (
++        <img
++          className="size-full object-contain"
++          src={src}
++          alt={label}
++          onError={() => setBroken((previous) => [...previous.slice(-1), src])}
++        />
++      ) : (
++        <span
++          role="img"
++          aria-label={label}
++          className="grid size-full place-items-center rounded bg-muted text-2xs font-medium uppercase text-muted-foreground"
++        >
++          {Array.from(label).slice(0, 2).join("")}
++        </span>
++      )}
++      {workflow && (
++        <span
++          className="absolute -right-0.5 -bottom-0.5 grid size-3 place-items-center rounded-sm bg-info text-white ring-1 ring-card-opaque"
++          role="img"
++          aria-label={route}
++        >
++          <WorkflowIcon className="size-2.5" strokeWidth={3} aria-hidden="true" />
++        </span>
++      )}
 +    </span>
 +  );
 +}
@@ -6719,7 +6769,7 @@ index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b852
 +  const lifecycle = can("pause") ? "pause" : can("resume") ? "resume" : undefined;
 +  return (
 +    <li className={rowClass}>
-+      <ConnectorMark row={row} />
++      <ConnectorMark connector={row.connector} icon={row.icon} workflow={!!monitor} />
 +      <div className="grid min-w-0 flex-1 gap-0.5">
 +        <span className="flex min-w-0 items-start gap-1.5">
 +          <span className="line-clamp-2 min-w-0 flex-1">
@@ -6831,9 +6881,7 @@ index 0000000000000000000000000000000000000000..ab4cce27ba11af162a2a456dc4c6b852
 +        : reasons[why ?? "offline"];
 +  return (
 +    <li className={rowClass}>
-+      <span className="mt-px shrink-0 rounded-sm border border-border/70 bg-muted px-1 text-2xs leading-4 text-muted-foreground">
-+        {gt`Workflow`}
-+      </span>
++      <ConnectorMark connector={monitor.connector} workflow />
 +      <div className="grid min-w-0 flex-1 gap-0.5">
 +        <span className="flex min-w-0 items-start gap-1.5">
 +          <span className="line-clamp-2 min-w-0 flex-1">
@@ -6948,12 +6996,14 @@ index 8f57c8380346bb1da80969e9ed3329155260a40c..b197fa2144e30f0bb43725a2eaac5bd9
                    </span>
 diff --git a/apps/web/src/components/chat/threadActivityLabels.ts b/apps/web/src/components/chat/threadActivityLabels.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ab7d1846eb76bc94c835676f1ef3dd187fb06ce2
+index 0000000000000000000000000000000000000000..396ad934fd99ca56fb87b42bd108f276487d6975
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadActivityLabels.ts
-@@ -0,0 +1,2 @@
+@@ -0,0 +1,4 @@
 +export const workflowStepLabels: ReadonlyMap<string, string> = new Map();
 +export const connectorLabels: ReadonlyMap<string, string> = new Map();
++
++export const connectorPng: ReadonlyMap<string, string> = new Map([]);
 diff --git a/apps/web/src/components/chat/threadDetailsItems.test.ts b/apps/web/src/components/chat/threadDetailsItems.test.ts
 index 9e067bfcb64f96e7cf70686c9413a3b627727b75..57961e88f3a712b9a60901d42261676f77d37c0b 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.test.ts
@@ -7025,10 +7075,10 @@ index 0000000000000000000000000000000000000000..8abdfc205f19312dcef6a5df4e6a1bef
 +}
 diff --git a/apps/web/src/components/chat/threadWorkflowTypes.ts b/apps/web/src/components/chat/threadWorkflowTypes.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ef42ad81b805020eb733f2e5cf238f631ccab16
+index 0000000000000000000000000000000000000000..84b6097fc87db29946dc05620358c6502a7062e4
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflowTypes.ts
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts";
 +
 +export interface Milestone {
@@ -7042,6 +7092,7 @@ index 0000000000000000000000000000000000000000..1ef42ad81b805020eb733f2e5cf238f6
 +}
 +
 +export interface WatchBinding {
++  connector?: string | undefined;
 +  channel: string;
 +  controls: boolean;
 +  monitorOnly: boolean;
