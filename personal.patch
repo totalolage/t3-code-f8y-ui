@@ -10281,10 +10281,10 @@ index 0000000000000000000000000000000000000000..8df98f7640010f1894e1f8fda6e40b88
 +);
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..0bafef50bd28b13479e2c25e81ee02de78a23b16
+index 0000000000000000000000000000000000000000..ef6cf4f24673086d73d77751127ae86457cd343f
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,409 @@
+@@ -0,0 +1,410 @@
 +import { InlineThreadPanelContext } from "../chat/inlineThreadPanel";
 +import { BotIcon } from "lucide-react";
 +import * as DateTime from "effect/DateTime";
@@ -10494,7 +10494,8 @@ index 0000000000000000000000000000000000000000..0bafef50bd28b13479e2c25e81ee02de
 +        inline={{
 +          environmentId: props.threadEnvironmentId,
 +          onOpenThread: openChild
-+            ? (threadId, environmentId = props.threadEnvironmentId, intent) => {
++            ? (threadId, requestedEnvironment, intent) => {
++                const environmentId = requestedEnvironment ?? props.threadEnvironmentId;
 +                const target = scopeThreadRef(environmentId, threadId);
 +                const parent = scopeThreadRef(
 +                  props.threadEnvironmentId,
