@@ -7,9 +7,76 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import starter as st
+
+
+class UpdateReplay(unittest.TestCase):
+    def test_only_exact_conflict_inputs_can_be_resolved(self):
+        import update_replay
+
+        rows = update_replay.CONFLICTS.splitlines()
+        for changed in (
+            rows[:-1],
+            [*rows, rows[0]],
+            [rows[0].replace("100644", "100755"), *rows[1:]],
+            [rows[0].replace(rows[0].split()[1], "0" * 40), *rows[1:]],
+        ):
+            install = Mock()
+            install.git.return_value = "\n".join(changed)
+            self.assertFalse(
+                update_replay.resolve_reviewed_conflicts(install, Path("."))
+            )
+            install.git.assert_called_once_with(
+                "ls-files", "--unmerged", cwd=Path(".")
+            )
+
+    def test_partial_hook_edit_stays_unmerged_and_restores_markers(self):
+        import update_replay
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp)
+            for path in update_replay.REWRITERS:
+                target = tree / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text("missing the expected content")
+            install = Mock()
+            install.git.side_effect = [update_replay.CONFLICTS, "", "0" * 40, ""]
+            self.assertFalse(update_replay.resolve_reviewed_conflicts(install, tree))
+            self.assertEqual(
+                [call.args[0] for call in install.git.call_args_list],
+                ["ls-files", "checkout", "hash-object", "checkout"],
+            )
+            self.assertEqual(install.git.call_args_list[3].args[:3], ("checkout", "-m", "--"))
+
+    def test_replay_uses_reviewed_resolver_and_preserves_later_conflicts(self):
+        import update_replay
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            st.save(root / "config.json", {"home": tmp, "path": "", "git": "git"})
+            install = st.Installation(root)
+            job = dict(key="k", base="b", old="o", tip="t")
+            err = subprocess.CalledProcessError(1, "git")
+            install.git = Mock(side_effect=["", err])
+            install.record_series = Mock(return_value={"commit": "resolved"})
+            with patch.object(
+                update_replay, "resolve_reviewed_conflicts", return_value=True
+            ) as resolver:
+                self.assertEqual(install.replay(job), {"commit": "resolved"})
+            resolver.assert_called_once()
+            install.record_series.assert_called_once()
+
+            install.git = Mock(side_effect=["", err, "apps/web/src/child.ts"])
+            with (
+                patch.object(
+                    update_replay, "resolve_reviewed_conflicts", side_effect=err
+                ),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                install.replay(job)
+            self.assertEqual(len(list(root.glob("conflict-work-*"))), 1)
 
 
 class Exchange(unittest.TestCase):
@@ -285,3 +352,35 @@ chmod +x node_modules/.bin/vp
         self.assertEqual(
             st.release("0.1.16-nightly.20261201.3"), "0.1.16-nightly.20261201.3"
         )
+
+    def test_source_probe_checks_without_building_or_mutating(self):
+        old_live = st.digest(self.app.live)
+        before_worktrees = list(self.root.glob("work-*"))
+        ready = self.app.step("probe", self.req("probe", "1.0.1"), os.getpid())
+        self.assertEqual(ready["status"], "ready")
+        self.assertEqual(ready["mode"], "source")
+        self.assertEqual(list(self.root.glob("work-*")), before_worktrees)
+        self.assertEqual(st.digest(self.app.live), old_live)
+
+        pending = self.app.step("probe", self.req("probe", "1.0.9"), os.getpid())
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(pending["code"], "release_not_published")
+
+        nightly = self.app.step(
+            "probe", self.req("probe", "1.0.1-nightly.20261216.1"), os.getpid()
+        )
+        self.assertEqual(nightly["status"], "unsupported")
+        self.assertEqual(nightly["code"], "nightly_not_supported")
+
+        self.write("custom", "dirty")
+        dirty = self.app.step("probe", self.req("probe", "1.0.1"), os.getpid())
+        self.assertEqual(dirty["status"], "error")
+        self.assertEqual(dirty["step"], "source checkout")
+
+    def test_source_probe_offline_returns_offline_even_after_prior_resolve(self):
+        # Resolve 1.0.1 first so refs/frontend/releases/1.0.1 is pinned.
+        self.app.resolve("1.0.1")
+        with patch.object(st, "UPSTREAM", (self.root / "unreachable.git").as_uri()):
+            offline = self.app.step("probe", self.req("probe", "1.0.1"), os.getpid())
+        self.assertEqual(offline["status"], "offline")
+        self.assertEqual(offline["code"], "network_unavailable")
