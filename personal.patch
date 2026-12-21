@@ -6994,6 +6994,87 @@ index 8f57c8380346bb1da80969e9ed3329155260a40c..b197fa2144e30f0bb43725a2eaac5bd9
                    <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
                      {activeItem.userText ?? <T>User message</T>}
                    </span>
+diff --git a/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx b/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
+index ce23d25af593a6658712c6b260f4cebb1e2e89f5..96581202b7bc2701490aade3112caecc387cd35d 100644
+--- a/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
++++ b/apps/web/src/components/chat/UsageLimitRecoveryBanner.tsx
+@@ -36,7 +36,7 @@ type RecoveryProps = {
+   timestampFormat: TimestampFormat;
+   resetPassed?: boolean;
+   displayPassed?: boolean;
+-  onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
++  onChange: ((recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>) | null;
+ };
+ 
+ function parseEpochMs(isoDate: string | null): number | null {
+@@ -95,9 +95,10 @@ function usageLimitRecoveryBannerItem(
+   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
+   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
+   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
+-  const recoveryActions = canSchedule ? (
+-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
+-  ) : null;
++  const recoveryActions =
++    canSchedule && props.onChange ? (
++      <RecoveryActions key={`${runId}:${resetAt}`} {...props} onChange={props.onChange} />
++    ) : null;
+   const resumesUpcoming = resumes && !displayPassed;
+   const shownAt = resumesUpcoming ? displayAt : resetAt;
+   const formattedTime = shownAt
+@@ -129,27 +130,35 @@ function usageLimitRecoveryBannerItem(
+     group: "environment",
+     icon: <OpenAI aria-hidden="true" />,
+     title: resolve(msg("ChatGPT usage limit reached")),
+-    description: workspaceLimit
+-      ? resolve(
+-          msg("You've reached your workspace's limit for using your ChatGPT plan in other apps."),
+-        )
+-      : resetDescription,
+-    actions: (
+-      <>
+-        {recoveryActions}
+-        {workspaceLimit ? (
+-          <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
+-            <T>Copy request for admin</T>
+-          </Button>
+-        ) : (
+-          <ChatGptUsageButton size="xs" variant="ghost" />
+-        )}
+-      </>
+-    ),
++    description:
++      workspaceLimit && props.onChange !== null
++        ? resolve(
++            msg("You've reached your workspace's limit for using your ChatGPT plan in other apps."),
++          )
++        : resetDescription,
++    actions:
++      props.onChange === null ? null : (
++        <>
++          {recoveryActions}
++          {workspaceLimit ? (
++            <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
++              <T>Copy request for admin</T>
++            </Button>
++          ) : (
++            <ChatGptUsageButton size="xs" variant="ghost" />
++          )}
++        </>
++      ),
+   };
+ }
+ 
+-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
++function RecoveryActions({
++  runId,
++  resetAt,
++  recovery,
++  snoozedUntil,
++  onChange,
++}: RecoveryProps & { onChange: NonNullable<RecoveryProps["onChange"]> }) {
+   const gt = useGT();
+   const [pending, setPending] = useState(false);
+ 
 diff --git a/apps/web/src/components/chat/threadActivityLabels.ts b/apps/web/src/components/chat/threadActivityLabels.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..396ad934fd99ca56fb87b42bd108f276487d6975
@@ -9110,10 +9191,10 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c644c1d8479b82d589307a99f6d0949e94459bd9
+index 0000000000000000000000000000000000000000..00005e540904d1ac4d6267cbdbe65e59b224a787
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,265 @@
 +import { EnvironmentId, type WorkflowStep } from "@t3tools/contracts";
 +import * as DateTime from "effect/DateTime";
 +import { expect, it } from "vite-plus/test";
@@ -9153,6 +9234,7 @@ index 0000000000000000000000000000000000000000..c644c1d8479b82d589307a99f6d0949e
 +};
 +const run = (id: string, minute: number, modelSelection: object = opus) => ({
 +  id,
++  ordinal: minute,
 +  status: id === "r3" ? "running" : "completed",
 +  startedAt: DateTime.makeUnsafe(at(minute)),
 +  completedAt: id === "r3" ? null : DateTime.makeUnsafe(at(minute)),
@@ -9298,12 +9380,101 @@ index 0000000000000000000000000000000000000000..c644c1d8479b82d589307a99f6d0949e
 +  await expect.element(screen.getByText(/older than what is loaded/)).toBeVisible();
 +  await expect.element(screen.getByText("Earlier reply")).toBeVisible();
 +});
++
++it("keeps the native quota timer on the failed agent turn without offering workflow recovery", async () => {
++  const projection = thread();
++  const resetAt = "2099-12-15T12:15:00.000Z";
++  const failed = {
++    ...projection.runs[2]!,
++    threadId: "thread-1",
++    status: "failed",
++    completedAt: DateTime.makeUnsafe(at(16)),
++    rootNodeId: "root",
++  };
++  const error = row(5, "r3", {
++    type: "error",
++    status: "failed",
++    nodeId: "root",
++    failure: { class: "usage_limit", message: "Quota", resetAt, code: null, retryable: null },
++  });
++  const limited = {
++    ...projection,
++    thread: {
++      ...projection.thread,
++      id: "thread-1",
++      limitRecovery: { runId: "r3", resetAt, autoResume: true },
++    },
++    runs: [...projection.runs.slice(0, 2), failed],
++    turnItems: [error.item],
++  } as unknown as TranscriptProjection;
++  await using screen = await render(view({ projection: limited }));
++  await expect.element(screen.getByText(/^Resumes /)).toBeVisible();
++  expect(screen.getByText("Cancel auto-resume").query()).toBeNull();
++  expect(screen.getByText("Snooze until reset").query()).toBeNull();
++  const firstTime = screen.getByText(/^Resumes /).element().textContent;
++  await screen.rerender(
++    view({
++      projection: {
++        ...limited,
++        thread: {
++          ...limited.thread,
++          snoozedUntil: DateTime.makeUnsafe("2099-12-16T13:15:00.000Z"),
++        },
++      },
++    }),
++  );
++  expect(screen.getByText(/^Resumes /).element().textContent).not.toEqual(firstTime);
++  await screen.rerender(
++    view({ projection: { ...limited, thread: { ...limited.thread, settledOverride: "settled" } } }),
++  );
++  await expect.element(screen.getByText(/^Resets /)).toBeVisible();
++  await screen.rerender(view({ projection: limited, step: first }));
++  expect(screen.getByText(/^Resumes /).query()).toBeNull();
++  for (const patch of [
++    { threadId: "another" },
++    { threadEnvironmentId: EnvironmentId.make("other") },
++    { step: step("later", 15, null, { startedAt: "2026-12-15T10:15:01.000Z" }) },
++    {
++      projection: {
++        ...limited,
++        runs: [...limited.runs, run("r4", 18)],
++      } as unknown as TranscriptProjection,
++    },
++    {
++      projection: {
++        ...limited,
++        turnItems: [{ ...error.item, nodeId: "other" }],
++      } as unknown as TranscriptProjection,
++    },
++  ]) {
++    await screen.rerender(view({ projection: limited, ...patch }));
++    expect(screen.getByText(/^Resumes |^Resets /).query()).toBeNull();
++  }
++  for (const change of [{ runId: "r2" }, { resetAt: at(19) }, { autoResume: false }]) {
++    const stale = {
++      ...limited,
++      thread: { ...limited.thread, limitRecovery: { ...limited.thread.limitRecovery!, ...change } },
++    } as TranscriptProjection;
++    await screen.rerender(view({ projection: stale }));
++    expect(screen.getByText(/^Resumes /).query()).toBeNull();
++    await expect.element(screen.getByText(/^Resets /)).toBeVisible();
++  }
++});
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbba8937381
+index 0000000000000000000000000000000000000000..086687357b377181943fafabe2f2a4fe9e757d32
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowAgentTranscript.tsx
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,373 @@
++import { BotIcon } from "lucide-react";
++import * as DateTime from "effect/DateTime";
++import {
++  deriveLatestThreadRun,
++  deriveThreadStructureRuntime,
++} from "@t3tools/client-runtime/state/thread-execution";
++import { useEnvironmentSettings } from "../../hooks/useSettings";
++import { useUsageLimitRecoveryBannerItem } from "../chat/UsageLimitRecoveryBanner";
++import { ComposerBannerStack } from "../chat/ComposerBannerStack";
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import {
@@ -9315,7 +9486,7 @@ index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbb
 +  type OrchestrationV2ThreadProjection,
 +} from "@t3tools/contracts";
 +import { formatModelSlugName } from "@t3tools/shared/model";
-+import { T, useGT } from "gt-react";
++import { T, useGT, useMessages } from "gt-react";
 +import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
 +import type { TurnItemSource } from "../chat/timelineRowContext";
 +import { useState, type ReactNode } from "react";
@@ -9341,6 +9512,7 @@ index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbb
 +export interface WorkflowAgentTranscriptProps {
 +  /** The agent step whose turns to show. */
 +  readonly step: WorkflowStep;
++  readonly agentLink?: ReactNode;
 +  /** The environment running the workflow; a step with no environment of its own ran here. */
 +  readonly environmentId: EnvironmentId;
 +  /** Every step of the run, so turns of other steps on the same thread stay out. */
@@ -9460,9 +9632,35 @@ index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbb
 +    return props.state === "loading" ? <TranscriptLoading /> : <TranscriptFallback step={step} />;
 +  }
 +  const runs = selectStepRuns(step, props.steps, projection.runs, props.environmentId);
++  const last = runs.at(-1);
++  // Transcript matching tolerates clock skew. Only show a timer inside the recorded step window.
++  const notice =
++    last?.status === "failed" &&
++    last.threadId === props.threadId &&
++    props.state === "ready" &&
++    projection.thread.id === props.threadId &&
++    step.threadId === props.threadId &&
++    (step.environmentId ?? props.environmentId) === props.threadEnvironmentId &&
++    DateTime.toEpochMillis(last.requestedAt) >= Date.parse(step.startedAt) &&
++    (step.endedAt === null ||
++      DateTime.toEpochMillis(last.requestedAt) < Date.parse(step.endedAt)) ? (
++      <AgentLimit
++        projection={projection}
++        runId={last.id}
++        agentLink={props.agentLink}
++        environmentId={props.threadEnvironmentId}
++      />
++    ) : null;
 +  const scoped = stepProjection(projection, runs, gt`Workflow script`);
 +  if (scoped.visibleTurnItems.length === 0 && !runs.some((run) => run.status === "running")) {
 +    // A running step's turn may not have reached the thread yet.
++    if (notice)
++      return (
++        <>
++          {notice}
++          <TranscriptFallback step={step} older={props.partial} />
++        </>
++      );
 +    if (step.status === "running" && !props.partial) return <TranscriptLoading />;
 +    return <TranscriptFallback step={step} older={props.partial} />;
 +  }
@@ -9489,8 +9687,70 @@ index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbb
 +      >
 +        {() => null}
 +      </ReadOnlyThreadTimeline>
++      {notice}
 +    </div>
 +  );
++}
++
++function AgentLimit({
++  projection,
++  runId,
++  agentLink,
++  environmentId,
++}: {
++  projection: OrchestrationV2ThreadProjection;
++  runId: string;
++  agentLink: ReactNode;
++  environmentId: EnvironmentId;
++}) {
++  const thread = projection.thread;
++  const latest = deriveLatestThreadRun(projection);
++  const runtime = deriveThreadStructureRuntime(projection);
++  const timestampFormat = useEnvironmentSettings(environmentId, (s) => s.timestampFormat);
++  const messages = useMessages();
++  const item = useUsageLimitRecoveryBannerItem(
++    latest?.runId === runId &&
++      latest.status === "failed" &&
++      runtime?.status === "failed" &&
++      runtime.lastErrorClass === "usage_limit" &&
++      runtime.usageLimitResetAt &&
++      Number.isFinite(Date.parse(runtime.usageLimitResetAt)) &&
++      !thread.archivedAt
++      ? {
++          runId: latest.runId,
++          errorCode: runtime.lastErrorCode ?? null,
++          resetAt: runtime.usageLimitResetAt,
++          stoppedAt: latest.completedAt ?? DateTime.formatIso(thread.updatedAt),
++          settled: thread.settledOverride === "settled",
++          requestPending: projection.runtimeRequests.some(
++            (request) => request.status === "pending",
++          ),
++          recovery: thread.limitRecovery ?? null,
++          snoozedUntil: thread.snoozedUntil ? DateTime.formatIso(thread.snoozedUntil) : null,
++          timestampFormat,
++          onChange: null,
++        }
++      : null,
++    messages,
++  );
++  return item ? (
++    <ComposerBannerStack
++      detached
++      items={[
++        {
++          ...item,
++          icon: <BotIcon aria-hidden />,
++          title: item.description,
++          description: (
++            <>
++              {item.title} · {thread.title}
++            </>
++          ),
++          actions: agentLink,
++        },
++      ]}
++    />
++  ) : null;
 +}
 +
 +const noAttachments: ReadonlyMap<string, string> = new Map();
@@ -9552,7 +9812,11 @@ index 0000000000000000000000000000000000000000..81c2fd6fcf8792d399593ce6f4dfcbbb
 +}
 +
 +/** What the step left when its turns cannot be shown. */
-+function TranscriptFallback(props: { readonly step: WorkflowStep; readonly older?: boolean }) {
++function TranscriptFallback(props: {
++  readonly step: WorkflowStep;
++  readonly agentLink?: ReactNode;
++  readonly older?: boolean;
++}) {
 +  const text = stepFallbackText(props.step);
 +  let note: ReactNode = null;
 +  if (props.older === true) {
@@ -9797,10 +10061,10 @@ index 0000000000000000000000000000000000000000..50a3597069b47009399472f6cebf008c
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..01ed4417ba6c76cf104307612effc881377454d7
+index 0000000000000000000000000000000000000000..551c3b16f2449f7e73e02a6169df61f28b130073
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,338 @@
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import {
 +  EnvironmentId,
@@ -10000,6 +10264,14 @@ index 0000000000000000000000000000000000000000..01ed4417ba6c76cf104307612effc881
 +  const duration = step.endedAt ? Date.parse(step.endedAt) - Date.parse(step.startedAt) : null;
 +  const search = { env: environmentId, run: detail.run.runId };
 +  const question = detail.questions?.find((q) => q.name === step.name);
++  const agentLink = agent && step.threadId && (
++    <AgentLink
++      environmentId={environmentId}
++      runId={detail.run.runId}
++      threadId={step.threadId}
++      remote={step.environmentId}
++    />
++  );
 +  return (
 +    <article className={agent ? "min-w-0 py-3" : "min-w-0 py-1"}>
 +      <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
@@ -10038,14 +10310,7 @@ index 0000000000000000000000000000000000000000..01ed4417ba6c76cf104307612effc881
 +        >
 +          {status}
 +        </span>
-+        {agent && step.threadId && (
-+          <AgentLink
-+            environmentId={environmentId}
-+            runId={detail.run.runId}
-+            threadId={step.threadId}
-+            remote={step.environmentId}
-+          />
-+        )}
++        {agentLink}
 +      </div>
 +      {question && (
 +        <Link
@@ -10068,7 +10333,12 @@ index 0000000000000000000000000000000000000000..01ed4417ba6c76cf104307612effc881
 +            <p className="text-sm text-muted-foreground">{step.said || gt`Workflow unavailable`}</p>
 +          }
 +        >
-+          <WorkflowAgentTranscript step={step} environmentId={environmentId} steps={detail.steps} />
++          <WorkflowAgentTranscript
++            agentLink={agentLink}
++            step={step}
++            environmentId={environmentId}
++            steps={detail.steps}
++          />
 +        </RenderErrorBoundary>
 +      )}
 +      {detail.children
