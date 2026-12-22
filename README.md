@@ -10,7 +10,24 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 ## Thread details
 
-**Workflow** links to the run that created the conversation and active runs with a matching owner tag or thread subject in the same environment. The timeline keeps five recent steps and active work visible. Expand the status stack for earlier entries or open the run title for the complete journal. A child layer can implement `threadWorkflowAdapter.ts` to group confirmed outcomes, mark unresolved steps and bind monitor runs to exact watch targets. Only enable workflow controls for versions that preserve manual pauses and cancellations. Enable Workflows in Settings → Labs on that environment.
+**Workflows** lists the run that created the conversation and active runs with a matching owner tag or thread subject in the same environment. Each row says what the run is about and what it is doing, most urgent first. Selecting one opens it beside the chat with its open question, current standing, history and a closed technical log. Enable Workflows in Settings → Labs on that environment. The sidebar shelf lists every open run in the environments you are connected to, whether or not this client has its agent threads. It leaves out runs that belong only to archived projects. T3 sends its newest 500 runs, so the frontend remembers open runs it has seen and reads older ones separately until they end. A run that left that window before this client ever connected cannot be found.
+
+A workflow describes itself. It journals a step named `status/<slug>` whenever its situation changes, and the latest one in journal order is current:
+
+```json
+{
+  "schema": "t3wf/status",
+  "v": 1,
+  "about": "PR #101",
+  "now": "Waiting for a review",
+  "state": "waiting",
+  "facts": [{ "label": "Checks", "value": "Passed", "ok": true }],
+  "watch": { "channel": "wake", "controls": false, "monitorOnly": false },
+  "at": "2030-01-01T00:00:00.000Z"
+}
+```
+
+`state` is `waiting`, `working`, `blocked` or `done`. `facts` and `watch` are optional, and `ok` is `null` when a fact is neutral or unknown. `watch.channel` binds the run to its subscription. A run with `monitorOnly` is listed under Subscriptions instead of Workflows. Set `controls` only if the workflow preserves manual pauses and cancellations of its subscription. Resuming and cancelling the run itself is always offered. A run without a readable record shows its title and T3's overall state, never a step name.
 
 **Subscriptions** is optional and requires an Exangelos build with the read-only local API. Set `exangelos settings set localApiPort=8123`, restart the daemon, then run `exangelos settings local-api`. In Settings → Labs → Subscriptions, paste the loopback URL and token, then save. Only local threads connect. Disconnect removes the saved configuration.
 
@@ -20,7 +37,7 @@ The token can read every session. The client saves it in local storage. Other fr
 exangelos settings set localApiOrigins=t3code://app,http://localhost:5173,http://127.0.0.1:5733
 ```
 
-A blocked browser preflight also appears as **Offline**. Check the origin and port before replacing a token. Child layers can customize step and connector names in `apps/web/src/components/chat/threadActivityLabels.ts`.
+A blocked browser preflight also appears as **Offline**. Check the origin and port before replacing a token. Child layers can customize connector names in `apps/web/src/components/chat/threadActivityLabels.ts`.
 
 ### Optional desktop controls
 
