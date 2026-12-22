@@ -6,7 +6,7 @@ README.md
 {
   "schema_version": "authorship/3.0.0",
   "git_ai_version": "1.7.8",
-  "base_commit_sha": "4dec69d2ab2f0f0a9781d55e3150066dbc1db440",
+  "base_commit_sha": "827328e6a36c78c85d5f0888de05a76ac659e496",
   "prompts": {},
   "sessions": {
     "s_f4bce010be2787": {
