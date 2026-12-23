@@ -345,21 +345,19 @@ index de322f5061ccd97deb44af23fd05bcff8e001687..5bc9089210e1ee2129a07fb834ee74a0
      if (!workflowRun) {
        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ede79bc9c0 100644
+index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7d1c67dde 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1,3 +1,10 @@
-+import { serverEnvironment } from "../state/server";
+@@ -1,3 +1,8 @@
 +import * as session from "../state/session";
 +import * as environments from "../state/environments";
 +import * as attention from "./workflows/workflowAttention";
 +import * as reportInbox from "./workflows/ReportInbox";
 +import * as workflowReports from "./workflows/workflowReports";
-+import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,7 +34,8 @@ import {
+@@ -27,7 +32,8 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -369,7 +367,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
  import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  import { useState } from "react";
-@@ -66,6 +74,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
+@@ -66,6 +72,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
  });
@@ -380,7 +378,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
  vi.mock("../state/assets", { spy: true });
  vi.mock("../state/entities", { spy: true });
  vi.mock("../state/environments", { spy: true });
-@@ -92,10 +104,6 @@ vi.mock("../commandPaletteBus", () => ({
+@@ -92,10 +102,6 @@ vi.mock("../commandPaletteBus", () => ({
    openCommandPalette: vi.fn(),
    isCommandPaletteOpen: () => false,
  }));
@@ -391,7 +389,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
  
  function project(id: string): Project {
    return {
-@@ -701,6 +709,382 @@ describe("sidebar thread click", () => {
+@@ -701,6 +707,382 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -774,7 +772,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -800,6 +1184,1126 @@ function overflowingParts(card: HTMLElement) {
+@@ -800,6 +1182,489 @@ function overflowingParts(card: HTMLElement) {
    });
  }
  
@@ -1025,363 +1023,30 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
 +  });
 +});
 +
-+it("lists workflow sessions directly and keeps live sessions ahead of paged history", async () => {
-+  const p: Project = { ...project("Atlas"), projectIcon: { kind: "emoji", emoji: "🌍" } };
-+  const other = project("Beta");
-+  vi.mocked(useServerConfigs).mockReturnValue(
-+    new Map([[p.environmentId, { environment: { environmentId: p.environmentId } } as never]]),
-+  );
-+  const sessions = Array.from({ length: 20 }, (_, index) => {
-+    const atlas = index < 15 || index === 18;
-+    const shell = threadShell(atlas ? p.id : other.id, index);
-+    return {
-+      ...shell,
-+      title: index === 18 ? "check-db" : index === 17 ? "Fix #17: main-ui" : shell.title,
-+      lineage: { ...shell.lineage, workflowStep: true },
-+      workflowRun: {
-+        environmentId: p.environmentId,
-+        runId: "run-" + index,
-+        workflow: atlas ? "atlas-review-pool" : "f8y-api-triage",
-+        step: index === 18 ? "check-db" : "work",
-+      },
-+      updatedAt: `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
-+      blockedOnThreadWait: index === 0,
-+      hasPendingUserInput: index === 1,
-+      connectionPhase: index === 2 ? ("reconnecting" as const) : undefined,
-+      runtime:
-+        index === 2 || index === 0
-+          ? {
-+              status: "running" as const,
-+              activeRunId: RunId.make("active"),
-+              providerInstanceId: shell.providerInstanceId,
-+              providerName: "Codex",
-+              lastError: null,
-+              updatedAt: shell.updatedAt,
-+            }
-+          : null,
-+      latestRun:
-+        index > 2
-+          ? {
-+              runId: RunId.make("turn-" + index),
-+              status: index === 19 ? ("cancelled" as const) : ("completed" as const),
-+              requestedAt: null,
-+              startedAt: null,
-+              completedAt: shell.updatedAt,
-+              assistantMessageId: null,
-+            }
-+          : null,
-+    };
-+  });
-+  const detail = Atom.make(
-+    AsyncResult.success({
-+      run: { runId: "run-19" },
-+      steps: [
-+        {
-+          kind: "agent",
-+          name: "work",
-+          threadId: sessions[19]!.id,
-+          environmentId: null,
-+          status: "completed",
-+        },
-+      ],
-+    }),
-+  );
-+  const startedAt = "2026-01-01T10:00:00.000Z";
-+  const run = {
-+    workflow: "atlas-review-pool",
-+    parentRunId: null,
-+    runId: "run-0",
-+    startedAt,
-+    endedAt: null,
-+    status: "waiting",
-+    detail: "agent work",
-+  };
-+  const registry = AtomRegistry.make();
-+  const status = (now: string) => ({
-+    schema: "t3wf/status",
-+    v: 1,
-+    about: "Demo",
-+    now,
-+    state: "working",
-+    at: startedAt,
-+  });
-+  const now = Atom.make("Reviewing the change");
-+  const progress = Atom.make((get) =>
-+    AsyncResult.success({
-+      run,
-+      steps: [
-+        {
-+          name: "check-db",
-+          kind: "step",
-+          status: "completed",
-+          startedAt,
-+          endedAt: "2026-01-01T10:00:04.000Z",
-+        },
-+        {
-+          name: "status/a",
-+          kind: "step",
-+          status: "completed",
-+          result: status(get(now)),
-+          startedAt,
-+          endedAt: startedAt,
-+        },
-+        { name: "raw-step", kind: "agent", status: "running", startedAt, endedAt: null },
-+      ],
-+    }),
-+  );
-+  const olderParent = Atom.make(
-+    AsyncResult.success({
-+      run: { ...run, runId: "run-13", detail: "invoke" },
-+      steps: [{ name: "invoke", kind: "step", status: "running", startedAt, endedAt: null }],
-+    }),
-+  );
-+  using read = vi
-+    .spyOn(serverEnvironment, "workflowRun")
-+    .mockImplementation(
-+      ({ input }) =>
-+        (input.runId === "run-0"
-+          ? progress
-+          : input.runId === "run-13"
-+            ? olderParent
-+            : detail) as never,
-+    );
-+  const linked = sessions[3]!;
-+  const ref = scopeThreadRef(linked.environmentId, linked.id);
-+  const item = attention.questionItem(
-+    p.environmentId,
-+    "Local",
-+    {
-+      runId: linked.workflowRun.runId,
-+      name: "approval",
-+      request: {},
-+      askedAt: linked.updatedAt,
-+      thread: ref,
-+    },
-+    undefined,
-+    undefined,
-+    ref,
-+    false,
-+  );
-+  using _attention = vi.spyOn(attention, "useWorkflowAttention").mockReturnValue({
-+    owners: [
-+      {
-+        id: p.environmentId,
-+        label: "Local",
-+        generation: 1,
-+        status: "ready",
-+        omitted: 0,
-+        items: [item],
-+        snapshot: {
-+          runs: [
-+            run,
-+            // The older parent has fallen outside the recent-run window.
-+            { ...run, runId: "child", parentRunId: "run-13", detail: "confirm" },
-+          ] as never,
-+          questions: [
-+            { runId: "child", name: "confirm", request: {}, askedAt: startedAt, thread: null },
-+          ],
-+          workflows: [],
-+        },
-+      },
-+    ],
-+    items: [item],
-+    total: 1,
-+    incomplete: false,
-+  });
-+  const parent = sessions[0]!;
-+  // Delegates inherit the workflow origin. Only their parent belongs in this list.
-+  const reviewer = {
-+    ...parent,
-+    id: ThreadId.make("reviewer"),
-+    title: "Verify changes",
-+    lineage: {
-+      ...parent.lineage,
-+      parentThreadId: parent.id,
-+      relationshipToParent: "subagent" as const,
-+    },
-+  };
-+  const remoteChild = {
-+    ...parent,
-+    id: ThreadId.make("linked-reviewer"),
-+    title: "Linked review",
-+    lineage: { ...parent.lineage, rootThreadId: ThreadId.make("linked-reviewer") },
-+    delegatedFrom: {
-+      environmentId: EnvironmentId.make("remote"),
-+      threadId: parent.id,
-+      title: parent.title,
-+    },
-+  };
-+  vi.mocked(useProjects).mockReturnValue([p, other]);
-+  const settled = {
-+    ...threadShell(p.id, 80),
-+    settledOverride: "settled" as const,
-+    settledAt: p.createdAt,
-+  };
-+  vi.mocked(useQuietThreadShells).mockReturnValue([...sessions, reviewer, remoteChild, settled]);
-+  await using screen = await render(
-+    <RegistryContext.Provider value={registry}>
-+      <SharedTooltipProvider>
-+        <SidebarProvider>
-+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+        </SidebarProvider>
-+      </SharedTooltipProvider>
-+    </RegistryContext.Provider>,
-+  );
-+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-+  const root = screen.getByRole("button", { name: /Workflows.*Running 1/ });
-+  const settledToggle = screen.getByTestId("sidebar-settled-shelf-toggle").element();
-+  expect(
-+    settledToggle.compareDocumentPosition(root.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
-+  ).toBeTruthy();
-+  await expect.element(root).toHaveAttribute("aria-expanded", "false");
-+  await userEvent.click(root);
-+  const first = screen.getByRole("button", { name: /Thread 0/ });
-+  await expect.element(first.getByText("🌍")).toBeVisible();
-+  expect(first.element().dataset.testid).toBe("sidebar-row-card");
-+  const target = { environmentId: p.environmentId, input: { runId: "run-0" } };
-+  expect(read).not.toHaveBeenCalledWith(target);
-+  await userEvent.hover(first);
-+  const card = page.getByRole("dialog");
-+  await expect.element(card.getByText("Reviewing the change")).toBeVisible();
-+  expect(card.element().textContent).toContain("Working");
-+  expect(card.element().textContent).not.toMatch(/check.?db|raw.?step/i);
-+  await act(() => registry.set(now, "Fixing CI"));
-+  await expect.element(card.getByText("Fixing CI")).toBeVisible();
-+  expect(card.getByText("Reviewing the change").query()).toBeNull();
-+  expect(read).toHaveBeenCalledWith(target);
-+  await expect.element(screen.getByText("Thread 0")).toBeVisible();
-+  await expect.element(screen.getByText("Thread 1")).toBeVisible();
-+  await expect.element(screen.getByRole("button", { name: /Thread 2/ })).toBeVisible();
-+  const linkedCards = screen.getByRole("button", { name: /Thread 3, Workflow/ }).elements();
-+  expect(linkedCards).toHaveLength(1);
-+  // A child with no chat still raises its parent ahead of older questions.
-+  const parentCard = screen.getByRole("button", { name: /Thread 13.*Needs you/ });
-+  expect(
-+    parentCard.element().compareDocumentPosition(linkedCards[0]!) &
-+      Node.DOCUMENT_POSITION_FOLLOWING,
-+  ).toBeTruthy();
-+  await userEvent.hover(parentCard);
-+  await expect.element(card.getByText("Needs you")).toBeVisible();
-+  expect(card.element().textContent).not.toMatch(/invoke/i);
-+  expect(linkedCards[0]?.getAttribute("aria-label")).toContain("Needs you");
-+  expect(
-+    linkedCards[0]!.compareDocumentPosition(first.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
-+  ).toBeTruthy();
-+  expect(first.element().getAttribute("aria-label")).toContain("Working");
-+  expect(
-+    first.element().querySelector('[aria-label="Settle thread"],[aria-label*="Snooze"]'),
-+  ).toBeNull();
-+  expect(screen.getByText("Thread 14").query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*15/ }));
-+  expect(screen.getByText("Thread 4").query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*5$/ }));
-+  await expect.element(screen.getByText("Thread 4")).toBeVisible();
-+  await expect.element(screen.getByText("Thread 5")).toBeVisible();
-+  expect(screen.getByText(reviewer.title).query()).toBeNull();
-+  expect(screen.getByText(remoteChild.title).query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
-+  expect(screen.getByText("Thread 5").query()).toBeNull();
-+  await userEvent.click(screen.getByText("Thread 1"));
-+  expect(navigate).toHaveBeenLastCalledWith({
-+    to: "/workflows",
-+    search: { env: p.environmentId, run: "run-1", view: "conversation" },
-+  });
-+  first.element().focus();
-+  await userEvent.keyboard("{ArrowLeft}");
-+  expect(document.activeElement).toBe(root.element());
-+  await userEvent.keyboard("{ArrowRight}");
-+  expect(document.activeElement?.getAttribute("data-sidebar-parent")).toBe("shelf:workflows");
-+  first.element().focus();
-+  await userEvent.keyboard("{Enter}");
-+  expect(navigate).toHaveBeenLastCalledWith({
-+    to: "/workflows",
-+    search: { env: p.environmentId, run: "run-0", view: "conversation" },
-+  });
-+
-+  // With no run left open, the newest history shows without paging.
-+  _attention.mockReturnValue({ owners: [], items: [], total: 0, incomplete: false });
-+  vi.mocked(useQuietThreadShells).mockReturnValue(sessions.slice(15));
-+  await screen.rerender(
-+    <RegistryContext.Provider value={registry}>
-+      <SharedTooltipProvider>
-+        <SidebarProvider>
-+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+        </SidebarProvider>
-+      </SharedTooltipProvider>
-+    </RegistryContext.Provider>,
-+  );
-+  await expect.element(screen.getByRole("button", { name: /Thread 19/ })).toBeVisible();
-+  await expect.element(screen.getByRole("button", { name: /check-db/ })).toBeVisible();
-+  expect(read).toHaveBeenCalledWith({ environmentId: p.environmentId, input: { runId: "run-19" } });
-+  await expect.element(screen.getByText("Fix #17: main-ui")).toBeVisible();
-+  expect(screen.getByText("Thread 16").query()).toBeNull();
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*2$/ }));
-+  await expect.element(screen.getByText("Thread 15")).toBeVisible();
-+  await userEvent.click(screen.getByRole("button", { name: "Show less" }));
-+  await expect.element(screen.getByText("Fix #17: main-ui")).toBeVisible();
-+  expect(screen.getByText("Thread 16").query()).toBeNull();
-+});
-+
-+it("shows one workflow row per run, titled by the run, however many agent sessions it started", async () => {
-+  using stack = new DisposableStack();
-+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
++it("lists neither workflow runs nor their agent threads", async () => {
 +  const p = project("Atlas");
 +  vi.mocked(useServerConfigs).mockReturnValue(
 +    new Map([[p.environmentId, { environment: { environmentId: p.environmentId } } as never]]),
 +  );
-+  const session = (
-+    index: number,
-+    title: string,
-+    runId: string,
-+    owner: string,
-+    extra: Partial<EnvironmentThreadShell> = {},
-+  ) => {
-+    const shell = threadShell(p.id, index);
-+    return {
-+      ...shell,
-+      title,
-+      createdAt: `2026-01-01T00:00:${String(index).padStart(2, "0")}.000Z`,
-+      updatedAt: `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
-+      lineage: { ...shell.lineage, workflowStep: true },
-+      workflowRun: {
-+        environmentId: EnvironmentId.make(owner),
-+        runId,
-+        workflow: "check-issue",
-+        step: "work",
-+      },
-+      ...extra,
-+    };
++  const chat = { ...threadShell(p.id, 0), title: "Ordinary chat" };
++  const agent = {
++    ...threadShell(p.id, 1),
++    title: "Workflow agent",
++    lineage: { ...threadShell(p.id, 1).lineage, workflowStep: true },
++    workflowRun: { environmentId: p.environmentId, runId: "run", workflow: "check", step: "work" },
 +  };
-+  const verify = session(1, "Verify: DEMO-123 gap", "run-a", "local");
-+  const helpers = [
-+    session(2, "helper-task-1", "run-a", "local"),
-+    session(5, "helper-task-2", "run-a", "local", { hasPendingUserInput: true }),
-+  ];
-+  const otherRun = session(3, "Verify: DEMO-123 gap", "run-b", "local");
-+  const otherOwner = session(4, "helper-task-3", "run-a", "remote");
-+  const laterHelper = session(6, "helper-task-4", "run-b", "local");
-+  const threads = [verify, ...helpers, otherRun, otherOwner, laterHelper];
-+  vi.mocked(useProjects).mockReturnValue([p]);
-+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
-+  vi.mocked(useThreadRouteTarget).mockReturnValue({
-+    kind: "server",
-+    threadRef: scopeThreadRef(p.environmentId, helpers[0]!.id),
-+  });
 +  const startedAt = "2026-01-01T10:00:00.000Z";
 +  const run = {
-+    workflow: "check-issue",
-+    title: "Verify DEMO-123",
++    runId: "run",
++    workflow: "check",
++    title: "Open run",
++    status: "running",
++    detail: null,
 +    parentRunId: null,
-+    runId: "run-a",
 +    startedAt,
 +    updatedAt: startedAt,
 +    endedAt: null,
-+    status: "running",
-+    detail: null,
 +  };
-+  using _read = vi
-+    .spyOn(serverEnvironment, "workflowRun")
-+    .mockReturnValue(Atom.make(AsyncResult.initial()) as never);
 +  using _attention = vi.spyOn(attention, "useWorkflowAttention").mockReturnValue({
 +    owners: [
 +      {
@@ -1398,6 +1063,8 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
 +    total: 0,
 +    incomplete: false,
 +  });
++  vi.mocked(useProjects).mockReturnValue([p]);
++  vi.mocked(useQuietThreadShells).mockReturnValue([chat, agent]);
 +  await using screen = await render(
 +    <SharedTooltipProvider>
 +      <SidebarProvider>
@@ -1405,317 +1072,11 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ed
 +      </SidebarProvider>
 +    </SharedTooltipProvider>,
 +  );
-+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-+  // Three runs: run-a needs you through a helper, run-b and the remote run-a are idle.
-+  const header = screen.getByRole("button", { name: /^Workflows.*Needs you/ });
-+  await expect.element(header).toHaveAttribute("title", "Needs you 1");
-+  await userEvent.click(header);
-+  const tile = screen.getByRole("button", { name: /^Verify DEMO-123, .*Needs you/ });
-+  await expect.element(tile).toBeVisible();
-+  await expect.element(tile).toHaveAttribute("aria-current", "page");
-+  // Paging counts runs, not the sessions inside them.
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*2$/ }));
-+  const sameTitle = screen.getByRole("button", { name: /^Verify: DEMO-123 gap, / });
-+  await expect.element(sameTitle).toBeVisible();
-+  const remote = screen.getByRole("button", { name: /^helper-task-3, / });
-+  await expect.element(remote).toBeVisible();
-+  for (const helper of ["helper-task-1", "helper-task-2", "helper-task-4"]) {
-+    expect(screen.getByText(helper).query()).toBeNull();
-+  }
-+  expect(
-+    tile.element().compareDocumentPosition(sameTitle.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
-+  ).toBeTruthy();
-+  // run-b's latest helper is newer than the remote run's only session.
-+  expect(
-+    sameTitle.element().compareDocumentPosition(remote.element()) &
-+      Node.DOCUMENT_POSITION_FOLLOWING,
-+  ).toBeTruthy();
-+
-+  await userEvent.click(tile);
-+  expect(navigate).toHaveBeenLastCalledWith({
-+    to: "/workflows",
-+    search: { env: p.environmentId, run: "run-a", view: "conversation" },
-+  });
-+  await userEvent.click(remote);
-+  expect(navigate).toHaveBeenLastCalledWith({
-+    to: "/workflows",
-+    search: { env: "remote", run: "run-a", view: "conversation" },
-+  });
-+  await userEvent.keyboard("{Shift>}");
-+  await userEvent.click(tile);
-+  await userEvent.keyboard("{/Shift}");
-+  expect(navigate).toHaveBeenLastCalledWith(
-+    expect.objectContaining({
-+      to: "/$environmentId/$threadId",
-+      params: { environmentId: p.environmentId, threadId: helpers[1]!.id },
-+    }),
-+  );
-+});
-+
-+it("lists open workflow runs that have no thread on this client", async () => {
-+  const p = project("Atlas");
-+  vi.mocked(useServerConfigs).mockReturnValue(
-+    new Map([[p.environmentId, { environment: { environmentId: p.environmentId } } as never]]),
-+  );
-+  vi.mocked(useProjects).mockReturnValue([p]);
-+  const shell = threadShell(p.id, 1);
-+  const history = {
-+    ...shell,
-+    title: "Earlier work",
-+    lineage: { ...shell.lineage, workflowStep: true },
-+    workflowRun: {
-+      environmentId: p.environmentId,
-+      runId: "gone",
-+      workflow: "check-issue",
-+      step: "work",
-+    },
-+    latestRun: {
-+      runId: RunId.make("turn"),
-+      status: "failed" as const,
-+      requestedAt: null,
-+      startedAt: null,
-+      completedAt: shell.updatedAt,
-+      assistantMessageId: null,
-+    },
-+  };
-+  vi.mocked(useQuietThreadShells).mockReturnValue([history]);
-+  const startedAt = "2026-01-01T10:00:00.000Z";
-+  const run = (runId: string, extra: object) => ({
-+    runId,
-+    workflow: "check-issue",
-+    title: `Run ${runId}`,
-+    status: "waiting",
-+    detail: null,
-+    parentRunId: null,
-+    startedAt,
-+    updatedAt: startedAt,
-+    endedAt: null,
-+    ...extra,
-+  });
-+  using read = vi.spyOn(serverEnvironment, "workflowRun").mockReturnValue(
-+    Atom.make(
-+      AsyncResult.success({
-+        run: run("remote", { detail: "agent work" }),
-+        steps: [{ name: "work", kind: "agent", status: "running", startedAt, endedAt: null }],
-+      }),
-+    ) as never,
-+  );
-+  using _attention = vi.spyOn(attention, "useWorkflowAttention").mockReturnValue({
-+    owners: [
-+      {
-+        id: p.environmentId,
-+        label: "Local",
-+        generation: 1,
-+        status: "ready",
-+        omitted: 0,
-+        items: [],
-+        snapshot: {
-+          runs: [
-+            run("sleeping", { detail: "sleep nap" }),
-+            run("remote", { detail: "agent work" }),
-+            run("stuck", { status: "paused" }),
-+            run("done", { status: "completed", endedAt: startedAt }),
-+          ] as never,
-+          questions: [],
-+          workflows: [],
-+        },
-+      },
-+    ],
-+    items: [],
-+    total: 0,
-+    incomplete: false,
-+  });
-+  await using screen = await render(
-+    <SharedTooltipProvider>
-+      <SidebarProvider>
-+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+      </SidebarProvider>
-+    </SharedTooltipProvider>,
-+  );
-+  const header = screen.getByRole("button", { name: /^Workflows.*Paused/ });
-+  await expect.element(header).toHaveAttribute("title", "Paused 1 · Running 1 · Waiting 1");
-+  await userEvent.click(header);
-+  const names = () =>
-+    screen
-+      .getByTestId("sidebar-row-card")
-+      .elements()
-+      .map((row) => row.getAttribute("aria-label"));
-+  expect(names()).toEqual(["Run stuck, Paused", "Run remote, Working", "Run sleeping, Sleeping"]);
-+  expect(read).not.toHaveBeenCalled();
-+
-+  const row = screen.getByRole("button", { name: "Run remote, Working" });
-+  await userEvent.hover(row);
-+  await expect.element(page.getByRole("dialog").getByText("Working")).toBeVisible();
-+  await userEvent.keyboard("{Escape}");
-+  const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-+  const opened = {
-+    to: "/workflows",
-+    search: { env: p.environmentId, run: "remote", detail: "run" },
-+  };
-+  row.element().focus();
-+  await userEvent.keyboard("{Enter}");
-+  expect(navigate.mock.calls).toEqual([[opened]]);
-+  await userEvent.click(row);
-+  expect(navigate.mock.calls).toEqual([[opened], [opened]]);
-+  row.element().focus();
-+  await userEvent.keyboard("{ArrowLeft}");
-+  expect(document.activeElement).toBe(header.element());
-+
-+  await userEvent.click(screen.getByRole("button", { name: /Show more.*2$/ }));
-+  await expect.element(screen.getByRole("button", { name: /^Run done, Done/ })).toBeVisible();
-+  await expect.element(screen.getByRole("button", { name: /^Earlier work, Failed/ })).toBeVisible();
-+
-+  navigate.mockRestore();
-+  // The test router has only a root, and the row reads the workflows page's own match.
-+  const router = screen.router!;
-+  const rootRoute = createRootRoute({ component: router.routeTree.options.component });
-+  const chatRoute = createRoute({ getParentRoute: () => rootRoute, id: "_chat" });
-+  const workflowsRoute = createRoute({ getParentRoute: () => chatRoute, path: "workflows" });
-+  router.update({
-+    ...router.options,
-+    routeTree: rootRoute.addChildren([chatRoute.addChildren([workflowsRoute])]),
-+  });
-+  await act(() =>
-+    router.navigate({
-+      to: "/workflows",
-+      search: { env: p.environmentId, run: "remote", detail: "run" },
-+    }),
-+  );
-+  await expect.element(row).toHaveAttribute("aria-current", "page");
-+});
-+
-+it("keeps the run tile mounted when another member becomes the newest", async () => {
-+  using stack = new DisposableStack();
-+  stack.defer(() => vi.mocked(useThreadRouteTarget).mockReset());
-+  const p = project("Atlas");
-+  vi.mocked(useServerConfigs).mockReturnValue(
-+    new Map([[p.environmentId, { environment: { environmentId: p.environmentId } } as never]]),
-+  );
-+  const session = (index: number, title: string, updatedAt: string) => {
-+    const shell = threadShell(p.id, index);
-+    return {
-+      ...shell,
-+      title,
-+      createdAt: `2026-01-01T00:00:${String(index).padStart(2, "0")}.000Z`,
-+      updatedAt,
-+      hasPendingUserInput: true,
-+      lineage: { ...shell.lineage, workflowStep: true },
-+      workflowRun: {
-+        environmentId: p.environmentId,
-+        runId: "run-a",
-+        workflow: "check-issue",
-+        step: "work",
-+      },
-+    };
-+  };
-+  const before = [
-+    session(1, "helper-one", "2026-01-02T00:00:00.000Z"),
-+    session(2, "helper-two", "2026-01-03T00:00:00.000Z"),
-+  ];
-+  const after = [
-+    session(1, "helper-one", "2026-01-04T00:00:00.000Z"),
-+    session(2, "helper-two", "2026-01-03T00:00:00.000Z"),
-+  ];
-+  vi.mocked(useProjects).mockReturnValue([p]);
-+  vi.mocked(useQuietThreadShells).mockReturnValue(before);
-+  using _read = vi
-+    .spyOn(serverEnvironment, "workflowRun")
-+    .mockReturnValue(Atom.make(AsyncResult.initial()) as never);
-+  using _attention = vi.spyOn(attention, "useWorkflowAttention").mockReturnValue({
-+    owners: [
-+      {
-+        id: p.environmentId,
-+        label: "Local",
-+        generation: 1,
-+        status: "ready",
-+        omitted: 0,
-+        items: [],
-+        snapshot: { runs: [], questions: [], workflows: [] },
-+      },
-+    ],
-+    items: [],
-+    total: 0,
-+    incomplete: false,
-+  });
-+  const tree = () => (
-+    <SharedTooltipProvider>
-+      <SidebarProvider>
-+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+      </SidebarProvider>
-+    </SharedTooltipProvider>
-+  );
-+  await using screen = await render(tree());
-+  await userEvent.click(screen.getByRole("button", { name: /^Workflows.*Needs you/ }));
-+  const tile = screen.getByRole("button", { name: /^helper-one, .*Needs you/ });
-+  await expect.element(tile).toBeVisible();
-+  const element = tile.element() as HTMLElement;
-+
-+  element.focus();
-+  expect(document.activeElement).toBe(element);
-+  await userEvent.hover(tile);
-+  await expect.element(page.getByText("Loading", { exact: true })).toBeVisible();
-+  vi.mocked(useQuietThreadShells).mockReturnValue(after);
-+  await screen.rerender(tree());
-+  const again = screen.getByRole("button", { name: /^helper-one, .*Needs you/ });
-+  await expect.element(again).toBeVisible();
-+  expect(again.element()).toBe(element);
-+  expect(document.activeElement).toBe(element);
-+  await expect.element(page.getByText("Loading", { exact: true })).toBeVisible();
-+});
-+it("navigates to the session thread and queues dropped files on a workflow session row", async () => {
-+  const p = project("Atlas");
-+  vi.mocked(useServerConfigs).mockReturnValue(
-+    new Map([[p.environmentId, { environment: { environmentId: p.environmentId } } as never]]),
-+  );
-+  const session = {
-+    ...threadShell(p.id, 0),
-+    title: "Workflow drop target",
-+    lineage: { ...threadShell(p.id, 0).lineage, workflowStep: true },
-+    workflowRun: {
-+      environmentId: p.environmentId,
-+      runId: "run-drop",
-+      workflow: "atlas-review-pool",
-+      step: "work",
-+    },
-+    updatedAt: "2026-01-05T00:00:00.000Z",
-+    runtime: {
-+      status: "running" as const,
-+      activeRunId: RunId.make("active-drop"),
-+      providerInstanceId: threadShell(p.id, 0).providerInstanceId,
-+      providerName: "Codex",
-+      lastError: null,
-+      updatedAt: "2026-01-05T00:00:00.000Z",
-+    },
-+  };
-+  const sessionRef = scopeThreadRef(session.environmentId, session.id);
-+  useSidebarPendingFileDropStore.getState().clearPendingFileDropsForThread(sessionRef);
-+  using _attention = vi.spyOn(attention, "useWorkflowAttention").mockReturnValue({
-+    owners: [],
-+    items: [],
-+    total: 0,
-+    incomplete: false,
-+  });
-+  vi.mocked(useProjects).mockReturnValue([p]);
-+  vi.mocked(useQuietThreadShells).mockReturnValue([session]);
-+  await using screen = await render(
-+    <SharedTooltipProvider>
-+      <SidebarProvider>
-+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+      </SidebarProvider>
-+    </SharedTooltipProvider>,
-+  );
-+  await userEvent.click(screen.getByRole("button", { name: /Workflows.*Running 1/ }));
-+  const row = screen.getByRole("button", { name: /Workflow drop target/ }).element();
-+  const dataTransfer = new DataTransfer();
-+  dataTransfer.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
-+  await act(() => {
-+    row.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
-+  });
-+  await vi.waitFor(() => {
-+    expect(screen.router!.state.location.pathname).toBe(`/${p.environmentId}/${session.id}`);
-+  });
-+  const dropped = useSidebarPendingFileDropStore.getState().consumePendingFileDrop(sessionRef);
-+  expect(dropped?.map((file) => file.name)).toEqual(["notes.txt"]);
++  await expect.element(screen.getByRole("button", { name: /Ordinary chat/ })).toBeVisible();
++  expect(screen.getByText("Workflow agent").query()).toBeNull();
++  expect(screen.getByText("Open run").query()).toBeNull();
++  // Only the footer's link to the Workflows page is left.
++  expect(screen.getByRole("button", { name: /^Workflows/ }).elements()).toHaveLength(1);
 +});
 +
 +it("hides Done on project folder rows when a workflow question badge is shown", async () => {
@@ -2218,11 +1579,10 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..7911d413e91a897ac3b78e6715c3082f
          : null;
      }
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc3af4f60b 100644
+index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7feb1d401e4 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -1,8 +1,26 @@
-+import { SidebarWorkflowSessions } from "./sidebar/SidebarWorkflowSessions";
+@@ -1,3 +1,16 @@
 +import { useWorkflowAttention } from "./workflows/workflowAttention";
 +import { useReportInbox } from "./workflows/ReportInbox";
 +import {
@@ -2239,16 +1599,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { msg, T, useGT, useMessages, plural, part } from "gt-react";
  import { m } from "../i18n/messages";
- import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
- import { attachSidebarTree } from "../lib/sidebarTree";
-+
-+const buildSidebarThreadMenuItemsBase = buildSidebarThreadMenuItems;
-+const attachParentSidebarTree = (node: HTMLElement | null) =>
-+  attachSidebarTree(node?.parentElement ?? null);
- import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
- import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
- import {
-@@ -208,6 +226,8 @@ import {
+@@ -208,6 +221,8 @@ import {
    deleteSelectedThreadEntries,
    isSidebarNestedLinkClick,
    isTrailingDoubleClick,
@@ -2257,28 +1608,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
    orderItemsByPreferredIds,
    planSidebarGroupMove,
    threadGroupDestinations,
-@@ -277,6 +297,7 @@ import {
- import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
- import {
-   SidebarSearchResultRow,
-+  LiveThreadRow,
-   SortableThreadRow,
-   type SidebarProviderEntry,
-   type SidebarSweepAction,
-@@ -1064,6 +1085,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-     select: (matches) =>
-       matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
-   });
-+  const conversation = useMatches({
-+    select: (matches) => {
-+      const match = matches.find((item) => item.routeId === "/_chat/workflows");
-+      return match?.search.view === "conversation" ? match.search : null;
-+    },
-+  });
-   const routeDraftThread = useComposerDraftStore((store) =>
-     routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
-   );
-@@ -1175,6 +1202,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1175,6 +1190,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              ? asLaunchingThread(thread)
              : thread,
          );
@@ -2294,63 +1624,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
    const routeRowThreadKey =
      routeThreadRef === null
        ? null
-@@ -1696,6 +1732,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-       routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
-         ? routeRowThreadKey
-         : null;
-+    if (
-+      (isModClick || event.shiftKey) &&
-+      threads.some((t) => t.workflowRun && threadShellKey(t) === threadKey)
-+    ) {
-+      event.preventDefault();
-+      navigateToThread(threadRef);
-+      return;
-+    }
-     if (isModClick) {
-       event.preventDefault();
-       toggleThreadSelection(threadKey, openThreadKey);
-@@ -1712,6 +1756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-     }
-     navigateToThread(threadRef);
-   };
-+
-   const handleThreadClickStable = useStableCallback(handleThreadClick);
- 
-   // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -1814,7 +1859,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-     const coSettlingKeys = new Set(threadKeys);
-     for (const threadKey of threadKeys) {
-       const thread = threadByKeyRef.current.get(threadKey);
--      if (!thread || thread.settledOverride === "settled") continue;
-+      if (!thread || thread.workflowRun || thread.settledOverride === "settled") continue;
-       attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
-     }
-   };
-@@ -1879,15 +1924,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-     };
-   };
- 
--  const attachTreeRef = (node: HTMLUListElement) => {
--    const detachMotion = attachListMotionRef(node);
--    const detachTree = attachSidebarTree(node);
--    return () => {
--      detachTree?.();
--      detachMotion();
--    };
--  };
--
-   // Folder rows drag out to the composer or onto another project's folder. Folders own their
-   // order, so nothing sorts in the list.
-   const isContextDrag =
-@@ -2064,6 +2100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-         const thread = threadByKeyRef.current.get(key);
-         return (
-           thread !== undefined &&
-+          !thread.workflowRun &&
-           sectionByThreadKeyRef.current.get(key) === originSection &&
-           serverConfigs.has(thread.environmentId)
-         );
-@@ -2257,6 +2294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2257,6 +2281,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -2358,7 +1632,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2307,6 +2345,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2307,6 +2332,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
      if (
        !hasProjectFolders &&
@@ -2366,7 +1640,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2319,6 +2358,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2319,6 +2345,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
      const pinnedRows = rowsOf(pinnedThreads, "pinned");
      items.push(...pinnedRows);
@@ -2374,7 +1648,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
      items.push({ kind: "marker", marker: "pinned-divider" });
      const activeRows = rowsOf(activeThreads, "active");
      items.push({ kind: "marker", marker: "active-placeholder" });
-@@ -2389,12 +2429,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2389,12 +2416,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      snoozedShelfExpanded,
      settledShelfExpanded,
      showEmptyState,
@@ -2389,64 +1663,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
      const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
      previousShelfLayoutKeyRef.current = shelfLayoutKey;
      listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-@@ -2789,9 +2830,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-       const api = readLocalApi();
-       if (!api) return;
-       const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
--      const threadKeys = selectedThreadKeys.filter((threadKey) =>
--        threadByKeyRef.current.has(threadKey),
--      );
-+      const threadKeys = selectedThreadKeys.filter((threadKey) => {
-+        const thread = threadByKeyRef.current.get(threadKey);
-+        return thread && !thread.workflowRun;
-+      });
-       if (threadKeys.length === 0) return;
-       const count = threadKeys.length;
-       const selectionNow = new Date();
-@@ -3120,7 +3162,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-         if (!api) return;
-         const threadKey = scopedThreadKey(threadRef);
-         const selectionState = useThreadSelectionStore.getState();
--        // Search results are not selectable rows, so they always act on their own thread.
-+        // Search results and workflow previews act on a single thread.
-         if (
-           !fromSearch &&
-           selectionState.hasSelection() &&
-@@ -3132,8 +3174,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-         // Search results also reach threads in collapsed shelves, which are not rendered rows.
-         const thread =
-           threadByKeyRef.current.get(threadKey) ??
--          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
-+          searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey) ??
-+          threads.find(
-+            (candidate) => candidate.workflowRun && threadShellKey(candidate) === threadKey,
-+          );
-         if (!thread) return;
-+        const buildSidebarThreadMenuItems = (
-+          input: Parameters<typeof buildSidebarThreadMenuItemsBase>[0],
-+          ...rest: Parameters<typeof buildSidebarThreadMenuItemsBase> extends [unknown, ...infer R]
-+            ? R
-+            : []
-+        ) => {
-+          if (!thread.workflowRun) return buildSidebarThreadMenuItemsBase(input, ...rest);
-+          const { grouped: _grouped, ...workflowInput } = input;
-+          return buildSidebarThreadMenuItemsBase(
-+            {
-+              ...workflowInput,
-+              supports: {
-+                ...input.supports,
-+                settlement: false,
-+                snooze: false,
-+                pinning: false,
-+              },
-+            },
-+            ...rest,
-+          );
-+        };
-         const threadWorkspacePath =
-           thread.worktreePath ??
-           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-@@ -3498,7 +3564,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3498,7 +3526,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
@@ -2462,32 +1679,16 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3694,7 +3767,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-                 snoozedThreadCount={snoozedThreads.length}
-               >
-                 <ul
--                  ref={attachTreeRef}
-+                  ref={attachListMotionRef}
-                   // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
-                   // controls.
-                   role="presentation"
-@@ -3736,17 +3809,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3736,6 +3771,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
-+                      const organize =
-+                        !thread.workflowRun && serverConfigs.has(thread.environmentId);
 +                      const rowLimitResetAutoResume =
 +                        section === "snoozed" ? limitResetAutoResume(thread) : null;
                        return (
                          <MemoSortableThreadRow
                            key={threadKey}
-                           sortableId={threadKey}
-                           contextDrag={isContextDrag}
-                           sortableDisabled={
-+                            !!thread.workflowRun ||
-                             renamingThreadKey === threadKey ||
-                             !draggableThreadKeys.has(threadKey) ||
+@@ -3747,6 +3784,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              optimisticDrop !== null
                            }
                            thread={thread}
@@ -2495,20 +1696,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3775,9 +3854,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-                                 ? "unsettle"
-                                 : "settle"
-                           }
--                          settlementSupported={serverConfigs.has(thread.environmentId)}
--                          snoozeSupported={serverConfigs.has(thread.environmentId)}
--                          pinningSupported={serverConfigs.has(thread.environmentId)}
-+                          settlementSupported={organize}
-+                          snoozeSupported={organize}
-+                          pinningSupported={organize}
-                           multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-                           isPinned={thread.pinnedAt != null}
-                           dropVerb={
-@@ -3790,12 +3869,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3790,12 +3828,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            }
                            sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                            snoozedUntil={
@@ -2528,7 +1716,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-@@ -3950,6 +4034,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3950,6 +3993,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -2546,7 +1734,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3958,6 +4053,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3958,6 +4012,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -2554,140 +1742,8 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4155,9 +4251,144 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-               </SidebarSortableContext>
-             </DndContext>
+@@ -4157,7 +4212,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            ) : null}
-+          {!isSearchingThreads && <span aria-hidden hidden ref={attachParentSidebarTree} />}
-+          {!isSearchingThreads && (
-+            <SidebarWorkflowSessions
-+              threads={threads}
-+              groups={scopedProjectGroups.length ? scopedProjectGroups : projectGroups}
-+              knownGroups={projectGroups}
-+              owners={attention.owners}
-+              routeThreadKey={routeThreadKey}
-+              workflowBadges={workflowRows.byThread}
-+              renderSession={(thread, workflowPreview) => {
-+                const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-+                const origin = thread.workflowRun;
-+                const openConversation = () => {
-+                  if (!origin) return;
-+                  if (isMobile) setOpenMobile(false);
-+                  void router.navigate({
-+                    to: "/workflows",
-+                    search: { env: origin.environmentId, run: origin.runId, view: "conversation" },
-+                  });
-+                };
-+                return (
-+                  <LiveThreadRow
-+                    workflowPreview={workflowPreview}
-+                    key={origin ? JSON.stringify([origin.environmentId, origin.runId]) : threadKey}
-+                    thread={thread}
-+                    workflowBadge={workflowRows.byThread.get(threadKey)}
-+                    variant="card"
-+                    layout={rowLayout}
-+                    navigationParent="shelf:workflows"
-+                    variantAction="settle"
-+                    settlementSupported={false}
-+                    snoozeSupported={false}
-+                    pinningSupported={false}
-+                    multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
-+                    isPinned={thread.pinnedAt != null}
-+                    dropVerb={null}
-+                    dragOverPinned={false}
-+                    sweepAction={null}
-+                    snoozedUntil={null}
-+                    wokeAt={threadWokeAt(thread, { now: snoozeNow })}
-+                    isActive={
-+                      origin && conversation
-+                        ? conversation.env === origin.environmentId &&
-+                          conversation.run === origin.runId
-+                        : routeThreadKey !== null &&
-+                          (workflowPreview.members ?? [threadKey]).includes(routeThreadKey)
-+                    }
-+                    isRouteThread={routeThreadKey === threadKey}
-+                    readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-+                    jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
-+                    environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
-+                    environmentMachine={
-+                      environmentMachineById.get(thread.environmentId) ?? "server"
-+                    }
-+                    project={
-+                      projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
-+                    }
-+                    projectIconFallbacks={projectIconFallbacksByKey.get(
-+                      `${thread.environmentId}:${thread.projectId}`,
-+                    )}
-+                    projectDisplayName={
-+                      projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ??
-+                      null
-+                    }
-+                    providerEntryByInstanceId={
-+                      providerEntriesByEnvironment.get(thread.environmentId) ??
-+                      EMPTY_PROVIDER_ENTRIES
-+                    }
-+                    timestampFormat={timestampFormat}
-+                    onThreadClick={
-+                      origin
-+                        ? (event, ref) => {
-+                            if (isSidebarNestedLinkClick(event.target)) return;
-+                            if (event.metaKey || event.ctrlKey || event.shiftKey)
-+                              return handleThreadClickStable(event, ref);
-+                            openConversation();
-+                          }
-+                        : handleThreadClickStable
-+                    }
-+                    onThreadActivate={navigateToThread}
-+                    onStartRename={startThreadRename}
-+                    onRenameTitleChange={setRenamingTitle}
-+                    onCommitRename={commitThreadRename}
-+                    onCancelRename={cancelThreadRename}
-+                    isRenaming={renamingThreadKey === threadKey}
-+                    renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
-+                    onContextMenu={handleSearchResultContextMenu}
-+                    onSettle={attemptSettleStable}
-+                    onActionSweepStart={startActionSweep}
-+                    onUnsettle={attemptUnsettle}
-+                    onSnooze={attemptSnooze}
-+                    onUnsnooze={attemptUnsnooze}
-+                    onUnpin={attemptUnpin}
-+                    onAcknowledgeWoke={acknowledgeWoke}
-+                    onFileDropThreads={(dropRef, files) => {
-+                      const entry = { threadRef: dropRef, target: dropRef, files };
-+                      const landedBefore =
-+                        router.buildLocation({
-+                          to: "/$environmentId/$threadId",
-+                          params: buildThreadRouteParams(dropRef),
-+                        }).pathname === router.state.location.pathname;
-+                      if (landedBefore) {
-+                        queuePendingFileDrop(entry);
-+                        return;
-+                      }
-+                      const navigationId = `sidebar-file-drop-${(nextFileDropNavigationId += 1)}`;
-+                      const settled = Promise.withResolvers<void>();
-+                      let queuedId: string | null = null;
-+                      const unsubscribeCommit = router.history.subscribe(({ location }) => {
-+                        if (location.state.sidebarFileDropId !== navigationId) return;
-+                        if (queuedId === null) queuedId = queuePendingFileDrop(entry);
-+                        settled.resolve();
-+                      });
-+                      const unsubscribeBlocked = onNavigationBlocked(router.history, (state) => {
-+                        if (state.sidebarFileDropId === navigationId) settled.resolve();
-+                      });
-+                      navigateToThread(dropRef, { sidebarFileDropId: navigationId }).catch(() => {
-+                        if (queuedId !== null) clearPendingFileDrop(queuedId);
-+                        settled.resolve();
-+                      });
-+                      void settled.promise.finally(() => {
-+                        unsubscribeCommit();
-+                        unsubscribeBlocked();
-+                      });
-+                    }}
-+                  />
-+                );
-+              }}
-+            />
-+          )}
          </SidebarGroup>
        </SidebarContent>
 -      <SidebarChromeFooter isElectron={isElectron} />
@@ -2700,85 +1756,6 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc
      </SidebarFolderDrop>
    );
  }
-diff --git a/apps/web/src/components/ThreadHoverCard.tsx b/apps/web/src/components/ThreadHoverCard.tsx
-index 8a5c4a338c56c5cdd2bb7830a9f18e09a3adf85c..2d75fdc197cb269c2e16626d898b5934bfffbbf0 100644
---- a/apps/web/src/components/ThreadHoverCard.tsx
-+++ b/apps/web/src/components/ThreadHoverCard.tsx
-@@ -1,4 +1,5 @@
--import type { ComponentProps, ReactNode } from "react";
-+import { useState, type ComponentProps, type ReactNode } from "react";
-+import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
- import { SharedTooltipTrigger } from "./ui/shared-tooltip";
- import { TooltipPopup } from "./ui/tooltip";
- import { cn } from "~/lib/utils";
-@@ -15,13 +16,16 @@ export function ThreadHoverCardPopup({ className, ...props }: ComponentProps<typ
- /** A thread hover card on `render`, drawn by the shared tooltip so a list of rows mounts none. */
- export function ThreadHoverCardTrigger({
-   card,
-+  interactive,
-   side = "right",
-   align = "start",
-   sideOffset = 4,
-   ...props
- }: Omit<ComponentProps<typeof SharedTooltipTrigger>, "label" | "variant" | "className"> & {
-   card: ReactNode;
-+  interactive?: boolean;
- }) {
-+  if (interactive && !props.disabled) return <InteractiveThreadCard {...props} card={card} />;
-   return (
-     <SharedTooltipTrigger
-       {...props}
-@@ -57,3 +61,50 @@ export function ThreadHoverCard({
-     </div>
-   );
- }
-+
-+// Step links need a focusable popup. A trigger press still activates the thread.
-+function InteractiveThreadCard({
-+  render,
-+  children,
-+  card,
-+}: Pick<ComponentProps<typeof ThreadHoverCardTrigger>, "render" | "children" | "card">) {
-+  const [open, setOpen] = useState(false);
-+  return (
-+    <Popover
-+      open={open}
-+      onOpenChange={(next, event) => {
-+        if (event.reason === "trigger-press" && next) {
-+          event.cancel();
-+          return;
-+        }
-+        setOpen(next);
-+      }}
-+    >
-+      <PopoverTrigger
-+        nativeButton={false}
-+        render={render}
-+        openOnHover
-+        delay={500}
-+        closeDelay={180}
-+        onKeyDown={(e) => {
-+          if (e.key === "ArrowRight" && e.target === e.currentTarget) {
-+            e.preventDefault();
-+            e.stopPropagation();
-+            setOpen(true);
-+          }
-+        }}
-+      >
-+        {children}
-+      </PopoverTrigger>
-+      <PopoverPopup
-+        side="right"
-+        align="end"
-+        tooltipStyle
-+        padding="compact"
-+        initialFocus={(interaction) => interaction === "keyboard"}
-+      >
-+        {card}
-+      </PopoverPopup>
-+    </Popover>
-+  );
-+}
 diff --git a/apps/web/src/components/ThreadPopoutHost.tsx b/apps/web/src/components/ThreadPopoutHost.tsx
 index 8e950fa0ce920ade3f12937c61b4182bc9eb69cd..f8cdd2223160df5f82353c6f3e59c47b41a06913 100644
 --- a/apps/web/src/components/ThreadPopoutHost.tsx
@@ -8950,7 +7927,7 @@ index 2e6b6582fb8c1a201f2dad3e2c6b48ed3d947b35..71bc259827492bcd994794e3cc2d5921
 +  );
  }
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d50f6f0c97 100644
+index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..c74387734403b81aff474565a6df4b8b27ab50b3 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,7 @@
@@ -8961,11 +7938,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  import { formatModelSlugName } from "@t3tools/shared/model";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -49,9 +53,11 @@ import {
-   CircleAlertIcon,
-   CircleCheckIcon,
-   CircleDashedIcon,
-+  CirclePauseIcon,
+@@ -52,6 +56,7 @@ import {
    CircleDotDashedIcon,
    ClockIcon,
    FolderGit2Icon,
@@ -8973,7 +7946,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
    GitBranchIcon,
    MessageCircleQuestionIcon,
    PinIcon,
-@@ -70,7 +76,6 @@ import {
+@@ -70,7 +75,6 @@ import {
    useRef,
    useState,
    useSyncExternalStore,
@@ -8981,7 +7954,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
    type KeyboardEvent as ReactKeyboardEvent,
    type MouseEvent as ReactMouseEvent,
    type PointerEvent as ReactPointerEvent,
-@@ -97,6 +102,14 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+@@ -97,6 +101,14 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
  import type { SidebarThreadSummary } from "../../types";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
  import { cn } from "~/lib/utils";
@@ -8996,7 +7969,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  import { textDirection } from "~/textDirection";
  import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import {
-@@ -115,6 +128,7 @@ import {
+@@ -115,6 +127,7 @@ import {
    withoutRemovedCheckout,
    useSidebarRowSubscriptionLease,
    setFileDragActive,
@@ -9004,7 +7977,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  } from "../Sidebar.logic";
  import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
  import {
-@@ -199,6 +213,32 @@ function PendingSyncLabel() {
+@@ -199,6 +212,32 @@ function PendingSyncLabel() {
    );
  }
  
@@ -9037,7 +8010,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  // Subscribes to the minute tick itself, so only the label re-renders each
  // minute. The minute is passed as the clock so it is the formatter's input.
  export function RelativeTimeLabel(props: { timestamp: string | null }) {
-@@ -209,12 +249,6 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
+@@ -209,12 +248,6 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
      : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
  }
  
@@ -9050,7 +8023,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  export function JumpHintBadge(props: { label: string }) {
    return (
      <Kbd aria-hidden data-jump-hint>
-@@ -329,6 +363,7 @@ function SidebarThreadTooltip({
+@@ -329,6 +362,7 @@ function SidebarThreadTooltip({
    branchMismatch,
    terminalStatus,
    terminalProcessCount,
@@ -9058,7 +8031,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  }: {
    thread: SidebarThreadSummary;
    project: ProjectFaviconProject | null;
-@@ -347,6 +382,7 @@ function SidebarThreadTooltip({
+@@ -347,6 +381,7 @@ function SidebarThreadTooltip({
    } | null;
    terminalStatus: TerminalStatusIndicator | null;
    terminalProcessCount: number;
@@ -9066,7 +8039,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  }) {
    const driverKind = providerEntry?.driverKind ?? null;
    const worktreePath = thread.worktreePath?.trim();
-@@ -462,7 +498,9 @@ function SidebarThreadTooltip({
+@@ -462,7 +497,9 @@ function SidebarThreadTooltip({
              </div>
            </div>
          ) : null}
@@ -9077,7 +8050,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
            <div
              className={cn(
                "flex min-w-0 items-center gap-2",
-@@ -557,23 +595,6 @@ type SortableThreadRowBag = Pick<
+@@ -557,23 +594,6 @@ type SortableThreadRowBag = Pick<
  export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
  export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
  
@@ -9101,57 +8074,15 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
  // useSortable memoizes on its `disabled` object, so a fresh one per render
  // re-renders every row and marker on each sidebar update.
  /**
-@@ -619,6 +640,10 @@ export function SortableThreadRow(
-     transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
-     isDragging: isDragging && !contextDrag,
-   };
-+  return <LiveThreadRow {...rowProps} sortable={bag} />;
-+}
-+
-+export function LiveThreadRow(rowProps: SidebarThreadRowProps) {
-   // Quiet shells skip opens increments and running streaming-tick count/preview churn.
-   const liveThread = useQuietThreadShell(
-     scopeThreadRef(rowProps.thread.environmentId, rowProps.thread.id),
-@@ -631,7 +656,7 @@ export function SortableThreadRow(
-         ? asLaunchingThread(liveThread)
-         : liveThread;
-   // Keyed by variant so a card/slim switch remounts the row.
--  return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} sortable={bag} />;
-+  return <SidebarThreadRow key={rowProps.variant} {...rowProps} thread={thread} />;
- }
- export type SidebarSweepAction = "settle" | "unsettle" | "unsnooze";
- const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
-@@ -668,6 +693,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
- };
- 
- const TOP_STATUS_ICONS = {
-+  paused: CirclePauseIcon,
-   connection: UnplugIcon,
-   working: CircleDashedIcon,
-   waiting: CircleDotDashedIcon,
-@@ -684,7 +710,21 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
-   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+@@ -685,6 +705,7 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className:
  }
  
-+export type WorkflowPreview = {
-+  card: ReactNode;
-+  status: { label: string; icon: keyof typeof TOP_STATUS_ICONS; className: string };
-+  /** The run's title, shown in place of the thread's. */
-+  title?: string;
-+  /** Scoped keys of every agent thread the row stands for. */
-+  members?: readonly string[];
-+};
-+/** The icon those rows use, for a run without a thread row of its own. */
-+export function WorkflowStatusIcon({ status }: Pick<WorkflowPreview, "status">) {
-+  return <TopStatusIcon icon={status.icon} className="size-4" />;
-+}
  type SidebarThreadRowProps = {
-+  workflowPreview?: WorkflowPreview | undefined;
 +  workflowBadge?: WorkflowBadge | undefined;
    thread: SidebarThreadSummary;
    // "folder" is a one-line row inside a boring sidebar project folder;
    // "folder-multiline" adds the card's top and bottom line items under it.
-@@ -715,6 +755,8 @@ type SidebarThreadRowProps = {
+@@ -715,6 +736,8 @@ type SidebarThreadRowProps = {
    snoozedUntil: string | null;
    wokeAt: string | null;
    isActive: boolean;
@@ -9160,20 +8091,18 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
    // Set on the active row only; scrolls it into view when a reveal is owed.
    revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
    // Unlike isActive, never true for the ancestor standing in for an open
-@@ -1019,6 +1061,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1019,6 +1042,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        : runStatus;
    const isWokeStatus = topStatus?.icon === "woke";
  
 +  const workflowLabel = useWorkflowBadgeLabel(props.workflowBadge);
 +  const limitResetLabel = useLimitResetLabel(props.limitResetAutoResume === true);
 +  const effectiveShouldRecede = !props.workflowBadge && shouldRecede;
-+  const effectiveTopStatus =
-+    props.workflowPreview?.status ??
-+    (workflowLabel && topStatus?.icon === "done" ? null : topStatus);
++  const effectiveTopStatus = workflowLabel && topStatus?.icon === "done" ? null : topStatus;
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
      effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
      activeWorktreePath: thread.worktreePath,
-@@ -1056,6 +1104,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1056,6 +1083,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        branchMismatch={branchMismatch}
        terminalStatus={terminalStatus}
        terminalProcessCount={terminalProcessCount}
@@ -9181,37 +8110,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
      />
    );
  
-@@ -1075,11 +1124,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-     event.preventDefault();
-     onContextMenu(threadRef, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
-   };
--  const handleKeyDown = (event: ReactKeyboardEvent) => {
-+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-     if (event.target !== event.currentTarget) return;
-     if (
-       event.key === "F2" &&
-       !isRenaming &&
-+      !props.workflowPreview &&
-       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
-     ) {
-       event.preventDefault();
-@@ -1088,12 +1138,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-     }
-     if (event.key !== "Enter" && event.key !== " ") return;
-     event.preventDefault();
--    onThreadActivate(threadRef);
-+    if (props.workflowPreview) event.currentTarget.click();
-+    else onThreadActivate(threadRef);
-   };
-   const handleDoubleClick = (event: ReactMouseEvent) => {
-     if (
-       !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
-       isRenaming ||
-+      props.workflowPreview ||
-       event.metaKey ||
-       event.ctrlKey ||
-       event.shiftKey ||
-@@ -1187,20 +1239,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1187,20 +1215,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    };
  
    const rowSurfaceClassName = cn(
@@ -9236,12 +8135,12 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
        (status === "preparing" || status === "working") &&
        "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
      isFileDragOver && "ring-1 ring-inset ring-primary/70",
-@@ -1242,9 +1293,33 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1242,9 +1269,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
 +  const count = useReportCount(thread.environmentId, thread.id);
-+  const reportLabel = count && !props.workflowPreview ? gt`Unread reports · ${{ count }}` : null;
++  const reportLabel = count ? gt`Unread reports · ${{ count }}` : null;
 +  const reportBadge = reportLabel ? (
 +    <span
 +      aria-hidden
@@ -9252,11 +8151,9 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
 +    </span>
 +  ) : null;
 +  const workflowStatus = workflowLabel ? gt`Workflow · ${{ workflowLabel }}` : null;
-+  const displayTitle = props.workflowPreview?.title ?? thread.title;
    const accessibility = resolveSidebarRowAccessibility({
--    title: thread.title,
+     title: thread.title,
 -    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
-+    title: displayTitle,
 +    statusLabel:
 +      [
 +        workflowStatus,
@@ -9272,7 +8169,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1282,13 +1357,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1282,13 +1332,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        className={cn(
          "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
@@ -9288,7 +8185,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                    ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
                    : status === "failed" && !isUnread && !isWoke
                      ? "text-sidebar-foreground/95"
-@@ -1296,7 +1371,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1296,7 +1346,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                )
              : cn(
                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
@@ -9297,44 +8194,15 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                    ? "text-secondary-label"
                    : props.isActive || isWoke || status === "input" || status === "request"
                      ? "text-foreground"
-@@ -1305,11 +1380,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-                       : "text-secondary-label/70",
-               ),
-       )}
--      dir={textDirection(thread.title)}
-+      dir={textDirection(displayTitle)}
-     >
--      {thread.title}
-+      {displayTitle}
-       {isRegeneratingTitle ? (
--        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-+        <ActivityShimmerOverlay className="truncate">{displayTitle}</ActivityShimmerOverlay>
-       ) : null}
-     </span>
-   );
-@@ -1571,6 +1646,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1571,6 +1621,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      )
    ) : null;
-+  const effectiveStatusNode = pendingSync ? (
-+    statusNode
-+  ) : props.workflowPreview?.status ? (
-+    <span
-+      className={cn(
-+        "inline-flex items-center gap-1 font-medium",
-+        props.workflowPreview.status.className,
-+      )}
-+    >
-+      <TopStatusIcon icon={props.workflowPreview.status.icon} className="size-4" />
-+      {props.workflowPreview.status.label}
-+    </span>
-+  ) : effectiveTopStatus ? (
-+    statusNode
-+  ) : null;
++  const effectiveStatusNode = pendingSync || effectiveTopStatus ? statusNode : null;
    const itemNode = (token: SidebarRowToken): ReactNode => {
      switch (token.id) {
        case "projectIcon":
-@@ -1644,7 +1734,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1644,7 +1695,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          return (
            // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
            <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
@@ -9343,7 +8211,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
            </span>
          );
        case "title":
-@@ -1828,10 +1918,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1828,10 +1879,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -9355,7 +8223,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -1883,6 +1971,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1883,6 +1932,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline ? projectFavicon : null}
@@ -9364,7 +8232,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
              {draftIndicator}
              {title}
              {outline ? (
-@@ -1931,6 +2021,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1931,6 +1982,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      <span className="text-xs">
                        <PendingSyncLabel />
                      </span>
@@ -9393,7 +8261,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                    ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                        {/* The clock tells a wake time from an age at a glance. */}
-@@ -2079,7 +2191,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2079,7 +2152,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -9402,7 +8270,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2087,20 +2199,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2087,7 +2160,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -9411,12 +8279,8 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
          sortable?.isDragging && "relative z-20",
          props.dragInGroup && "ps-5",
        )}
-       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
-     >
-       <ThreadHoverCardTrigger
--        card={detailsTooltip}
-+        interactive={!!props.workflowPreview}
-+        card={props.workflowPreview?.card ?? detailsTooltip}
+@@ -2097,10 +2170,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+         card={detailsTooltip}
          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
          render={
 -          <div
@@ -9427,7 +8291,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2118,15 +2229,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2118,15 +2189,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -9444,7 +8308,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2141,6 +2244,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2141,6 +2204,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -9453,7 +8317,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2176,8 +2281,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2176,8 +2241,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                    )}
                  >
@@ -9464,7 +8328,7 @@ index dfb02368ea9a4c2840ccfb1017885e3f94f87ef4..77c9a1a6f070d2fac909648efa8de0d5
                    ) : timeInStatusSlot ? (
                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                    ) : null}
-@@ -2264,9 +2369,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2264,9 +2329,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
@@ -9805,429 +8669,6 @@ index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e
 +    </Dialog>
 +  );
 +}
-diff --git a/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..48b9a2e866c24eab3e6d2f5ca7907533fc0ea814
---- /dev/null
-+++ b/apps/web/src/components/sidebar/SidebarWorkflowSessions.tsx
-@@ -0,0 +1,417 @@
-+import {
-+  workflowRunState,
-+  workflowStepTime,
-+  type WorkflowRunTone,
-+} from "@t3tools/client-runtime/workflows";
-+import { readableName } from "../workflows/workflowDisplayName";
-+import { workflowRunView } from "../workflows/workflowRunView.logic";
-+import { workflowSituations } from "../workflows/workflowStatus.logic";
-+import { cn } from "../../lib/utils";
-+import { useNowSecond } from "../../hooks/useNowSecond";
-+import { useFormattingLocale } from "../../i18n/I18nProvider";
-+import { useMatches, useRouter } from "@tanstack/react-router";
-+import { useSidebarMobile } from "../ui/sidebar";
-+import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
-+import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
-+import { RelativeTimeLabel, type WorkflowPreview, WorkflowStatusIcon } from "./SidebarThreadRow";
-+import {
-+  activateOnEnterOrSpace,
-+  sidebarCardHeightRem,
-+  sidebarRowActiveClassName,
-+  SidebarRowCardBody,
-+  sidebarRowIdleClassName,
-+  SidebarRowItem,
-+  SidebarRowSurface,
-+} from "./SidebarRowCard";
-+import {
-+  collectWorkflowEntries,
-+  indexWorkflowRuns,
-+  OPEN_WORKFLOW_PHASES,
-+  orderWorkflowTiles,
-+  type StepLookup,
-+  type WorkflowShelfOwner,
-+  type WorkflowShelfState,
-+  type WorkflowShelfTile,
-+  workflowShelfTiles,
-+} from "./workflowShelf.logic";
-+import { useState, type ReactNode } from "react";
-+import { useGT, useMessages } from "gt-react";
-+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
-+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-+import { useAtomValue } from "@effect/atom-react";
-+import { Atom } from "effect/reactivity";
-+import { serverEnvironment } from "../../state/server";
-+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-+
-+const dots = {
-+  running: "bg-info",
-+  input: "bg-warning",
-+  waiting: "bg-muted-foreground",
-+  paused: "bg-workflow-paused",
-+  connecting: "bg-muted-foreground",
-+  reconnecting: "bg-muted-foreground",
-+  offline: "bg-muted-foreground",
-+  failed: "bg-destructive",
-+  completed: "bg-success",
-+  idle: "bg-muted-foreground/45",
-+};
-+// A later cancelled chat turn can obscure the original agent step's outcome.
-+// Only subscribe to run details for those ambiguous sessions, even when collapsed.
-+const stepOutcomes = Atom.family((key: string) =>
-+  Atom.make((get) => {
-+    const outcomes = new Map<string, WorkflowShelfState>();
-+    for (const { owner, runId, step, threadKey } of JSON.parse(key) as StepLookup[]) {
-+      const result = get(serverEnvironment.workflowRun({ environmentId: owner, input: { runId } }));
-+      if (result._tag !== "Success" || result.waiting || result.value.run.runId !== runId) continue;
-+      const agent = result.value.steps.find(
-+        (s) =>
-+          s.kind === "agent" &&
-+          s.name === step &&
-+          s.threadId !== null &&
-+          scopedThreadKey(
-+            scopeThreadRef(EnvironmentId.make(s.environmentId ?? owner), ThreadId.make(s.threadId)),
-+          ) === threadKey,
-+      );
-+      if (agent?.status === "completed" || agent?.status === "failed") {
-+        outcomes.set(threadKey, agent.status);
-+      }
-+    }
-+    return outcomes;
-+  }),
-+);
-+
-+function useLabels() {
-+  const gt = useGT();
-+  return {
-+    running: gt`Running`,
-+    input: gt`Needs you`,
-+    waiting: gt`Waiting`,
-+    paused: gt`Paused`,
-+    connecting: gt`Connecting…`,
-+    reconnecting: gt`Reconnecting`,
-+    offline: gt`Offline`,
-+    failed: gt`Failed`,
-+    completed: gt`Completed`,
-+    idle: gt`Idle`,
-+  };
-+}
-+
-+const row =
-+  "flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-left text-xs hover:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
-+
-+function WorkflowList({ tiles, ...nav }: { tiles: WorkflowShelfTile[] } & Navigation) {
-+  const gt = useGT();
-+  const name = gt`Workflows`;
-+  const [open, setOpen] = useState(false);
-+  const labels = useLabels();
-+  const counts = new Map<string, number>();
-+  for (const { phase } of tiles) counts.set(phase, (counts.get(phase) ?? 0) + 1);
-+  const phases = OPEN_WORKFLOW_PHASES.filter((phase) => counts.has(phase));
-+  return (
-+    <>
-+      <div className="relative mx-0.5 h-8">
-+        <CollapsibleSectionHeader
-+          data-sidebar-row="shelf:workflows"
-+          expanded={open}
-+          onClick={() => setOpen(!open)}
-+          title={
-+            phases.map((phase) => labels[phase] + " " + counts.get(phase)).join(" · ") || undefined
-+          }
-+          accessory={phases.map((state, index) => (
-+            <span
-+              key={state}
-+              className={`flex items-center gap-1 font-normal tabular-nums ${index > 0 ? "@max-[15rem]/sessions:sr-only" : ""}`}
-+            >
-+              <span aria-hidden className={`size-1.5 rounded-full ${dots[state]}`} />
-+              <span className="sr-only">{labels[state]} </span>
-+              {counts.get(state)}
-+            </span>
-+          ))}
-+        >
-+          {name}
-+        </CollapsibleSectionHeader>
-+      </div>
-+      {open ? <WorkflowTiles tiles={tiles} {...nav} /> : null}
-+    </>
-+  );
-+}
-+
-+function workflowLabel({ workflow, project }: WorkflowShelfTile) {
-+  if (!project) return readableName(workflow);
-+  const prefix = project.displayName.toLowerCase().replace(/\s+/g, "-") + "-";
-+  const shortName = workflow.toLowerCase().startsWith(prefix)
-+    ? workflow.slice(prefix.length)
-+    : workflow;
-+  return readableName(shortName || workflow);
-+}
-+
-+const runDots: Record<WorkflowRunTone, string> = {
-+  working: dots.running,
-+  done: dots.completed,
-+  input: dots.input,
-+  failed: dots.failed,
-+  quiet: dots.offline,
-+};
-+
-+// Mounted by the progress popup only while this row is being inspected.
-+function WorkflowProgress({ session }: { session: WorkflowShelfTile }) {
-+  const gt = useGT();
-+  const m = useMessages();
-+  const locale = useFormattingLocale();
-+  const now = useNowSecond();
-+  const labels = useLabels();
-+  const result = useAtomValue(
-+    serverEnvironment.workflowRun({
-+      environmentId: session.owner,
-+      input: { runId: session.runId },
-+    }),
-+  );
-+  if (result._tag !== "Success" || result.value.run.runId !== session.runId) {
-+    return <span>{result._tag === "Initial" ? gt`Loading` : gt`Unavailable`}</span>;
-+  }
-+
-+  const { run, steps, questions = [], children = [] } = result.value;
-+  const node = {
-+    run,
-+    questions,
-+    children:
-+      session.node?.children ??
-+      children.map((child) => ({ run: child, children: [], questions: [] })),
-+  };
-+  const runState = workflowRunState(node, m);
-+  const state =
-+    session.state === "input" ? { word: labels.input, tone: "input" as const } : runState;
-+  const view = workflowRunView(node, workflowSituations(steps).at(-1), m);
-+  return (
-+    <div className="flex w-64 max-w-full flex-col gap-1.5 px-1 py-1.5 text-left">
-+      <div className="truncate font-medium">{workflowLabel(session)}</div>
-+      <div className="flex items-center justify-between gap-3 font-medium">
-+        <span className="flex min-w-0 items-center gap-1.5">
-+          <span
-+            aria-hidden
-+            className={`size-2 shrink-0 rounded-full ${run.status === "paused" && state.tone === "failed" ? dots.paused : runDots[state.tone]}`}
-+          />
-+          {state.word}
-+        </span>
-+        <span className="shrink-0 tabular-nums text-muted-foreground">
-+          {workflowStepTime(
-+            Math.max(0, (run.endedAt ? Date.parse(run.endedAt) : now) - Date.parse(run.startedAt)),
-+            m,
-+            locale,
-+          )}
-+        </span>
-+      </div>
-+      {view.line === runState.word ? null : (
-+        <p className="line-clamp-3 text-muted-foreground" dir="auto">
-+          {view.line}
-+        </p>
-+      )}
-+    </div>
-+  );
-+}
-+
-+type Navigation = {
-+  renderSession: (thread: EnvironmentThreadShell, preview: WorkflowPreview) => ReactNode;
-+  routeThreadKey: string | null;
-+};
-+const statusStyles = {
-+  running: ["working", "text-info-foreground"],
-+  input: ["input", "text-warning-foreground"],
-+  waiting: ["waiting", "text-muted-foreground"],
-+  paused: ["paused", "text-violet-700 dark:text-violet-300"],
-+  failed: ["failed", "text-error-foreground"],
-+  completed: ["done", "text-success-foreground"],
-+  idle: ["waiting", "text-muted-foreground"],
-+  connecting: ["connection", "text-muted-foreground"],
-+  reconnecting: ["connection", "text-muted-foreground"],
-+  offline: ["connection", "text-muted-foreground"],
-+} as const;
-+const runRowHeight = `${sidebarCardHeightRem({
-+  middleFolds: true,
-+  bottomFolds: false,
-+  titleLine: "top",
-+  reservesWrappedTitle: false,
-+})}rem`;
-+
-+function WorkflowRunRow({
-+  tile,
-+  status,
-+  routeThreadKey,
-+}: {
-+  tile: WorkflowShelfTile;
-+  status: WorkflowPreview["status"];
-+  routeThreadKey: string | null;
-+}) {
-+  const router = useRouter();
-+  const isRouteRun = useMatches({
-+    select: (matches) => {
-+      const search = matches.find((match) => match.routeId === "/_chat/workflows")?.search;
-+      return search?.env === tile.owner && search.run === tile.runId;
-+    },
-+  });
-+  const { isMobile, setOpenMobile } = useSidebarMobile();
-+  const title = tile.title || workflowLabel(tile);
-+  const accessibility = resolveSidebarRowAccessibility({
-+    title,
-+    statusLabel: status.label,
-+    projectDisplayName: tile.project?.displayName ?? null,
-+    isActive: isRouteRun || (routeThreadKey !== null && tile.members.includes(routeThreadKey)),
-+  });
-+  const openRun = () => {
-+    if (isMobile) setOpenMobile(false);
-+    void router.navigate({
-+      to: "/workflows",
-+      search: { env: tile.owner, run: tile.runId, detail: "run" },
-+    });
-+  };
-+  return (
-+    <SidebarRowItem
-+      className="[content-visibility:auto]"
-+      style={{ containIntrinsicSize: `auto ${runRowHeight}` }}
-+    >
-+      <ThreadHoverCardTrigger
-+        interactive
-+        card={<WorkflowProgress session={tile} />}
-+        render={
-+          <SidebarRowSurface
-+            data-sidebar-row={`workflow-run:${tile.key}`}
-+            data-sidebar-parent="shelf:workflows"
-+            data-testid="sidebar-row-card"
-+            aria-label={accessibility.label}
-+            aria-current={accessibility.current}
-+            onClick={openRun}
-+            onKeyDown={activateOnEnterOrSpace}
-+            className={accessibility.current ? sidebarRowActiveClassName : sidebarRowIdleClassName}
-+          />
-+        }
-+      >
-+        <SidebarRowCardBody height={runRowHeight}>
-+          <div className="flex h-5 min-w-0 items-center gap-1.5">
-+            <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
-+            <span
-+              className={cn(
-+                "inline-flex shrink-0 items-center gap-1 text-xs font-medium",
-+                status.className,
-+              )}
-+            >
-+              <WorkflowStatusIcon status={status} />
-+              {status.label}
-+            </span>
-+          </div>
-+          <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
-+            <span className="min-w-0 flex-1 truncate">
-+              {[workflowLabel(tile), tile.project?.displayName, tile.ownerLabel]
-+                .filter(Boolean)
-+                .join(" · ")}
-+            </span>
-+            <span className="shrink-0 tabular-nums">
-+              <RelativeTimeLabel timestamp={tile.updatedAt} />
-+            </span>
-+          </div>
-+        </SidebarRowCardBody>
-+      </ThreadHoverCardTrigger>
-+    </SidebarRowItem>
-+  );
-+}
-+
-+function WorkflowTiles({
-+  tiles,
-+  renderSession,
-+  routeThreadKey,
-+}: { tiles: WorkflowShelfTile[] } & Navigation) {
-+  const gt = useGT();
-+  const labels = useLabels();
-+  const m = useMessages();
-+  const [limit, setLimit] = useState(0);
-+  const ordered = orderWorkflowTiles(tiles);
-+  const openCount = ordered.filter((tile) => tile.phase !== "finished").length;
-+  const initialCount = openCount === 0 ? 3 : openCount;
-+  const visible = ordered.slice(0, initialCount + limit);
-+  const remaining = ordered.length - visible.length;
-+  return (
-+    <>
-+      <ul role="presentation" className="flex flex-col gap-px">
-+        {visible.map((tile) => {
-+          const [icon, className] = statusStyles[tile.state];
-+          const label =
-+            tile.node && (tile.state === "waiting" || (!tile.thread && tile.phase === "finished"))
-+              ? workflowRunState(tile.node, m).word
-+              : tile.state === "running"
-+                ? gt({ context: "thread status" })`Working`
-+                : labels[tile.state];
-+          const status = { label, icon, className };
-+          if (!tile.thread) {
-+            return (
-+              <WorkflowRunRow
-+                key={tile.key}
-+                tile={tile}
-+                status={status}
-+                routeThreadKey={routeThreadKey}
-+              />
-+            );
-+          }
-+          return renderSession(tile.thread, {
-+            card: <WorkflowProgress session={tile} />,
-+            status,
-+            title: tile.title || workflowLabel(tile),
-+            members: tile.members,
-+          });
-+        })}
-+      </ul>
-+      {remaining > 0 ? (
-+        <button
-+          type="button"
-+          className={row + " text-muted-foreground"}
-+          data-sidebar-row="workflows:more"
-+          data-sidebar-parent="shelf:workflows"
-+          onClick={() => setLimit(limit + 10)}
-+        >
-+          {gt`Show more`} · {remaining}
-+        </button>
-+      ) : null}
-+      {limit > 0 && ordered.length > initialCount ? (
-+        <button
-+          type="button"
-+          className={row + " text-muted-foreground"}
-+          data-sidebar-row="workflows:less"
-+          data-sidebar-parent="shelf:workflows"
-+          onClick={() => setLimit(0)}
-+        >{gt`Show less`}</button>
-+      ) : null}
-+    </>
-+  );
-+}
-+
-+export function SidebarWorkflowSessions({
-+  threads,
-+  groups,
-+  knownGroups,
-+  workflowBadges,
-+  owners,
-+  ...nav
-+}: Navigation & {
-+  threads: readonly EnvironmentThreadShell[];
-+  groups: readonly SidebarProjectSnapshot[];
-+  knownGroups: readonly SidebarProjectSnapshot[];
-+  workflowBadges: ReadonlyMap<string, unknown>;
-+  owners: readonly WorkflowShelfOwner[];
-+}) {
-+  const index = indexWorkflowRuns(owners);
-+  const { entries, lookups } = collectWorkflowEntries({
-+    index,
-+    threads,
-+    groups,
-+    knownGroups,
-+    workflowBadges,
-+  });
-+  const outcomes = useAtomValue(stepOutcomes(JSON.stringify(lookups)));
-+  const tiles = workflowShelfTiles(entries, outcomes);
-+  if (!tiles.length) return null;
-+  return (
-+    <div className="@container/sessions mt-auto shrink-0 text-sidebar-foreground">
-+      <WorkflowList tiles={tiles} {...nav} />
-+    </div>
-+  );
-+}
 diff --git a/apps/web/src/components/sidebar/workflowRows.logic.ts b/apps/web/src/components/sidebar/workflowRows.logic.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e94040c0e2983
@@ -10344,606 +8785,6 @@ index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e9404
 +    if (key && thread?.archivedAt === null) accumulate(byThread, key, item);
 +  }
 +  return { byThread, byProject };
-+}
-diff --git a/apps/web/src/components/sidebar/workflowShelf.logic.test.ts b/apps/web/src/components/sidebar/workflowShelf.logic.test.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..2eb6ac20898ea40d4be3c9676ee8215e74c46c3a
---- /dev/null
-+++ b/apps/web/src/components/sidebar/workflowShelf.logic.test.ts
-@@ -0,0 +1,179 @@
-+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-+import { makeThreadFixture } from "../../test-fixtures";
-+import {
-+  EnvironmentId,
-+  ProjectId,
-+  ThreadId,
-+  type WorkflowQuestion,
-+  type WorkflowRun,
-+} from "@t3tools/contracts";
-+import { describe, expect, it } from "vite-plus/test";
-+
-+import {
-+  collectWorkflowEntries,
-+  indexWorkflowRuns,
-+  orderWorkflowTiles,
-+  workflowShelfTiles,
-+} from "./workflowShelf.logic";
-+
-+const env = EnvironmentId.make("local");
-+const at = (minute: number) => `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z`;
-+
-+function run(runId: string, extra: Partial<WorkflowRun> = {}): WorkflowRun {
-+  return {
-+    runId,
-+    workflow: "demo",
-+    version: 1,
-+    title: runId,
-+    status: "waiting",
-+    detail: null,
-+    result: null,
-+    pauses: 0,
-+    retired: false,
-+    resumesAt: null,
-+    parentRunId: null,
-+    parentStep: null,
-+    startedAt: at(0),
-+    updatedAt: at(0),
-+    endedAt: null,
-+    ...extra,
-+  };
-+}
-+
-+function thread(
-+  runId: string,
-+  projectId = "atlas",
-+  extra: Partial<EnvironmentThreadShell> = {},
-+): EnvironmentThreadShell {
-+  return {
-+    ...makeThreadFixture({
-+      environmentId: env,
-+      id: ThreadId.make(`thread-${runId}`),
-+      projectId: ProjectId.make(projectId),
-+      title: `Thread ${runId}`,
-+    }),
-+    updatedAt: at(0),
-+    workflowRun: { environmentId: env, runId, workflow: "demo", step: "work" },
-+    ...extra,
-+  };
-+}
-+
-+const group = (id: string, archived = false) => ({
-+  displayName: id,
-+  archived,
-+  memberProjectRefs: [{ environmentId: env, projectId: ProjectId.make(id) }],
-+});
-+
-+function shelf(input: {
-+  runs?: WorkflowRun[];
-+  asks?: string[];
-+  threads?: EnvironmentThreadShell[];
-+}) {
-+  const known = [group("atlas"), group("old", true)];
-+  const questions = (input.asks ?? []).map((runId): WorkflowQuestion => ({
-+    runId,
-+    name: "ask",
-+    request: {},
-+    askedAt: at(0),
-+    thread: null,
-+  }));
-+  const { entries } = collectWorkflowEntries({
-+    index: indexWorkflowRuns([
-+      { id: env, label: "Local", snapshot: { workflows: [], runs: input.runs ?? [], questions } },
-+    ]),
-+    threads: input.threads ?? [],
-+    groups: known,
-+    knownGroups: known,
-+    workflowBadges: new Map(),
-+  });
-+  return orderWorkflowTiles(workflowShelfTiles(entries, new Map()));
-+}
-+const summary = (input: Parameters<typeof shelf>[0]) =>
-+  shelf(input).map((tile) => [tile.runId, tile.phase, tile.thread?.id ?? null]);
-+
-+describe("workflow shelf", () => {
-+  it("lists every root run by what it needs, then by its latest change", () => {
-+    expect(
-+      summary({
-+        runs: [
-+          run("done", { status: "completed", endedAt: at(9), updatedAt: at(9) }),
-+          run("sleeping", { detail: "sleep nap", updatedAt: at(8) }),
-+          run("working-old", { detail: "agent work" }),
-+          run("working-new", { status: "running", updatedAt: at(5) }),
-+          run("stuck", { status: "paused" }),
-+          run("asks"),
-+          run("ignored", { status: "skipped", endedAt: at(9) }),
-+        ],
-+        asks: ["asks"],
-+        threads: [thread("working-old"), thread("gone")],
-+      }),
-+    ).toEqual([
-+      ["asks", "input", null],
-+      ["stuck", "paused", null],
-+      ["working-new", "running", null],
-+      ["working-old", "running", "thread-working-old"],
-+      ["sleeping", "waiting", null],
-+      ["done", "finished", null],
-+      ["gone", "finished", "thread-gone"],
-+    ]);
-+  });
-+
-+  it("never titles a run with the name of a step", () => {
-+    const titled = (title: string) => shelf({ threads: [thread("gone", "atlas", { title })] })[0];
-+    expect(titled("demo: work")?.title).toBe("");
-+    expect(titled("Fix the build")?.title).toBe("Fix the build");
-+  });
-+
-+  it("counts an invoked run and its threads within the root that invoked it", () => {
-+    const tiles = shelf({
-+      runs: [run("child", { parentRunId: "root", status: "running" }), run("root")],
-+      threads: [thread("child", "atlas", { hasPendingUserInput: true })],
-+    });
-+    expect(tiles).toMatchObject([
-+      { runId: "root", phase: "input", thread: null, members: ["local:thread-child"] },
-+    ]);
-+    expect(
-+      summary({ runs: [run("child", { parentRunId: "root", detail: "agent work" }), run("root")] }),
-+    ).toEqual([["root", "running", null]]);
-+  });
-+
-+  it("keeps an invoked run whose parent the list leaves out", () => {
-+    const child = run("child", { parentRunId: "root", detail: "agent work" });
-+    expect(summary({ runs: [child] })).toEqual([["child", "running", null]]);
-+    expect(summary({ runs: [child], threads: [thread("root")] })).toEqual([
-+      ["root", "running", "thread-root"],
-+    ]);
-+    // An archived thread cannot stand for the parent.
-+    expect(
-+      summary({ runs: [child], threads: [thread("root", "atlas", { archivedAt: at(1) })] }),
-+    ).toEqual([["child", "running", null]]);
-+    expect(summary({ runs: [child], threads: [thread("root", "old")] })).toEqual([]);
-+  });
-+
-+  it("hides runs of archived projects and keeps those whose project is unknown", () => {
-+    const about = (runId: string, projectId: string) =>
-+      run(runId, {
-+        subject: {
-+          kind: "issue",
-+          key: "demo#1",
-+          address: { projectId, tracker: "github", key: "1", scope: "demo/demo" },
-+          title: "",
-+          url: null,
-+        },
-+      });
-+    expect(
-+      summary({
-+        runs: [
-+          about("archived-subject", "old"),
-+          about("elsewhere", "never-seen"),
-+          run("archived-thread"),
-+          run("unknown-thread"),
-+        ],
-+        threads: [thread("archived-thread", "old"), thread("unknown-thread", "never-seen")],
-+      }),
-+    ).toEqual([
-+      ["elsewhere", "waiting", null],
-+      ["unknown-thread", "waiting", "thread-unknown-thread"],
-+    ]);
-+  });
-+});
-diff --git a/apps/web/src/components/sidebar/workflowShelf.logic.ts b/apps/web/src/components/sidebar/workflowShelf.logic.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..88a699c7e6ac0aa189b28eeee478e74df713e72e
---- /dev/null
-+++ b/apps/web/src/components/sidebar/workflowShelf.logic.ts
-@@ -0,0 +1,409 @@
-+import {
-+  scopedProjectKey,
-+  scopedThreadKey,
-+  scopeProjectRef,
-+  scopeThreadRef,
-+} from "@t3tools/client-runtime/environment";
-+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-+import { resolveThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
-+import {
-+  allWorkflowRunNodes,
-+  groupWorkflowRuns,
-+  listedWorkflowRuns,
-+  type WorkflowRunNode,
-+  workflowReferenceIssue,
-+  workflowReferencePullRequest,
-+  workflowReferenceThreadId,
-+  workflowRunState,
-+} from "@t3tools/client-runtime/workflows";
-+import { type EnvironmentId, ThreadId, type WorkflowRunsSnapshot } from "@t3tools/contracts";
-+import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-+
-+const urgency = {
-+  input: 0,
-+  paused: 1,
-+  running: 2,
-+  waiting: 3,
-+  reconnecting: 4,
-+  connecting: 5,
-+  offline: 6,
-+  failed: 7,
-+  completed: 7,
-+  idle: 7,
-+};
-+export type WorkflowShelfState = keyof typeof urgency;
-+
-+/** The open phases in the order the shelf lists them. */
-+export const OPEN_WORKFLOW_PHASES = ["input", "paused", "running", "waiting"] as const;
-+type OpenPhase = (typeof OPEN_WORKFLOW_PHASES)[number];
-+type Phase = OpenPhase | "finished";
-+const phaseRank: Record<Phase, number> = {
-+  input: 0,
-+  paused: 1,
-+  running: 2,
-+  waiting: 3,
-+  finished: 4,
-+};
-+
-+type Project = Pick<SidebarProjectSnapshot, "displayName" | "memberProjectRefs" | "archived">;
-+export interface WorkflowShelfOwner {
-+  readonly id: EnvironmentId;
-+  readonly label: string;
-+  readonly snapshot?: WorkflowRunsSnapshot;
-+}
-+
-+interface Session {
-+  readonly key: string;
-+  readonly thread: EnvironmentThreadShell;
-+  readonly origin: NonNullable<EnvironmentThreadShell["workflowRun"]>;
-+  readonly state: WorkflowShelfState;
-+  /** Its run has ended, so what the thread still asks holds nothing up. */
-+  readonly ended: boolean;
-+}
-+
-+/** One root run: its own agent threads, those of the runs it invoked, or no thread at all. */
-+export interface WorkflowShelfTile {
-+  readonly key: string;
-+  readonly owner: EnvironmentId;
-+  readonly ownerLabel: string | null;
-+  readonly runId: string;
-+  readonly node: WorkflowRunNode | undefined;
-+  readonly workflow: string;
-+  readonly title: string;
-+  readonly project: Project | null;
-+  /** What the row says, which for a dropped connection differs from the run's phase. */
-+  readonly state: WorkflowShelfState;
-+  readonly phase: Phase;
-+  readonly updatedAt: string;
-+  /** The run's thread most in need. Null when none of its own threads is on this client. */
-+  readonly thread: EnvironmentThreadShell | null;
-+  readonly members: readonly string[];
-+}
-+
-+const runKey = (owner: string, runId: string) => JSON.stringify([owner, runId]);
-+
-+function runPhase(node: WorkflowRunNode): Phase {
-+  if (node.run.endedAt !== null) return "finished";
-+  const { tone } = workflowRunState(node);
-+  if (tone === "input") return "input";
-+  if (node.run.status === "paused") return "paused";
-+  // A run that waits for one it invoked is as busy as that one.
-+  return tone === "working" || node.children.some((child) => runPhase(child) === "running")
-+    ? "running"
-+    : "waiting";
-+}
-+
-+function lastUpdate(node: WorkflowRunNode): string {
-+  return node.children.reduce((at, child) => {
-+    const updated = lastUpdate(child);
-+    return updated > at ? updated : at;
-+  }, node.run.updatedAt);
-+}
-+
-+interface IndexedRoot {
-+  readonly key: string;
-+  readonly owner: WorkflowShelfOwner;
-+  readonly node: WorkflowRunNode;
-+  /** The run that invoked this one, when the list leaves that run out. */
-+  readonly missingParent: string | null;
-+  readonly projectKey: string | null;
-+  readonly subjectThread: string | null;
-+}
-+
-+/** Every listed run by its root. Depends on the snapshots alone, so thread changes can reuse it. */
-+export function indexWorkflowRuns(owners: readonly WorkflowShelfOwner[]) {
-+  const roots: IndexedRoot[] = [];
-+  const byRun = new Map<string, { root: IndexedRoot; node: WorkflowRunNode }>();
-+  for (const owner of owners) {
-+    if (!owner.snapshot) continue;
-+    const { runs } = listedWorkflowRuns(owner.snapshot.runs, false);
-+    const groups = groupWorkflowRuns([], runs, owner.snapshot.questions);
-+    // Parents come before the runs they invoked.
-+    for (const node of allWorkflowRunNodes(groups)) {
-+      const { run } = node;
-+      const parent =
-+        run.parentRunId === null ? undefined : byRun.get(runKey(owner.id, run.parentRunId));
-+      let root = parent?.root;
-+      if (!root) {
-+        const target =
-+          run.subject &&
-+          (workflowReferenceIssue(run.subject) ?? workflowReferencePullRequest(run.subject));
-+        const threadId = run.subject ? workflowReferenceThreadId(run.subject) : null;
-+        root = {
-+          key: runKey(owner.id, run.runId),
-+          owner,
-+          node,
-+          missingParent: run.parentRunId === null ? null : runKey(owner.id, run.parentRunId),
-+          projectKey: target ? scopedProjectKey(scopeProjectRef(owner.id, target.projectId)) : null,
-+          subjectThread: threadId
-+            ? scopedThreadKey(scopeThreadRef(owner.id, ThreadId.make(threadId)))
-+            : null,
-+        };
-+        roots.push(root);
-+      }
-+      byRun.set(runKey(owner.id, run.runId), { root, node });
-+    }
-+  }
-+  return { roots, byRun };
-+}
-+
-+/** What a thread needs of the user. Newer T3 releases add "action", which older ones do not know. */
-+const needsUser: ReadonlySet<string> = new Set(["approval", "input", "request", "action"]);
-+
-+function sessionState(
-+  thread: EnvironmentThreadShell,
-+  node: WorkflowRunNode | undefined,
-+): WorkflowShelfState {
-+  if (node && workflowRunState(node).tone === "input") return "input";
-+  const status = resolveThreadListStatus(thread);
-+  if (needsUser.has(status)) return "input";
-+  switch (status) {
-+    case "connecting":
-+    case "reconnecting":
-+    case "offline":
-+      return status;
-+  }
-+  // An agent can be waiting on its own work without needing anything from the user.
-+  const phase = node ? runPhase(node) : "finished";
-+  if (phase !== "finished") return phase;
-+  switch (status) {
-+    case "preparing":
-+    case "working":
-+    case "waiting":
-+      return "running";
-+    case "failed":
-+    case "limited":
-+      return "failed";
-+    case "ready":
-+      if (thread.latestRun?.status === "completed") return "completed";
-+      if (thread.latestRun?.status === "failed") return "failed";
-+  }
-+  return "idle";
-+}
-+
-+/** The phase a thread vouches for when its run is not in any list this client holds. */
-+function threadPhase(state: WorkflowShelfState): Phase {
-+  switch (state) {
-+    case "failed":
-+    case "completed":
-+    case "idle":
-+      return "finished";
-+    case "connecting":
-+    case "reconnecting":
-+    case "offline":
-+      return "waiting";
-+    default:
-+      return state;
-+  }
-+}
-+
-+interface Entry {
-+  readonly key: string;
-+  readonly root: IndexedRoot | undefined;
-+  readonly own: Session[];
-+  readonly members: Session[];
-+  /** Listed runs whose parent, this run, is itself not listed. */
-+  readonly orphans: IndexedRoot[];
-+  project: Project | null;
-+  hidden: boolean;
-+}
-+
-+export type StepLookup = { owner: EnvironmentId; runId: string; step: string; threadKey: string };
-+
-+/** The shelf's runs with their threads, and the sessions whose own outcome only run detail tells. */
-+export function collectWorkflowEntries({
-+  index,
-+  threads,
-+  groups,
-+  knownGroups,
-+  workflowBadges,
-+}: {
-+  index: ReturnType<typeof indexWorkflowRuns>;
-+  threads: readonly EnvironmentThreadShell[];
-+  /** The projects in view. */
-+  groups: readonly Project[];
-+  /** Every project this client knows, so one out of view is told from one it has never seen. */
-+  knownGroups: readonly Project[];
-+  workflowBadges: ReadonlyMap<string, unknown>;
-+}): { entries: Entry[]; lookups: StepLookup[] } {
-+  const projectsOf = (list: readonly Project[]) =>
-+    new Map(
-+      list.flatMap((g) => g.memberProjectRefs.map((ref) => [scopedProjectKey(ref), g] as const)),
-+    );
-+  const shown = projectsOf(groups.filter((g) => !g.archived));
-+  const known = projectsOf(knownGroups);
-+  const candidates = threads.filter(
-+    (t) =>
-+      t.workflowRun &&
-+      // Children can inherit a workflow origin. Linked delegates are roots on their own host.
-+      t.lineage.parentThreadId === null &&
-+      t.lineage.rootThreadId === t.id &&
-+      !t.delegatedFrom,
-+  );
-+  const withThreads = new Set<string>();
-+  const outOfView = new Set<string>();
-+  for (const t of candidates) {
-+    const projectKey = scopedProjectKey(scopeProjectRef(t.environmentId, t.projectId));
-+    const key = runKey(t.workflowRun!.environmentId, t.workflowRun!.runId);
-+    if (!shown.has(projectKey)) {
-+      if (known.has(projectKey)) outOfView.add(key);
-+    } else if (!t.archivedAt) withThreads.add(key);
-+  }
-+  const entries = new Map<string, Entry>();
-+  const entryOf = (key: string, root: IndexedRoot | undefined) => {
-+    const prior = entries.get(key);
-+    if (prior) return prior;
-+    const made: Entry = {
-+      key,
-+      root,
-+      own: [],
-+      members: [],
-+      orphans: [],
-+      project: null,
-+      hidden: false,
-+    };
-+    entries.set(key, made);
-+    return made;
-+  };
-+  const entryOfRoot = (root: IndexedRoot) =>
-+    root.missingParent !== null && withThreads.has(root.missingParent)
-+      ? entryOf(root.missingParent, undefined)
-+      : entryOf(root.key, root);
-+  const place = (entry: Entry, projectKey: string) => {
-+    const project = shown.get(projectKey);
-+    if (project) entry.project ??= project;
-+    else if (known.has(projectKey)) entry.hidden = true;
-+  };
-+
-+  for (const root of index.roots) {
-+    const entry = entryOfRoot(root);
-+    if (entry.root !== root) entry.orphans.push(root);
-+    else if (root.missingParent !== null && outOfView.has(root.missingParent)) entry.hidden = true;
-+  }
-+  const lookups: StepLookup[] = [];
-+  for (const thread of candidates) {
-+    const origin = thread.workflowRun!;
-+    const originKey = runKey(origin.environmentId, origin.runId);
-+    const projectKey = scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId));
-+    const listed = index.byRun.get(originKey);
-+    if (!listed && (thread.archivedAt || !shown.has(projectKey))) continue;
-+    const entry = listed ? entryOfRoot(listed.root) : entryOf(originKey, undefined);
-+    place(entry, projectKey);
-+    if (thread.archivedAt || (known.has(projectKey) && !shown.has(projectKey))) continue;
-+    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-+    const state = workflowBadges.has(key) ? "input" : sessionState(thread, listed?.node);
-+    const ended = listed !== undefined && listed.node.run.endedAt !== null;
-+    const session = { key, thread, origin, state, ended };
-+    entry.members.push(session);
-+    if (originKey !== entry.key) continue;
-+    entry.own.push(session);
-+    if (
-+      state === "idle" &&
-+      (thread.latestRun?.status === "cancelled" || thread.latestRun?.status === "interrupted")
-+    ) {
-+      lookups.push({
-+        owner: origin.environmentId,
-+        runId: origin.runId,
-+        step: origin.step,
-+        threadKey: key,
-+      });
-+    }
-+  }
-+  const subjects = new Set(
-+    index.roots.flatMap((root) => (root.subjectThread === null ? [] : [root.subjectThread])),
-+  );
-+  const subjectProjects = new Map<string, string>();
-+  if (subjects.size > 0) {
-+    for (const t of threads) {
-+      const key = scopedThreadKey(scopeThreadRef(t.environmentId, t.id));
-+      if (subjects.has(key)) {
-+        subjectProjects.set(key, scopedProjectKey(scopeProjectRef(t.environmentId, t.projectId)));
-+      }
-+    }
-+  }
-+  for (const entry of entries.values()) {
-+    const { root } = entry;
-+    if (!root || entry.project || entry.hidden) continue;
-+    const projectKey =
-+      root.projectKey ??
-+      (root.subjectThread === null ? undefined : subjectProjects.get(root.subjectThread));
-+    if (projectKey) place(entry, projectKey);
-+  }
-+  return {
-+    entries: [...entries.values()].filter((entry) => entry.project !== null || !entry.hidden),
-+    lookups,
-+  };
-+}
-+
-+export function workflowShelfTiles(
-+  entries: readonly Entry[],
-+  outcomes: ReadonlyMap<string, WorkflowShelfState>,
-+): WorkflowShelfTile[] {
-+  return entries.map(({ key, root, own, members, orphans, project }) => {
-+    const stateOf = (s: Session) => outcomes.get(s.key) ?? s.state;
-+    let lead = own[0];
-+    let first = own[0];
-+    let updatedAt = root ? lastUpdate(root.node) : "";
-+    for (const s of members) if (s.thread.updatedAt > updatedAt) updatedAt = s.thread.updatedAt;
-+    for (const s of own) {
-+      if (
-+        (urgency[stateOf(s)] - urgency[stateOf(lead!)] ||
-+          lead!.thread.updatedAt.localeCompare(s.thread.updatedAt) ||
-+          s.key.localeCompare(lead!.key)) < 0
-+      )
-+        lead = s;
-+      if (
-+        (s.thread.createdAt.localeCompare(first!.thread.createdAt) ||
-+          s.key.localeCompare(first!.key)) < 0
-+      )
-+        first = s;
-+    }
-+    let phase = root ? runPhase(root.node) : lead ? threadPhase(stateOf(lead)) : "finished";
-+    // The list can leave out an open run whose invoked run it still holds.
-+    for (const orphan of orphans) {
-+      const below = runPhase(orphan.node);
-+      const held = below === "paused" ? "input" : below;
-+      if (phaseRank[held] < phaseRank[phase]) phase = held;
-+    }
-+    if (phase !== "finished" && members.some((s) => !s.ended && s.state === "input"))
-+      phase = "input";
-+    const leadState = lead && stateOf(lead);
-+    const state =
-+      phase === "finished"
-+        ? (leadState ?? (root?.node.run.status === "completed" ? "completed" : "idle"))
-+        : phase !== "input" && leadState && threadPhase(leadState) !== "finished"
-+          ? leadState
-+          : phase;
-+    const run = root?.node.run;
-+    const workflow = run?.workflow ?? lead!.origin.workflow;
-+    // T3 names an agent's thread after its step unless the workflow gave it a title.
-+    const threadTitle =
-+      first && first.thread.title !== `${first.origin.workflow}: ${first.origin.step}`
-+        ? first.thread.title
-+        : "";
-+    return {
-+      key,
-+      owner: root?.owner.id ?? lead!.origin.environmentId,
-+      ownerLabel: root?.owner.label ?? null,
-+      runId: run?.runId ?? lead!.origin.runId,
-+      node: root?.node,
-+      workflow,
-+      title: run?.title?.trim() || threadTitle,
-+      project,
-+      state,
-+      phase,
-+      updatedAt,
-+      thread: lead?.thread ?? null,
-+      members: members.map((s) => s.key),
-+    };
-+  });
-+}
-+
-+export function orderWorkflowTiles(tiles: readonly WorkflowShelfTile[]): WorkflowShelfTile[] {
-+  return tiles.toSorted(
-+    (a, b) =>
-+      phaseRank[a.phase] - phaseRank[b.phase] ||
-+      b.updatedAt.localeCompare(a.updatedAt) ||
-+      a.key.localeCompare(b.key),
-+  );
 +}
 diff --git a/apps/web/src/components/ui/menu.tsx b/apps/web/src/components/ui/menu.tsx
 index 91fedfe6781ba7ed19cf1fe2a9d40a8a0e7621ae..8002dc2af8fa415a5226d8b5eabce55a5e943df1 100644
@@ -12734,7 +10575,7 @@ index 61cd55acbe4979f2b91423f4b359862d5f6b4587..3c7ccc23546ab7f6afbc0b7daa2d26cb
          {view.title}
        </h3>
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
-index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e268b1727e4 100644
+index eac5193f0f7fe1a370b43f56eda043decf930605..e3b92277b13c39ec8c208d2bcc0aff6fac694e5e 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.browser.test.tsx
 @@ -1,3 +1,4 @@
@@ -12904,7 +10745,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e26
      await using screen = await render(
        <WorkflowInbox
          environmentId={environmentId}
-@@ -228,30 +267,218 @@ describe("WorkflowInbox", () => {
+@@ -228,30 +267,280 @@ describe("WorkflowInbox", () => {
      );
      await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
  
@@ -12983,14 +10824,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e26
 +  await userEvent.keyboard("{Escape}");
 +  expect(returnToChat).toHaveBeenCalledTimes(3);
 +});
- 
--    await screen.getByRole("button", { name: /Intended/ }).click();
--    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
--    expect(state.commands).toEqual([
--      { runId: "a", name: "triage", choice: "Bug" },
--      { runId: "a", name: "triage", choice: "Bug" },
--      { runId: "b", name: "triage", choice: "Intended" },
--    ]);
++
 +it("opens a broken definition on its reporting environment even without a picked run", async () => {
 +  setup();
 +  await using _ = await desktop();
@@ -13024,7 +10858,14 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e26
 +  await screen.getByRole("button", { name: "Open the file" }).click();
 +  expect(open).toHaveBeenCalledWith(remote);
 +});
-+
+ 
+-    await screen.getByRole("button", { name: /Intended/ }).click();
+-    await expect.element(screen.getByText("Queue clear.")).toBeVisible();
+-    expect(state.commands).toEqual([
+-      { runId: "a", name: "triage", choice: "Bug" },
+-      { runId: "a", name: "triage", choice: "Bug" },
+-      { runId: "b", name: "triage", choice: "Intended" },
+-    ]);
 +it("leaves an empty filter, closes the linked item, then returns to chat on separate Escapes", async () => {
 +  setup();
 +  await using _ = await desktop();
@@ -13071,6 +10912,68 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e26
 +  await screen.rerender(inbox(false));
 +  await userEvent.keyboard("{Escape}");
 +  expect(returnToChat).toHaveBeenCalledOnce();
++});
++
++it("keeps what a step says in view while the steps scroll", async () => {
++  setup();
++  await using _ = await desktop();
++  state.snapshot = { workflows: [], runs: [run("newer", "Recent work")], questions: [] };
++  state.unlisted.long = { run: run("long", "Long run"), questions: [] };
++  const tall = "line\n".repeat(200);
++  state.steps.long = Array.from({ length: 60 }, (_step, index) => ({
++    name: `watch-${index}`,
++    kind: "step",
++    status: "completed",
++    attempts: 1,
++    detail: null,
++    threadId: null,
++    environmentId: null,
++    result: index === 59 ? tall : `Result ${index}`,
++    said: null,
++    startedAt: at(index),
++    endedAt: at(index + 1),
++  }));
++  const inbox = (selectedStep: string) => (
++    <WorkflowInbox
++      environmentId={environmentId}
++      scope="all"
++      selectedRunId="long"
++      selectedStep={selectedStep}
++      runOpen
++      onLeaveStepLink={vi.fn()}
++      onOpenRunDetail={vi.fn()}
++      onCloseRunDetail={vi.fn()}
++      onOpenRun={vi.fn()}
++      shownTab={null}
++      onOpenReference={vi.fn()}
++      onCloseLinked={vi.fn()}
++      onOpenThread={vi.fn()}
++      onOpenDefinitions={vi.fn()}
++    />
++  );
++  await using screen = await render(inbox("watch-0"));
++  const scroller = screen.getByRole("region", { name: "The run", exact: true }).element();
++  const said = () => document.querySelector("[data-step]")!;
++  await expect.poll(() => said()?.getAttribute("data-step")).toBe("watch-0");
++  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight * 2);
++  const inView = () => {
++    const view = scroller.getBoundingClientRect();
++    const box = said().parentElement!.getBoundingClientRect();
++    return box.top >= view.top && box.bottom <= view.bottom;
++  };
++  for (const share of [0.5, 1]) {
++    scroller.scrollTop = share * (scroller.scrollHeight - scroller.clientHeight);
++    await expect.poll(inView).toBe(true);
++  }
++
++  // Longer than the page, it scrolls by itself, so its end needs no trip past every step.
++  const top = scroller.scrollTop;
++  await userEvent.click(screen.getByRole("button", { name: /watch-59/ }));
++  await expect.poll(() => said().getAttribute("data-step")).toBe("watch-59");
++  expect(inView()).toBe(true);
++  expect(scroller.scrollTop).toBe(top);
++  const panel = said().parentElement!;
++  expect(panel.scrollHeight).toBeGreaterThan(panel.clientHeight);
 +});
 +
 +it("opens the exact linked step of an older run and lets the reader pick another", async () => {
@@ -13144,7 +11047,7 @@ index eac5193f0f7fe1a370b43f56eda043decf930605..58334261a295e795a1bf477aaccc1e26
 +  expect(selectedStep()).toBeUndefined();
  });
 diff --git a/apps/web/src/components/workflows/WorkflowInbox.tsx b/apps/web/src/components/workflows/WorkflowInbox.tsx
-index cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc..fdfe82e40f11767519bb7bbf76356acd194bced8 100644
+index cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc..a887d042bd649037cf1d12e8369864480a83559d 100644
 --- a/apps/web/src/components/workflows/WorkflowInbox.tsx
 +++ b/apps/web/src/components/workflows/WorkflowInbox.tsx
 @@ -1,11 +1,7 @@
@@ -14276,6 +12179,15 @@ index cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc..fdfe82e40f11767519bb7bbf76356acd
      </div>
    );
  }
+@@ -1961,7 +1671,7 @@ function RunLayer({
+         role="region"
+         tabIndex={-1}
+         aria-label={gt`The run`}
+-        className="@container/feed min-h-0 flex-1 overflow-y-auto outline-none"
++        className="@container-size/feed min-h-0 flex-1 overflow-y-auto outline-none"
+       >
+         {children}
+       </div>
 @@ -2166,13 +1876,15 @@ function ShortcutLegend({
  }: {
    readonly area: FocusArea;
@@ -15544,7 +13456,7 @@ index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46d
 +  expect(readFile).not.toHaveBeenCalled();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
-index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..4dc81eba346c050c5ff321b966600fee17472b31 100644
+index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..1c0fe51bbd5cd5ba2a007c03020bcd306da943a5 100644
 --- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 +++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 @@ -1,3 +1,4 @@
@@ -15645,10 +13557,12 @@ index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..4dc81eba346c050c5ff321b966600fee
    readonly embedded?: boolean;
    /** The host's own line above the title: its way back and actions, and what it adds. */
    readonly context?: ReactNode;
-@@ -263,7 +242,9 @@ export function WorkflowRunFeed({
+@@ -262,8 +241,10 @@ export function WorkflowRunFeed({
+   const clockMs = useRunNowMs(node.run.endedAt === null);
    // An ended run's last step can still read as running for a moment; it ran until the run ended.
    const nowMs = node.run.endedAt === null ? clockMs : Date.parse(node.run.endedAt);
-   const panel = useRef<HTMLElement | null>(null);
+-  const panel = useRef<HTMLElement | null>(null);
++  const panel = useRef<HTMLDivElement | null>(null);
 +  const linkedQuestion = useRef<HTMLDivElement | null>(null);
    const [picked, setPicked] = useState<string | null>(null);
 +  const [followLink, setFollowLink] = useState(true);
@@ -15834,20 +13748,113 @@ index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..4dc81eba346c050c5ff321b966600fee
                current={shown}
                onPick={pick}
                loose={loose}
-@@ -665,7 +687,11 @@ export function WorkflowRunFeed({
-                   })()}
-                 </div>
-               ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
+@@ -643,57 +665,70 @@ export function WorkflowRunFeed({
+               openedAtMs={openedAtMs}
+             />
+             <section
+-              ref={panel}
+               aria-label={gt`What happened`}
+-              className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
++              className="min-w-0 flex-1 border-t border-border pt-4 @2xl/feed:self-stretch @2xl/feed:border-t-0 @2xl/feed:border-s @2xl/feed:ps-6 @2xl/feed:pt-1"
+             >
+-              {shownBeat !== undefined ? (
+-                // Keyed by the step: a reason typed for one question must not follow to the next.
+-                <div key={shownBeat.name} data-step={shownBeat.name}>
+-                  {beatCard(shownBeat)}
+-                  {(() => {
+-                    // With one reference, the header already says it.
+-                    const touched =
+-                      references.length > 1
+-                        ? workflowStepReferences(references, shownBeat.name)
+-                        : [];
+-                    return touched.length === 0 ? null : (
+-                      <div className="mt-4 flex flex-wrap gap-1.5">
+-                        {touched.map((reference) => chip(reference, true))}
+-                      </div>
+-                    );
+-                  })()}
+-                </div>
+-              ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
 -                <WorkflowQuickStepsCard row={shownQuick} />
-+                <div
-+                  data-step={shownQuick.steps.length === 1 ? shownQuick.steps[0]?.name : undefined}
-+                >
-+                  <WorkflowQuickStepsCard row={shownQuick} />
-+                </div>
-               ) : asking ? null : focus === "pause" ? (
-                 pause(null, run.pauses, run.detail)
-               ) : focus === "end" ? (
-@@ -693,7 +719,7 @@ export function WorkflowRunFeed({
+-              ) : asking ? null : focus === "pause" ? (
+-                pause(null, run.pauses, run.detail)
+-              ) : focus === "end" ? (
+-                <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
+-                  <CardHead
+-                    mark={
+-                      run.status === "completed" ? (
+-                        <CheckIcon className="size-3.5 text-success-foreground" />
+-                      ) : null
++              {/* The section is as tall as the steps, for its rule, so its content sticks inside it. Its height
++                  leaves room for the offset and the padding below the steps. */}
++              <div
++                key={shown}
++                ref={panel}
++                className="@2xl/feed:sticky @2xl/feed:top-4 @2xl/feed:max-h-[calc(100cqh-3.5rem)] @2xl/feed:overflow-y-auto"
++              >
++                {shownBeat !== undefined ? (
++                  // Keyed by the step: a reason typed for one question must not follow to the next.
++                  <div key={shownBeat.name} data-step={shownBeat.name}>
++                    {beatCard(shownBeat)}
++                    {(() => {
++                      // With one reference, the header already says it.
++                      const touched =
++                        references.length > 1
++                          ? workflowStepReferences(references, shownBeat.name)
++                          : [];
++                      return touched.length === 0 ? null : (
++                        <div className="mt-4 flex flex-wrap gap-1.5">
++                          {touched.map((reference) => chip(reference, true))}
++                        </div>
++                      );
++                    })()}
++                  </div>
++                ) : shownQuick !== undefined && shownQuick.kind === "quick" ? (
++                  <div
++                    data-step={
++                      shownQuick.steps.length === 1 ? shownQuick.steps[0]?.name : undefined
+                     }
+-                    name={endWord}
+-                    sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
+-                  />
+-                  {run.status !== "completed" && run.detail ? (
+-                    <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
+-                  ) : null}
+-                  <ResultLines lines={resultLines} />
+-                </FeedCard>
+-              ) : (
+-                <p className="text-xs text-muted-foreground">
+-                  <T>Nothing yet.</T>
+-                </p>
+-              )}
++                  >
++                    <WorkflowQuickStepsCard row={shownQuick} />
++                  </div>
++                ) : asking ? null : focus === "pause" ? (
++                  pause(null, run.pauses, run.detail)
++                ) : focus === "end" ? (
++                  <FeedCard tone={run.status === "completed" ? "done" : "plain"}>
++                    <CardHead
++                      mark={
++                        run.status === "completed" ? (
++                          <CheckIcon className="size-3.5 text-success-foreground" />
++                        ) : null
++                      }
++                      name={endWord}
++                      sub={<RelativeLabel value={run.endedAt ?? run.updatedAt} />}
++                    />
++                    {run.status !== "completed" && run.detail ? (
++                      <p className="mt-3 text-sm break-words whitespace-pre-wrap">{run.detail}</p>
++                    ) : null}
++                    <ResultLines lines={resultLines} />
++                  </FeedCard>
++                ) : (
++                  <p className="text-xs text-muted-foreground">
++                    <T>Nothing yet.</T>
++                  </p>
++                )}
++              </div>
+             </section>
            </div>
          )}
        </article>
@@ -15856,7 +13863,7 @@ index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..4dc81eba346c050c5ff321b966600fee
    );
  }
  
-@@ -1914,181 +1940,3 @@ function WorkflowPauseCard({
+@@ -1914,181 +1949,3 @@ function WorkflowPauseCard({
      </FeedCard>
    );
  }
