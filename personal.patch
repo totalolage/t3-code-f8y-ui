@@ -15385,7 +15385,7 @@ index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd23
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b0a9cd8b7e88ef5513eaca3f333bf6c18ef1471
+index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46dddd9869b
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 @@ -0,0 +1,154 @@
@@ -15494,7 +15494,7 @@ index 0000000000000000000000000000000000000000..8b0a9cd8b7e88ef5513eaca3f333bf6c
 +  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
 +  const dialog = page.getByRole("dialog");
 +  await expect
-+    .element(dialog.getByRole("heading", { name: "Pull request opened", exact: true }))
++    .element(dialog.getByRole("heading", { name: "Pull request opened.", exact: true }))
 +    .toBeVisible();
 +  expect(dialog.element().querySelectorAll(".chat-markdown p").length).toBeGreaterThan(2);
 +});
@@ -17309,10 +17309,10 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +}
 diff --git a/apps/web/src/components/workflows/reportText.test.ts b/apps/web/src/components/workflows/reportText.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d0f172dd273078f35c2d1abd93444bfa9c18f8a5
+index 0000000000000000000000000000000000000000..66b38b25633dc25a5463f6976ab4e1ece1888a0b
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.test.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,72 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { reportBody, reportTitle } from "./reportText";
@@ -17326,12 +17326,12 @@ index 0000000000000000000000000000000000000000..d0f172dd273078f35c2d1abd93444bfa
 +    [
 +      "the longest opening clause that fits",
 +      wall,
-+      "Pull request opened: Opened PR #12 (not merged)",
++      "Pull request opened: Opened PR #12 (not merged).",
 +    ],
 +    [
 +      "a clause before a colon",
 +      `T-1: coverage impaired for the tracker (sub_1): state check failed: ${"command ".repeat(8)}`,
-+      "T-1: coverage impaired for the tracker (sub_1): state check failed",
++      "T-1: coverage impaired for the tracker (sub_1): state check failed:",
 +    ],
 +    ["whole words when there is no clause", "word ".repeat(40), `${"word ".repeat(16).trim()}…`],
 +    ["a single long word", "x".repeat(200), `${"x".repeat(80)}…`],
@@ -17347,7 +17347,24 @@ index 0000000000000000000000000000000000000000..d0f172dd273078f35c2d1abd93444bfa
 +    const paragraphs = body.split("\n\n");
 +    expect(paragraphs.length).toBeGreaterThan(1);
 +    expect(paragraphs[0]).toMatch(/^Failures were logged/);
-+    expect(`${reportTitle(wall)}. ${paragraphs.join(" ")}`).toBe(wall);
++    expect(`${reportTitle(wall)} ${paragraphs.join(" ")}`).toBe(wall);
++  });
++
++  // regression: the mark after the title was dropped, so a question read like a statement
++  it.each(["?", ".", "!", ":", ";"])("keeps a %s that ends the title", (mark) => {
++    const rest = "The release is waiting for your decision and stays paused until you respond";
++    const text = `Deploy to production${mark} ${rest}`;
++    expect(reportTitle(text)).toBe(`Deploy to production${mark}`);
++    expect(reportBody(text, reportTitle(text))).toBe(rest);
++  });
++
++  it("does not end the title inside formatting", () => {
++    const text = `Failed **in step one. Then ${"again ".repeat(20)}** and stopped.`;
++    expect(reportBody(text, reportTitle(text))).toBe(text);
++  });
++
++  it("keeps the indent of code that follows the title", () => {
++    expect(reportBody("Title\n\n    code", "Title")).toBe("    code");
 +  });
 +
 +  it("keeps the whole text below a heading that was cut mid-sentence", () => {
@@ -17370,10 +17387,10 @@ index 0000000000000000000000000000000000000000..d0f172dd273078f35c2d1abd93444bfa
 +});
 diff --git a/apps/web/src/components/workflows/reportText.ts b/apps/web/src/components/workflows/reportText.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..133b7c112e6095be77007f59c7962479afb277bb
+index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5c1157fa6
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,63 @@
 +const TITLE_MAX = 80;
 +const PARAGRAPH_MAX = 320;
 +const PARAGRAPH_MIN = 120;
@@ -17386,7 +17403,10 @@ index 0000000000000000000000000000000000000000..133b7c112e6095be77007f59c7962479
 +  const line = text.trimStart().split(/\r?\n/, 1)[0]!.trim();
 +  if (line.length <= TITLE_MAX) return line;
 +  let end = 0;
-+  for (const { index } of line.slice(0, TITLE_MAX + 2).matchAll(/[.:;!?](?=\s)/g)) end = index;
++  // The mark stays: "Deploy to production?" asks, and "Deploy to production." tells.
++  for (const { index } of line.slice(0, TITLE_MAX + 1).matchAll(/[.:;!?](?=\s)/g)) {
++    if (markdownClosed(line.slice(0, index))) end = index + 1;
++  }
 +  if (end > 0) return line.slice(0, end);
 +  const cut = line.slice(0, TITLE_MAX);
 +  return `${cut.slice(0, cut.lastIndexOf(" ") + 1 || TITLE_MAX).trimEnd()}…`;
@@ -17418,7 +17438,7 @@ index 0000000000000000000000000000000000000000..133b7c112e6095be77007f59c7962479
 +export function reportBody(text: string, title: string): string {
 +  const source = text.trimStart();
 +  const body = source.startsWith(title)
-+    ? source.slice(title.length).replace(/^[.:;!?]*\s+/, "")
++    ? source.slice(title.length).replace(/^(?:[ \t]*\r?\n)+|^[ \t]+/, "")
 +    : source;
 +  let fence = "";
 +  return body
