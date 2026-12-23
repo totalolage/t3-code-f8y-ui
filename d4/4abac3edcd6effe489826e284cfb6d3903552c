@@ -1,0 +1,29 @@
+personal.patch
+  s_6d7672048a4381::t_c9e528ef708a51 348,392,532,544-545,552-554,716,10033,10068,10083,15097,15109,15177-15178,15184,15187,15266-15295,17009,17012,17050,17106-17232,17235,17238,17257,17337,17339,17341-17342,19014,19017,19027-19028,19037-19038,19055-19058,19084-19090,19097,19103,19105-19109,19323,19326,19425-19440,25561,25578,25654,25662
+README.md
+  s_e9b95ff9bf7aaa::t_b1a96ee5b5c248 15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "d44abac3edcd6effe489826e284cfb6d3903552c",
+  "prompts": {},
+  "sessions": {
+    "s_6d7672048a4381": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4e93e44b-6b0e-433f-b55d-09eef86cb4c5",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    },
+    "s_e9b95ff9bf7aaa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2c8ce2f0-1237-4c68-b423-4389ed33a474",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
