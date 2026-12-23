@@ -15093,12 +15093,13 @@ index 0000000000000000000000000000000000000000..4a1e3f693217198d4826e610d08f11d2
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReportContent.tsx b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..88ed247bb3c08356f17e68004fd017cd7aff4993
+index 0000000000000000000000000000000000000000..2d701acb539cd4b5ead95b3daadbf1096b61361e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReportContent.tsx
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,81 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { T, useGT } from "gt-react";
++import * as Option from "effect/Option";
 +import { AsyncResult } from "effect/reactivity";
 +
 +import { projectEnvironment } from "../../state/projects";
@@ -15154,9 +15155,11 @@ index 0000000000000000000000000000000000000000..88ed247bb3c08356f17e68004fd017cd
 +      </p>
 +    );
 +  }
++  // A lost connection fails the query but keeps the text it already read.
++  const saved = Option.getOrNull(AsyncResult.value(result));
 +  // The path still tells the user where the report is when it cannot be read from here.
-+  if (!AsyncResult.isSuccess(result)) return <ReportText report={report} text={report.text} />;
-+  const { contents, truncated } = result.value;
++  if (saved === null) return <ReportText report={report} text={report.text} />;
++  const { contents, truncated } = saved;
 +  return (
 +    <>
 +      <ReportText report={report} text={contents} />
@@ -15177,16 +15180,18 @@ index 0000000000000000000000000000000000000000..88ed247bb3c08356f17e68004fd017cd
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..3013e2469eb327645e099d23c767d4d324e689bb
+index 0000000000000000000000000000000000000000..1cc924d4e123b16890401569f2d5193028e88ef6
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,124 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
++import { RegistryContext } from "@effect/atom-react";
 +import * as Cause from "effect/Cause";
-+import { AsyncResult, Atom } from "effect/reactivity";
++import * as Option from "effect/Option";
++import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
-+import { render } from "../../../test/render";
++import { act, render } from "../../../test/render";
 +import { projectEnvironment } from "../../state/projects";
 +import { useOpenWorkflowReport, WorkflowReportFallback } from "./useOpenWorkflowReport";
 +import { WorkflowReportText } from "./WorkflowReportContent";
@@ -15257,6 +15262,34 @@ index 0000000000000000000000000000000000000000..3013e2469eb327645e099d23c767d4d3
 +    environmentId,
 +    input: { cwd: "/srv/workflow-reports", relativePath: file },
 +  });
++});
++
++it("keeps a saved report on screen when its server disconnects", async () => {
++  const loaded = AsyncResult.success<unknown, string>({
++    relativePath: file,
++    contents: "Client call\n\nAgenda for the afternoon",
++    byteLength: 37,
++    truncated: false,
++  });
++  const read = Atom.make<AsyncResult.AsyncResult<unknown, string>>(loaded);
++  const registry = AtomRegistry.make();
++  using _readFile = vi
++    .spyOn(projectEnvironment, "readFile")
++    .mockReturnValue(read as unknown as ReadFile);
++  await using screen = await render(
++    <RegistryContext.Provider value={registry}>
++      <WorkflowReportText report={report(stub)} />
++    </RegistryContext.Provider>,
++  );
++  await expect.element(screen.getByText("Agenda for the afternoon")).toBeVisible();
++  await act(() =>
++    registry.set(
++      read,
++      AsyncResult.failure(Cause.fail("offline"), { previousSuccess: Option.some(loaded) }),
++    ),
++  );
++  await expect.element(screen.getByText("Agenda for the afternoon")).toBeVisible();
++  expect(screen.container.textContent).not.toContain("Full report on the workflow host");
 +});
 +
 +it("says where a saved report is when its file cannot be read", async () => {
@@ -25439,10 +25472,10 @@ index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..f69c1d0d2e9dc5eae5fa709ab2f09c3b
  - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.
 diff --git a/scripts/scenarios/workflow-questions.e2e.ts b/scripts/scenarios/workflow-questions.e2e.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b85546a51b0fd96ec5378cad7a320af74873c94
+index 0000000000000000000000000000000000000000..fe85e455fe36ba92344b61501b1080f35f4a605c
 --- /dev/null
 +++ b/scripts/scenarios/workflow-questions.e2e.ts
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,206 @@
 +/// <reference lib="dom" />
 +import { CommandId, ThreadId } from "@t3tools/contracts";
 +import { expect } from "e2e";
@@ -25470,7 +25503,7 @@ index 0000000000000000000000000000000000000000..5b85546a51b0fd96ec5378cad7a320af
 +}));`;
 +
 +test(
-+  "Workflow questions reach a settled chat and the standalone inbox",
++  "Workflow questions reach the inbox and leave a settled chat where it is",
 +  WEB,
 +  async ({ t3, app, browser, screen }) => {
 +    const project = await t3.project("demo");
@@ -25584,22 +25617,17 @@ index 0000000000000000000000000000000000000000..5b85546a51b0fd96ec5378cad7a320af
 +    await screen.getByRole("heading", "Elsewhere", { exact: true }).waitFor();
 +    const row = browser.locator(`li[data-thread-item$=":${linked.threadId}"]`);
 +    await row.waitFor({ state: "hidden" });
-+    const clean = screen.getByRole("button", /^Workflows$/);
++    const clean = screen.getByRole("button", /^Workflows$/).first();
 +    await clean.waitFor();
 +    const chatRun = await start(linked.threadId);
-+    await row.waitFor();
-+    await browser.evaluate(async () => {
-+      const rows = document.querySelectorAll("li[data-thread-item]");
-+      await Promise.allSettled(
-+        Array.from(rows).flatMap((row) => row.getAnimations().map((motion) => motion.finished)),
-+      );
-+      return null;
-+    });
-+    await app.screenshot("workflow-chat-arrival");
++    const ask = screen.getByRole("button", /^Publish the example\?/);
++    await ask.waitFor();
++    await row.waitFor({ state: "hidden" });
++    await app.screenshot("workflow-question-arrival");
 +    // The question must survive a new client and a transport interruption before opening chat.
 +    await browser.reload();
-+    await row.waitFor();
-+    const pending = screen.getByRole("button", /^Workflows.*Needs you\s*1$/);
++    await ask.waitFor();
++    const pending = screen.getByRole("button", /^Workflows.*Needs you\s*1$/).first();
 +    await pending.waitFor();
 +    await browser.evaluate(() => {
 +      document.dispatchEvent(new Event("scenario-offline"));
@@ -25611,8 +25639,9 @@ index 0000000000000000000000000000000000000000..5b85546a51b0fd96ec5378cad7a320af
 +      return null;
 +    });
 +    await pending.waitFor();
-+    await row.waitFor();
-+    await row.getByRole("button", /^Ready for review/).press("Enter");
++    await ask.waitFor();
++    await row.waitFor({ state: "hidden" });
++    await t3.open(linked);
 +    const approval = screen.getByRole("heading", "Publish the example?");
 +    await approval.waitFor();
 +    await app.screenshot("workflow-chat-question");
@@ -25630,7 +25659,8 @@ index 0000000000000000000000000000000000000000..5b85546a51b0fd96ec5378cad7a320af
 +    await sent.waitFor({ state: "hidden" });
 +    const workspace = await browser.evaluate(() => window.location.href);
 +    const queueRun = await start("");
-+    await screen.getByRole("button", /^Change the example\?/).tap();
++    // The inbox drops pointer presses on a row that only just arrived, so use the keyboard.
++    await screen.getByRole("button", /^Change the example\?/).press("Enter");
 +    const route = screen.getByRole("heading", "Change the example?");
 +    await route.waitFor();
 +    expect(await browser.evaluate(() => window.location.href)).toBe(workspace);
