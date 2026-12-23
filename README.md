@@ -47,6 +47,14 @@ Copy [subscription-control.ts](optional/subscription-control.ts) into the local 
 
 Treat the hook path as a write credential. It is stored in this origin’s local storage and lets its holder submit subscription changes. Keep the server private. Each action checks the target and revision. The control token stays on the server. Cancellation is permanent. If the result is uncertain, check the refreshed state before trying again. Disable controls in settings to forget the path. To revoke access at the daemon, set `localApiControl=off` and restart it.
 
+## Links to a pull request in a thread
+
+`t3code://threads/<environmentId>/<threadId>?pullRequest=<encoded URL>&panel=full` opens the thread with that pull request in its right panel, full size. Leave out `panel=full` for the normal size. The URL's own path picks the tab, so `https://github.com/o/r/pull/12/files` opens Code. The link works even when pull request links are set to open in the browser. The parameters leave the address once handled, so a reload or Back does not open the panel again.
+
+A link opens the panel only when a project in that environment has its remote on the pull request's host. Any other URL opens only the thread and leaves an open panel as it was. While the server has yet to report a project's remote, the link waits up to ten seconds for it. A folder with no remote of its own never counts as a match, even if it holds repositories on that host.
+
+A pull request that fails to load still opens the panel, with the usual error, Retry and a link to its host. Close the panel to return to the thread.
+
 ## Extend an existing frontend
 
 See [Layers](LAYERS.md) to start a new implementation, edit it and publish just your changes. [Parent updates](PARENTS.md) explains automatic validation and repair. [Private subscriptions](PRIVATE.md) covers work repositories.

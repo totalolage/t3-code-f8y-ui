@@ -7298,6 +7298,118 @@ index e2a8c2a21d7c4c09b4bdb792330c79d771df6b36..d6570cdd78c62a0bbc2e2d02d20e477a
        aria-label={gt`Selection actions`}
        data-file-selection-toolbar=""
        className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+diff --git a/apps/web/src/components/promptLinks/ThreadLinkPullRequest.tsx b/apps/web/src/components/promptLinks/ThreadLinkPullRequest.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea08617feef5fb8a8cbfd3591e05ba0dbbf9b072
+--- /dev/null
++++ b/apps/web/src/components/promptLinks/ThreadLinkPullRequest.tsx
+@@ -0,0 +1,59 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
++import { useEffect, useState } from "react";
++
++import { openThreadLinkPullRequest } from "../../lib/openPullRequestLink";
++import { useProjects } from "../../state/entities";
++import { serverEnvironment } from "../../state/server";
++import { environmentShell } from "../../state/shell";
++import { isThreadRoutePathname } from "../../threadRoutes";
++import { readThreadLinkPullRequest } from "./threadLinkPullRequest.logic";
++import { useRawLocationSearch } from "./useRawLocationSearch";
++
++/** How long a link waits for remotes the server has yet to read, before only its thread opens. */
++const REMOTES_TIMEOUT_MS = 10_000;
++
++export function ThreadLinkPullRequest({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
++  const navigate = useNavigate();
++  const router = useRouter();
++  const search = useRawLocationSearch();
++  const location = useLocation({
++    select: (current) => ({ key: current.state.__TSR_key, pathname: current.pathname }),
++    structuralSharing: true,
++  });
++  const { environmentId } = threadRef;
++  // Matching the URL to a project before both arrive would drop a link opened at launch.
++  const shellStatus = useAtomValue(environmentShell.statusAtom(environmentId));
++  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
++  const projects = useProjects();
++  const [expiredKey, setExpiredKey] = useState<string>();
++  const ready =
++    shellStatus === "live" &&
++    serverConfig !== null &&
++    // A pending navigation shows the next location while the params still name this thread.
++    isThreadRoutePathname(location.pathname, threadRef) &&
++    readThreadLinkPullRequest(search) !== null &&
++    // ThreadLinkPrompt goes first: two replacements of one location would undo each other.
++    !new URLSearchParams(search).has("prompt");
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds the wait for remotes, which a folder without one never ends
++  useEffect(() => {
++    if (!ready) return;
++    const timer = window.setTimeout(() => setExpiredKey(location.key), REMOTES_TIMEOUT_MS);
++    return () => window.clearTimeout(timer);
++  }, [location.key, ready]);
++
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens a ?pullRequest link in the panel once and strips it from the URL via the router
++  useEffect(() => {
++    // Once history has moved on, replacing its entry would undo the newer navigation.
++    if (!ready || router.history.location.state.__TSR_key !== location.key) return;
++    const link = readThreadLinkPullRequest(search);
++    if (link === null) return;
++    const result = openThreadLinkPullRequest(threadRef, link, projects);
++    if (result === "pending" && expiredKey !== location.key) return;
++    void navigate({ href: `${location.pathname}${link.rest}`, replace: true });
++  }, [expiredKey, location, navigate, projects, ready, router, search, threadRef]);
++
++  return null;
++}
+diff --git a/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.test.ts b/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5c9c8559300a18ea610eb330d59f4f06f4c00f9
+--- /dev/null
++++ b/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.test.ts
+@@ -0,0 +1,21 @@
++import { expect, it } from "vite-plus/test";
++
++import { readThreadLinkPullRequest } from "./threadLinkPullRequest.logic";
++
++const url = "https://github.com/octo/demo/pull/12/files?w=1#diff-abc";
++const encoded = encodeURIComponent(url);
++
++it("reads the pull request and leaves the link's other parameters", () => {
++  expect(readThreadLinkPullRequest(`?pullRequest=${encoded}&panel=full`)).toEqual({
++    url,
++    maximized: true,
++    rest: "",
++  });
++  expect(
++    readThreadLinkPullRequest(`?prompt=Look%20here&pullRequest=${encoded}&panel=wide&other=1`),
++  ).toEqual({ url, maximized: false, rest: "?prompt=Look+here&other=1" });
++});
++
++it("ignores a link that names no pull request", () => {
++  expect(readThreadLinkPullRequest("?prompt=Hi&panel=full")).toBeNull();
++});
+diff --git a/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.ts b/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e1a548c1b57cb8e6da2cd43e1bb65eafbb44f628
+--- /dev/null
++++ b/apps/web/src/components/promptLinks/threadLinkPullRequest.logic.ts
+@@ -0,0 +1,14 @@
++/**
++ * Reads `?pullRequest=<url>&panel=full` off a thread link. The URL is unchecked text from outside
++ * the app; `rest` is the search without these parameters.
++ */
++export function readThreadLinkPullRequest(search: string) {
++  const params = new URLSearchParams(search);
++  const url = params.get("pullRequest");
++  if (url === null) return null;
++  const maximized = params.get("panel") === "full";
++  params.delete("pullRequest");
++  params.delete("panel");
++  const rest = params.toString();
++  return { url, maximized, rest: rest ? `?${rest}` : "" };
++}
 diff --git a/apps/web/src/components/settings/LabsSettingsPanel.tsx b/apps/web/src/components/settings/LabsSettingsPanel.tsx
 index c2db4b4e94f6a5fc8c964dbf485b425df3019a99..62daaa9677f6b8ca6ce9645982abd905a42eb76f 100644
 --- a/apps/web/src/components/settings/LabsSettingsPanel.tsx
@@ -21762,6 +21874,150 @@ index a186393fcb0f24a2d04ee47221bed8ce8bee2161..081bc5b8cc02a355cc65d6da60ac8bf9
      --guest-foreground: var(--color-fuchsia-300);
      --success-foreground: var(--color-emerald-400);
      --warning-foreground: var(--color-amber-400);
+diff --git a/apps/web/src/lib/openPullRequestLink.browser.test.tsx b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
+index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..a8867ae6b4d8c8c107ddbfa5ee52cdd7ad2b7cda 100644
+--- a/apps/web/src/lib/openPullRequestLink.browser.test.tsx
++++ b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
+@@ -40,7 +40,8 @@ import { __setClientSettingsForTests } from "../hooks/useSettings";
+ import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+ import { useRightPanelStore } from "../rightPanelStore";
+ import { useDiffPanelStore } from "../diffPanelStore";
+-import { useOpenChangeRequestLink } from "./openPullRequestLink";
++import { readProjects } from "../state/entities";
++import { openThreadLinkPullRequest, useOpenChangeRequestLink } from "./openPullRequestLink";
+ 
+ const environmentId = EnvironmentId.make("local");
+ const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
+@@ -137,3 +138,45 @@ it("opens a thread's pull request beside it when its project is a folder with no
+   });
+   expect(state.openLink).not.toHaveBeenCalled();
+ });
++
++const openLink = (url: string, maximized = true) =>
++  openThreadLinkPullRequest(threadRef, { url, maximized }, readProjects());
++
++it("points an open pull request at the thread link's tab, whatever the browser setting", () => {
++  setup();
++  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, pullRequestLinksOpenInApp: false });
++  const panel = () => useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)];
++  const url = `${pullRequestUrl}/files`;
++  expect(openLink(pullRequestUrl)).toBe("opened");
++  expect(panel()).toMatchObject({ isOpen: true, maximized: true });
++  useRightPanelStore.getState().open(threadRef, "files");
++
++  expect(openLink(url, false)).toBe("opened");
++  expect(panel()?.surfaces).toHaveLength(2);
++  expect(panel()?.surfaces[0]).toMatchObject({ kind: "pull-request", number: 86, revealUrl: url });
++  expect(panel()?.activeSurfaceId).toBe(panel()?.surfaces[0]?.id);
++  expect(panel()?.maximized).toBeUndefined();
++});
++
++it("holds a thread link while its project's remote is unknown", () => {
++  setup();
++  state.projects = [{ ...project, repositoryIdentity: null }];
++  expect(openLink(pullRequestUrl)).toBe("pending");
++  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
++  state.projects = [project];
++  expect(openLink(pullRequestUrl)).toBe("opened");
++});
++
++it.each([
++  ["text", "nonsense"],
++  ["a script", "javascript:alert(1)"],
++  ["another page of the repository", "https://github.com/Effect-TS/effect/issues/86"],
++  ["a host no project uses", "https://nohost.invalid/effect-ts/effect/pull/86/files"],
++])("leaves the open panel alone when a thread link names %s", (_name, url) => {
++  setup();
++  useRightPanelStore.getState().open(threadRef, "files");
++  const before = useRightPanelStore.getState().byThreadKey;
++  expect(openLink(url)).toBe("unmatched");
++  expect(useRightPanelStore.getState().byThreadKey).toBe(before);
++  expect(state.openLink).not.toHaveBeenCalled();
++});
+diff --git a/apps/web/src/lib/openPullRequestLink.ts b/apps/web/src/lib/openPullRequestLink.ts
+index 6f05767f01eb48ee731154e1bf57b2022ac8060d..ec205babed3bbd8f1f59dc928b1019d45c61efbf 100644
+--- a/apps/web/src/lib/openPullRequestLink.ts
++++ b/apps/web/src/lib/openPullRequestLink.ts
+@@ -72,6 +72,59 @@ export function pullRequestLinkPanelTarget(input: {
+   });
+ }
+ 
++type PullRequestLinkPanelTarget = NonNullable<ReturnType<typeof pullRequestLinkPanelTarget>>;
++
++function openPullRequestInPanel(
++  panelRef: ScopedThreadRef,
++  url: string,
++  { project, repository, number, host }: PullRequestLinkPanelTarget,
++) {
++  useRightPanelStore.getState().openPullRequest(panelRef, {
++    // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
++    ...(panelRef.environmentId === project.environmentId
++      ? {}
++      : { environmentId: project.environmentId }),
++    projectId: project.id,
++    ...(host === undefined ? {} : { host }),
++    repository,
++    url,
++    ...(parsePullRequestAnchor(url) === null ? {} : { revealUrl: url }),
++    number,
++  });
++}
++
++/**
++ * Opens a thread link's pull request in the panel, even when links go to the browser. The URL comes
++ * from outside, so it needs a project whose remote is on its host. "pending": some remote is null,
++ * which the server also reports until it has read them.
++ */
++export function openThreadLinkPullRequest(
++  threadRef: ScopedThreadRef,
++  { url, maximized }: { readonly url: string; readonly maximized: boolean },
++  projects: ReturnType<typeof readProjects>,
++): "opened" | "pending" | "unmatched" {
++  const { environmentId } = threadRef;
++  const target = pullRequestLinkPanelTarget({
++    url,
++    environmentId,
++    projectId: readThreadShell(threadRef)?.projectId,
++    primaryEnvironmentId: null,
++    lendHostProject: true,
++  });
++  if (!target?.project.repositoryIdentity) {
++    return sourceControlClients.parseChangeRequestUrl(url) !== null &&
++      projects.some(
++        (project) => project.environmentId === environmentId && !project.repositoryIdentity,
++      )
++      ? "pending"
++      : "unmatched";
++  }
++  const panelRef = rightPanelHostRef(threadRef);
++  openPullRequestInPanel(panelRef, url, target);
++  useRightPanelStore.getState().setMaximized(panelRef, maximized);
++  return "opened";
++}
++
+ function shouldOpenPullRequestExternally(
+   event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey"> &
+     Partial<Pick<MouseEvent<HTMLElement>, "button" | "shiftKey" | "altKey">>,
+@@ -131,18 +184,7 @@ export function useOpenChangeRequestLink(
+         selectedEnvironmentId: project.environmentId,
+       };
+       if (resolvedPanelRef) {
+-        useRightPanelStore.getState().openPullRequest(resolvedPanelRef, {
+-          // The standalone PR panel has a synthetic ref; each tab keeps its real environment.
+-          ...(resolvedPanelRef.environmentId === project.environmentId
+-            ? {}
+-            : { environmentId: project.environmentId }),
+-          projectId: project.id,
+-          ...(host === undefined ? {} : { host }),
+-          repository,
+-          url: targetUrl,
+-          ...(revealUrl === undefined ? {} : { revealUrl }),
+-          number,
+-        });
++        openPullRequestInPanel(resolvedPanelRef, targetUrl, target);
+         // The pull request list keeps its selection in the URL; the Issues page's panel does not.
+         if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
+           void navigate({
 diff --git a/apps/web/src/nativeGlass.css b/apps/web/src/nativeGlass.css
 new file mode 100644
 index 0000000000000000000000000000000000000000..7f317fe4675da8a33f419462031f9d33140924ed
@@ -22062,6 +22318,30 @@ index 4f56280e339f3c7d855aaf4e74c31f6cee95c619..a585b90f8173bf3e7dde0965bbfb81bc
              };
            }),
          ),
+diff --git a/apps/web/src/routes/_chat.tsx b/apps/web/src/routes/_chat.tsx
+index c65ed390288f818bb15f970e553ea6828189e5c0..a6061dd4996ac9fa82fef2137d9d69bb3c027f53 100644
+--- a/apps/web/src/routes/_chat.tsx
++++ b/apps/web/src/routes/_chat.tsx
+@@ -7,6 +7,7 @@ import { SidebarInset } from "../components/ui/sidebar";
+ import { resolveThreadRouteTarget } from "../threadRoutes";
+ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
+ import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
++import { ThreadLinkPullRequest } from "../components/promptLinks/ThreadLinkPullRequest";
+ import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+ 
+ function ChatRouteLayout() {
+@@ -15,7 +16,10 @@ function ChatRouteLayout() {
+   return (
+     <>
+       {shownTarget?.kind === "server" && !modalOpen ? (
+-        <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
++        <>
++          <ThreadLinkPrompt threadRef={shownTarget.threadRef} />
++          <ThreadLinkPullRequest threadRef={shownTarget.threadRef} />
++        </>
+       ) : null}
+       {shownTarget ? (
+         <ThreadRouteView target={shownTarget} background={modalOpen} />
 diff --git a/apps/web/src/routes/_chat.workflows.tsx b/apps/web/src/routes/_chat.workflows.tsx
 index a7b0d9e7a5d068ae31b3c6b2142c1d6a8052f94c..18571483f158b755fbdfc09c24feccdaa05be279 100644
 --- a/apps/web/src/routes/_chat.workflows.tsx
@@ -23896,6 +24176,405 @@ index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..a4acc76f68d18fea561dd30a13feff76
  
  - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
  - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.
+diff --git a/scripts/scenarios/newer-navigation-replaces-thread-link.e2e.ts b/scripts/scenarios/newer-navigation-replaces-thread-link.e2e.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd537b7fbf6104381c7211f962551c180624be76
+--- /dev/null
++++ b/scripts/scenarios/newer-navigation-replaces-thread-link.e2e.ts
+@@ -0,0 +1,57 @@
++/// <reference lib="dom" />
++import { expect } from "e2e";
++
++import { test, WEB } from "./t3.ts";
++import { pullRequestUrl, threadLinks } from "./thread-link-fixture.ts";
++
++test(
++  "A thread link never overrides a newer link or thread",
++  WEB,
++  async ({ t3, app, browser, screen }) => {
++    const links = await threadLinks({ t3, app, browser, screen });
++    const link = (number: number) => links.link(`${pullRequestUrl(number)}/files`);
++    // Holds the environment's threads and projects back until the test releases them.
++    await browser.addInitScript(() => {
++      const send = WebSocket.prototype.send;
++      const held: Array<() => void> = [];
++      let holding = true;
++      window.addEventListener("scenario-release", () => {
++        holding = false;
++        for (const release of held.splice(0)) release();
++      });
++      WebSocket.prototype.send = function (data) {
++        if (holding && typeof data === "string" && data.includes("orchestration.subscribeShell")) {
++          held.push(() => send.call(this, data));
++          return;
++        }
++        return send.call(this, data);
++      };
++    });
++    const release = () =>
++      browser.evaluate(() => {
++        window.dispatchEvent(new Event("scenario-release"));
++        return null;
++      });
++
++    // The user moves on while the link waits for the environment.
++    await t3.open(link(42));
++    await links.follow(links.otherPath);
++    await release();
++    await screen.getByText("Something else").first().waitFor();
++    expect(await links.address()).toBe(links.otherPath);
++    expect(await links.panelTab("#42").isVisible()).toBe(false);
++
++    // Two links at once: the last one stays.
++    await links.follow(link(42), link(43));
++    await links.panelTab("#43").waitFor();
++    await screen.getByText("notes.txt", { exact: true }).waitFor();
++    await expect.poll(links.address).toBe(links.path);
++    expect(await links.panelTab("#43").getAttribute("aria-pressed")).toBe("true");
++    await links.closePanel();
++
++    // A link and then another thread, before the link is handled.
++    await links.follow(link(42), links.otherPath);
++    await screen.getByText("Something else").first().waitFor();
++    expect(await links.address()).toBe(links.otherPath);
++  },
++);
+diff --git a/scripts/scenarios/thread-link-fixture.ts b/scripts/scenarios/thread-link-fixture.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..aba6ce10aaec3a6c66ed9068cea71e60b6789913
+--- /dev/null
++++ b/scripts/scenarios/thread-link-fixture.ts
+@@ -0,0 +1,212 @@
++/// <reference lib="dom" />
++import type {
++  PullRequestActivity,
++  PullRequestDetail,
++  PullRequestDiffResult,
++} from "@t3tools/contracts";
++import { expect } from "e2e";
++
++import { run } from "./shell.ts";
++import { environmentId, runPromise, type test } from "./t3.ts";
++
++const REPOSITORY = "https://github.com/scenario/demo";
++export const pullRequestUrl = (number: number) => `${REPOSITORY}/pull/${number}`;
++/** The host refuses to read this one. */
++export const DENIED = 44;
++
++const PATCH = [
++  "diff --git a/notes.txt b/notes.txt",
++  "--- a/notes.txt",
++  "+++ b/notes.txt",
++  "@@ -1,2 +1,2 @@",
++  "-First note",
++  "+Edited first note",
++  " Second note",
++  "",
++].join("\n");
++
++type Fixtures = Parameters<Parameters<typeof test>[2]>[0];
++
++/** Two threads of a project on github.com, whose pull requests the browser answers itself. */
++export async function threadLinks({
++  t3,
++  app,
++  browser,
++  screen,
++}: Pick<Fixtures, "t3" | "app" | "browser" | "screen">) {
++  const project = await t3.project("demo", { "notes.txt": "First note\nSecond note\n" });
++  await runPromise(run("git", ["remote", "add", "origin", `${REPOSITORY}.git`], { cwd: project }));
++  const thread = await t3.thread({ project, title: "Notes", messages: ["Revise the notes"] });
++  const other = await t3.thread({ project, title: "Other", messages: ["Something else"] });
++  const environment = await runPromise(environmentId(app.baseUrl ?? ""));
++  await browser.addInitScript(
++    ({ repository, patch, denied }) => {
++      // These links name the panel, so the preference for the browser must not apply.
++      localStorage.setItem(
++        "t3code:client-settings:v1",
++        JSON.stringify({ pullRequestLinksOpenInApp: false }),
++      );
++      const error = {
++        _tag: "PullRequestOperationError",
++        operation: "detail",
++        detail: "Reading this repository was denied.",
++      };
++      const fetch = window.fetch.bind(window);
++      window.fetch = async (input, init) => {
++        const target = new URL(input instanceof Request ? input.url : input, location.origin);
++        if (target.pathname !== "/api/pull-requests/diff") return fetch(input, init);
++        const body = input instanceof Request ? await input.clone().text() : String(init?.body);
++        if (`${target.search} ${body}`.match(new RegExp(`number\\W+${denied}\\b`))) {
++          return Response.json(error, { status: 503 });
++        }
++        return Response.json({
++          patch,
++          nextCursor: null,
++          truncated: false,
++        } satisfies PullRequestDiffResult);
++      };
++      const send = WebSocket.prototype.send;
++      WebSocket.prototype.send = function (data) {
++        const request: {
++          _tag: string;
++          tag: string;
++          id: string;
++          payload?: { projectId: PullRequestDetail["projectId"]; number?: number };
++        } | null = typeof data === "string" ? JSON.parse(data) : null;
++        if (request?._tag !== "Request" || request.payload?.number === undefined) {
++          return send.call(this, data);
++        }
++        const exit = (value: unknown) =>
++          queueMicrotask(() =>
++            this.dispatchEvent(
++              new MessageEvent("message", {
++                data: JSON.stringify({ _tag: "Exit", requestId: request.id, exit: value }),
++              }),
++            ),
++          );
++        const reply = (value: PullRequestDetail | PullRequestActivity | null) =>
++          exit({ _tag: "Success", value });
++        if (request.payload.number === denied) {
++          return exit({ _tag: "Failure", cause: [{ _tag: "Fail", error }] });
++        }
++        switch (request.tag) {
++          case "pullRequests.detail":
++            return reply({
++              provider: "github" as PullRequestDetail["provider"],
++              projectId: request.payload.projectId,
++              projectTitle: "demo",
++              workspaceRoot: "/demo",
++              repository: "scenario/demo",
++              number: request.payload.number,
++              title: `Change ${request.payload.number}`,
++              body: `Summary of change ${request.payload.number}.`,
++              url: `${repository}/pull/${request.payload.number}`,
++              author: null,
++              state: "open",
++              isDraft: false,
++              mergeability: "unknown",
++              additions: 1,
++              deletions: 1,
++              changedFiles: 1,
++              headBranch: "review",
++              baseBranch: "main",
++              createdAt: "2026-09-01T00:00:00Z",
++              updatedAt: "2026-09-01T00:00:00Z",
++              mergedAt: null,
++              closedAt: null,
++              reviewers: [],
++              labels: [],
++              checks: [],
++              mergeCapabilities: { merge: false, squash: false, rebase: false },
++              capabilities: {
++                diff: true,
++                comment: false,
++                search: true,
++                actions: [],
++                mergeMethods: [],
++                review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
++                reviewers: { request: false, listCandidates: false },
++                edit: { changeRequest: false, comment: false },
++              },
++              viewerPermissions: {
++                actions: [],
++                comment: false,
++                resolve: false,
++                verdicts: [],
++                requestReviewers: false,
++              },
++            });
++          case "pullRequests.activity":
++            return reply({
++              comments: [],
++              commentCount: 0,
++              commentsTruncated: false,
++              reviewThreads: [],
++              commits: [],
++            });
++          case "pullRequests.checks":
++            return reply(null);
++          default:
++            return send.call(this, data);
++        }
++      };
++    },
++    { repository: REPOSITORY, patch: PATCH, denied: DENIED },
++  );
++
++  const path = `/${environment}/${thread.threadId}`;
++  const address = () => browser.evaluate(() => location.pathname + location.search);
++  const tab = (name: string) =>
++    screen
++      .getByRole("navigation", "Pull request tabs", { exact: true })
++      .getByRole("button", name, { exact: true });
++  return {
++    path,
++    otherPath: `/${environment}/${other.threadId}`,
++    link: (pullRequest: string, more: Record<string, string> = { panel: "full" }) =>
++      `${path}?${new URLSearchParams({ pullRequest, ...more })}`,
++    /** Hands links to the router's history as the desktop app does, all in one task. */
++    async follow(...hrefs: string[]) {
++      await expect
++        .poll(() => browser.evaluate(() => "__TSR_ROUTER__" in window), { timeout: 30_000 })
++        .toBe(true);
++      await browser.evaluate((next) => {
++        const { history } = (
++          window as unknown as { __TSR_ROUTER__: { history: { push: (href: string) => void } } }
++        ).__TSR_ROUTER__;
++        for (const href of next) history.push(href);
++        return null;
++      }, hrefs);
++    },
++    history: (direction: "back" | "forward") =>
++      browser.evaluate((next) => {
++        history[next]();
++        return null;
++      }, direction),
++    address,
++    tab,
++    maximized: () =>
++      browser.evaluate(
++        () => document.querySelector('[data-chat-column-maximized-away="true"]') !== null,
++      ),
++    panelTab: (name: string) =>
++      screen
++        .getByRole("region", new RegExp("^Workspace panel"))
++        .getByRole("button", name, { exact: true }),
++    async closePanel() {
++      await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
++      await screen
++        .getByRole("region", new RegExp("^Workspace panel"))
++        .waitFor({ state: "detached" });
++    },
++    /** The thread itself, with no panel and nothing left in its address. */
++    async showsOnlyThread() {
++      await screen.getByText("Revise the notes").first().waitFor();
++      await expect.poll(address, { timeout: 20_000 }).toBe(path);
++      await screen
++        .getByRole("region", new RegExp("^Workspace panel"))
++        .waitFor({ state: "detached" });
++      await screen.getByRole("textbox").first().waitFor();
++    },
++  };
++}
+diff --git a/scripts/scenarios/thread-link-opens-pull-request.e2e.ts b/scripts/scenarios/thread-link-opens-pull-request.e2e.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2efa2219d02f34a7dacb21d11f1468703e6eb866
+--- /dev/null
++++ b/scripts/scenarios/thread-link-opens-pull-request.e2e.ts
+@@ -0,0 +1,60 @@
++import { expect } from "e2e";
++
++import { test, WEB } from "./t3.ts";
++import { pullRequestUrl, threadLinks } from "./thread-link-fixture.ts";
++
++test(
++  "A thread link opens its pull request once, full size on the linked tab",
++  WEB,
++  async ({ t3, app, browser, screen }) => {
++    const links = await threadLinks({ t3, app, browser, screen });
++    const codeUrl = `${pullRequestUrl(42)}/files`;
++    const codeLink = links.link(codeUrl);
++    const showsCode = async (full: boolean) => {
++      await screen.getByText("notes.txt", { exact: true }).waitFor();
++      await expect.poll(links.address).toBe(links.path);
++      expect(await links.tab("Code").getAttribute("aria-pressed")).toBe("true");
++      expect(await links.maximized()).toBe(full);
++    };
++
++    // Opened at launch, before the app has its projects.
++    await t3.open(codeLink);
++    await showsCode(true);
++    await app.screenshot("cold-start");
++
++    // The same thread, with the pull request already open on another tab.
++    await links.tab("Summary").tap();
++    await screen.getByText("Summary of change 42.").waitFor();
++    await links.follow(codeLink);
++    await showsCode(true);
++
++    // Neither a reload nor Back and Forward opens a closed panel again.
++    await links.closePanel();
++    await browser.reload();
++    await links.showsOnlyThread();
++    await links.follow(links.otherPath);
++    await expect.poll(links.address).toBe(links.otherPath);
++    await links.history("back");
++    await links.showsOnlyThread();
++    await links.history("back");
++    await links.showsOnlyThread();
++    await links.history("forward");
++    await links.showsOnlyThread();
++    await links.history("forward");
++    await expect.poll(links.address).toBe(links.otherPath);
++
++    // From another thread, at normal size.
++    await links.follow(links.link(codeUrl, {}));
++    await showsCode(false);
++    await app.screenshot("normal-size");
++    await links.closePanel();
++
++    // From another page, in a window that shows the panel as a sheet.
++    await links.follow("/settings/general");
++    await browser.locator("[role=dialog]").waitFor();
++    await browser.setViewport({ width: 720, height: 800 });
++    await links.follow(codeLink);
++    await showsCode(true);
++    await app.screenshot("narrow-window");
++  },
++);
+diff --git a/scripts/scenarios/thread-link-without-readable-pull-request.e2e.ts b/scripts/scenarios/thread-link-without-readable-pull-request.e2e.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f1f0a7e9a3555cafc8f1ace646956d888a2965b
+--- /dev/null
++++ b/scripts/scenarios/thread-link-without-readable-pull-request.e2e.ts
+@@ -0,0 +1,46 @@
++import { expect } from "e2e";
++
++import { test, WEB } from "./t3.ts";
++import { DENIED, pullRequestUrl, threadLinks } from "./thread-link-fixture.ts";
++
++test(
++  "A thread link shows a failed pull request like any other, and no panel for an unknown host",
++  WEB,
++  async ({ t3, app, browser, screen }) => {
++    const links = await threadLinks({ t3, app, browser, screen });
++    // A folder without a remote, whose own pull requests could be anywhere.
++    const folder = await t3.project("folder");
++    const thread = await t3.thread({ project: folder, title: "Folder", messages: ["Start here"] });
++    const folderPath = links.path.replace(/[^/]+$/, thread.threadId);
++    const unknown = "https://nohost.invalid/o/r/pull/12/files";
++    const unknownLink = `${folderPath}?${new URLSearchParams({ pullRequest: unknown, panel: "full", prompt: "Look here" })}`;
++
++    await t3.open(unknownLink);
++    await screen.getByText("Look here", { exact: true }).waitFor();
++    await expect.poll(links.address, { timeout: 20_000 }).toBe(folderPath);
++    expect(await links.maximized()).toBe(false);
++    expect(await screen.getByText("Could not load pull requests").isVisible()).toBe(false);
++
++    // The host refuses the read: the usual error, and the thread is back once it closes.
++    await links.follow(links.link(`${pullRequestUrl(DENIED)}/files`));
++    await screen.getByText("Could not load pull requests").first().waitFor();
++    await screen.getByRole("button", "Retry", { exact: true }).first().waitFor();
++    await screen.getByText("Open on GitHub").first().waitFor();
++    await expect.poll(links.address).toBe(links.path);
++    expect(await links.maximized()).toBe(true);
++    await app.screenshot("denied-read");
++    await links.closePanel();
++    await links.showsOnlyThread();
++    expect(await links.maximized()).toBe(false);
++
++    // An open panel stays as it was.
++    await links.follow(links.link(pullRequestUrl(42), {}));
++    await screen.getByText("Summary of change 42.").waitFor();
++    await links.follow(links.link(unknown));
++    await expect.poll(links.address, { timeout: 20_000 }).toBe(links.path);
++    await screen.getByText("Summary of change 42.").waitFor();
++    expect(await links.panelTab("#42").isVisible()).toBe(true);
++    expect(await links.panelTab("#12").isVisible()).toBe(false);
++    expect(await links.maximized()).toBe(false);
++  },
++);
 diff --git a/scripts/scenarios/workflow-questions.e2e.ts b/scripts/scenarios/workflow-questions.e2e.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..fe85e455fe36ba92344b61501b1080f35f4a605c
