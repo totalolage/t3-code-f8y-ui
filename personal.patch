@@ -345,11 +345,13 @@ index de322f5061ccd97deb44af23fd05bcff8e001687..5bc9089210e1ee2129a07fb834ee74a0
      if (!workflowRun) {
        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29c1dd8732 100644
+index b67dc6082ca6893f5cb691c078ed7e95f256eeab..82c5dc819566b796946aa16e8b1c97ede79bc9c0 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1,3 +1,8 @@
+@@ -1,3 +1,10 @@
 +import { serverEnvironment } from "../state/server";
++import * as session from "../state/session";
++import * as environments from "../state/environments";
 +import * as attention from "./workflows/workflowAttention";
 +import * as reportInbox from "./workflows/ReportInbox";
 +import * as workflowReports from "./workflows/workflowReports";
@@ -357,7 +359,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,7 +32,8 @@ import {
+@@ -27,7 +34,8 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -367,7 +369,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  import { useState } from "react";
-@@ -66,6 +72,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
+@@ -66,6 +74,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
  });
@@ -378,7 +380,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  vi.mock("../state/assets", { spy: true });
  vi.mock("../state/entities", { spy: true });
  vi.mock("../state/environments", { spy: true });
-@@ -92,10 +102,6 @@ vi.mock("../commandPaletteBus", () => ({
+@@ -92,10 +104,6 @@ vi.mock("../commandPaletteBus", () => ({
    openCommandPalette: vi.fn(),
    isCommandPaletteOpen: () => false,
  }));
@@ -389,7 +391,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  
  function project(id: string): Project {
    return {
-@@ -701,6 +707,323 @@ describe("sidebar thread click", () => {
+@@ -701,6 +709,382 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -689,6 +691,65 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
 +    expect(pressReaches(row)).toBe(false);
 +  });
 +
++  // regression: the drag layout left the inbox out, so every thread slid up over it
++  it("keeps the inbox clear of the threads while one is dragged", async () => {
++    using stack = new DisposableStack();
++    const { environmentId } = project("workflow");
++    vi.mocked(useServerConfigs).mockReturnValue(
++      new Map([
++        [
++          environmentId,
++          { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
++        ],
++      ]),
++    );
++    vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
++    vi.mocked(environments.useConnectedEnvironmentIds).mockReturnValue([environmentId]);
++    vi.mocked(session.useEnvironmentScope).mockReturnValue(true);
++    vi.mocked(session.useEnvironmentsWithScope).mockReturnValue(new Set([environmentId]));
++    stack.defer(() => {
++      vi.mocked(environments.useConnectedEnvironmentIds).mockReset();
++      vi.mocked(session.useEnvironmentScope).mockReset();
++      vi.mocked(session.useEnvironmentsWithScope).mockReset();
++      vi.mocked(useServerConfigs).mockReset();
++      vi.mocked(readEnvironmentServerConfigLoaded).mockReset();
++    });
++    await using inbox = await renderInbox(3);
++    const dragged = inbox.listed().at(-1)!;
++    const press = dragged.querySelector<HTMLElement>("[data-sidebar-row]") ?? dragged;
++    const start = press.getBoundingClientRect();
++    const pointer = (type: string, y: number, buttons = 1) =>
++      new PointerEvent(type, {
++        bubbles: true,
++        cancelable: true,
++        isPrimary: true,
++        pointerId: 1,
++        button: 0,
++        buttons,
++        clientX: start.x + 20,
++        clientY: y,
++      });
++    await act(() => press.dispatchEvent(pointer("pointerdown", start.y + 10)));
++    stack.defer(() => document.dispatchEvent(pointer("pointercancel", start.y, 0)));
++    for (const y of [start.y, start.y - 10, start.y - 20])
++      await act(() => document.dispatchEvent(pointer("pointermove", y)));
++    await expect
++      .element(inbox.screen.getByTestId("sidebar-pinned-divider").getByText("Active"))
++      .toBeVisible();
++    const gaps = () => {
++      const rows = Array.from(
++        inbox.screen.container.querySelectorAll<HTMLElement>(
++          'li:has([data-sidebar-row^="workflow"]), [data-thread-item]',
++        ),
++      )
++        .filter((row) => row !== dragged)
++        .map((row) => row.getBoundingClientRect());
++      return rows.slice(1).map((row, index) => Math.round(row.top - rows[index]!.bottom));
++    };
++    await expect.poll(() => Math.min(...gaps())).toBeGreaterThanOrEqual(0);
++    expect(gaps()).toHaveLength(6);
++  });
++
 +  it("keeps presses on threads working after a heading was closed, and remembers it", async () => {
 +    await using inbox = await renderInbox(3);
 +    const heading = inbox.screen.getByRole("button", { name: /^Run ?3$/ });
@@ -713,7 +774,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -800,6 +1123,1126 @@ function overflowingParts(card: HTMLElement) {
+@@ -800,6 +1184,1126 @@ function overflowingParts(card: HTMLElement) {
    });
  }
  
@@ -1840,6 +1901,83 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29
  describe("sidebar thread card layout", () => {
    const states = ["plain", "long", "linked", "working", "pinned"] as const;
    const RUNNING_TERMINALS = ["term-1"];
+diff --git a/apps/web/src/components/Sidebar.drag.test.ts b/apps/web/src/components/Sidebar.drag.test.ts
+index 7ec30c3463747432704d6678487111ba4d6a84a2..41ae9d3a59d462f91bb13c2e0fe10390e6f7a845 100644
+--- a/apps/web/src/components/Sidebar.drag.test.ts
++++ b/apps/web/src/components/Sidebar.drag.test.ts
+@@ -74,6 +74,42 @@ function preview(
+   );
+ }
+ 
++describe("workflow inbox rows", () => {
++  const inbox = [marker("workflow-inbox:run"), marker("workflow-inbox:row:ask")];
++  const items = [
++    pinnedHeader,
++    thread("pin", "pinned"),
++    ...inbox,
++    divider,
++    marker("active-placeholder"),
++    thread("a", "active"),
++    thread("b", "active"),
++    settledHeader,
++  ];
++  const input = { items, settledOrder: [], settledExpanded: false };
++
++  // regression: the drag layout left these rows out, so the threads slid up over them
++  it("keep their room while a thread moves within its section", () => {
++    const result = preview(input, "b", "a");
++    for (const item of [...inbox, divider])
++      expect(result.get(sidebarListItemId(item))).toEqual(stationary);
++    expect(result.get("a")?.y).toBe(83);
++  });
++
++  it("make way for a thread dropped above them, which joins the end of Pinned", () => {
++    for (const row of inbox) {
++      const id = sidebarListItemId(row);
++      const target = resolveSidebarDropTarget(items, "b", id);
++      expect(target?.section).toBe("pinned");
++      expect(target?.pinnedOrder).toEqual(["pin", "b"]);
++    }
++    const last = sidebarListItemId(inbox[0]!);
++    const result = preview(input, "b", last);
++    expect(inbox.map((row) => result.get(sidebarListItemId(row))?.y)).toEqual([83, 83]);
++    expect(result.get("a")?.y).toBe(83);
++  });
++});
++
+ describe("sidebar collision detection", () => {
+   function collisionArgs(blockedAboveSource = false) {
+     const rows = [thread("source", "active"), thread("blocked", "active")];
+diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
+index 0235b717ca442b52166b80bdd456a751d3644ac2..c26d7debf219bec0a949735104e31fbfda368687 100644
+--- a/apps/web/src/components/Sidebar.drag.ts
++++ b/apps/web/src/components/Sidebar.drag.ts
+@@ -1,6 +1,7 @@
+ import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
+ import type { SortingStrategy } from "@dnd-kit/sortable";
+ import {
++  isSidebarInboxRow,
+   resolveSidebarDropTarget,
+   sidebarListItemId,
+   sidebarMarkerId,
+@@ -31,7 +32,8 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
+     item.marker === "settled-header");
+ 
+ const endsSection = (item: SidebarListItem) =>
+-  item.kind === "marker" && (item.marker === "pinned-divider" || isShelfHeader(item));
++  item.kind === "marker" &&
++  (item.marker === "pinned-divider" || isShelfHeader(item) || isSidebarInboxRow(item));
+ 
+ /**
+  * The row a dragged group is over. A heading and its member rows move as one block, which can be
+@@ -294,6 +296,7 @@ export function createSidebarSortingStrategy(input: {
+     };
+     marker("pinned-header");
+     projected.push(...groups.pinned);
++    projected.push(...items.filter(isSidebarInboxRow));
+     marker("pinned-divider");
+     section("active");
+     if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
 index 9b98c032b9823d238f39910fd094473789cffd27..d9ab0451b1579150a2fb880d7e6d2317ce3fd71a 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
@@ -1993,7 +2131,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..d9ab0451b1579150a2fb880d7e6d2317
    it.each([
      {
 diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index 53b0697d65047101a803ffcdf9b4984e85b30818..a51c9014807b57905c8376c54d66576c560a7e76 100644
+index 53b0697d65047101a803ffcdf9b4984e85b30818..7911d413e91a897ac3b78e6715c3082f03901bd6 100644
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
 @@ -48,6 +48,8 @@ import {
@@ -2048,8 +2186,39 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..a51c9014807b57905c8376c54d66576c
  export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
  
  export function resolveSidebarRowAccessibility(input: {
+@@ -218,7 +256,13 @@ export type SidebarListMarker =
+   | "pinned-divider"
+   | "working-header"
+   | "snoozed-header"
+-  | "settled-header";
++  | "settled-header"
++  /** One row of the workflow inbox, which sits between Pinned and Active. */
++  | SidebarInboxMarker;
++export type SidebarInboxMarker = `workflow-inbox:${string}`;
++
++export const isSidebarInboxRow = (item: SidebarListItem | undefined) =>
++  item?.kind === "marker" && item.marker.startsWith("workflow-inbox:");
+ 
+ export function sidebarMarkerId(marker: SidebarListMarker): string {
+   return `${SIDEBAR_MARKER_PREFIX}${marker}`;
+@@ -386,9 +430,12 @@ export function resolveSidebarDropTarget(
+     const item = moved[index];
+     if (!item) return null;
+     if (item.kind === "marker") {
+-      // The Pinned label and the placeholders sit inside a section, before its rows. A drop on
+-      // one still has the section's first row as its bound; without it the keys sort last.
+-      return item.marker === "pinned-header" || item.marker.endsWith("-placeholder")
++      // The Pinned label and the placeholders sit inside a section, before its rows, and the inbox
++      // rows after the pinned ones. A drop on one still has the section's nearest row as its
++      // bound; without it the keys sort last.
++      return item.marker === "pinned-header" ||
++        item.marker.endsWith("-placeholder") ||
++        isSidebarInboxRow(item)
+         ? lead(index + step, step)
+         : null;
+     }
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2a58772d3 100644
+index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..3752d1bbcc6c5eb6d5145b6aa85f7cbc3af4f60b 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,8 +1,26 @@
@@ -2059,7 +2228,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
 +import {
 +  sidebarWorkflowRows,
 +  workflowInboxGroups,
-+  workflowInboxLayoutKey,
++  workflowInboxRowIds,
 +} from "./sidebar/workflowRows.logic";
 +import {
 +  type InboxAddress,
@@ -2109,7 +2278,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
    const routeDraftThread = useComposerDraftStore((store) =>
      routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
    );
-@@ -1175,6 +1202,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1175,6 +1202,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              ? asLaunchingThread(thread)
              : thread,
          );
@@ -2121,10 +2290,11 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
 +  const workflowRows = sidebarWorkflowRows(attention.items, threads, projectGroups);
 +  const workflowInbox = workflowInboxGroups(attention.items, useReportInbox());
 +  const [collapsedInbox, setCollapsedInbox] = useCollapsedInboxWorkflows();
++  const inboxRowIds = workflowInboxRowIds(workflowInbox, collapsedInbox);
    const routeRowThreadKey =
      routeThreadRef === null
        ? null
-@@ -1696,6 +1731,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1696,6 +1732,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
          ? routeRowThreadKey
          : null;
@@ -2139,7 +2309,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
      if (isModClick) {
        event.preventDefault();
        toggleThreadSelection(threadKey, openThreadKey);
-@@ -1712,6 +1755,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1712,6 +1756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      navigateToThread(threadRef);
    };
@@ -2147,7 +2317,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
    const handleThreadClickStable = useStableCallback(handleThreadClick);
  
    // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -1814,7 +1858,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1814,7 +1859,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const coSettlingKeys = new Set(threadKeys);
      for (const threadKey of threadKeys) {
        const thread = threadByKeyRef.current.get(threadKey);
@@ -2156,7 +2326,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
      }
    };
-@@ -1879,15 +1923,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1879,15 +1924,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      };
    };
  
@@ -2172,7 +2342,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
    // Folder rows drag out to the composer or onto another project's folder. Folders own their
    // order, so nothing sorts in the list.
    const isContextDrag =
-@@ -2064,6 +2099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2064,6 +2100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          const thread = threadByKeyRef.current.get(key);
          return (
            thread !== undefined &&
@@ -2180,7 +2350,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
            sectionByThreadKeyRef.current.get(key) === originSection &&
            serverConfigs.has(thread.environmentId)
          );
-@@ -2257,6 +2293,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2257,6 +2294,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
@@ -2188,7 +2358,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2307,6 +2344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2307,6 +2345,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
      if (
        !hasProjectFolders &&
@@ -2196,11 +2366,19 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2389,12 +2427,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2319,6 +2358,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
+     const pinnedRows = rowsOf(pinnedThreads, "pinned");
+     items.push(...pinnedRows);
++    items.push(...inboxRowIds.map((marker) => ({ kind: "marker" as const, marker })));
+     items.push({ kind: "marker", marker: "pinned-divider" });
+     const activeRows = rowsOf(activeThreads, "active");
+     items.push({ kind: "marker", marker: "active-placeholder" });
+@@ -2389,12 +2429,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      snoozedShelfExpanded,
      settledShelfExpanded,
      showEmptyState,
-+    workflowInboxLayoutKey(workflowInbox, collapsedInbox),
++    ...inboxRowIds,
    ].join(":");
    const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
@@ -2211,7 +2389,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
      const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
      previousShelfLayoutKeyRef.current = shelfLayoutKey;
      listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-@@ -2789,9 +2828,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2789,9 +2830,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        const api = readLocalApi();
        if (!api) return;
        const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
@@ -2225,7 +2403,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
        if (threadKeys.length === 0) return;
        const count = threadKeys.length;
        const selectionNow = new Date();
-@@ -3120,7 +3160,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3120,7 +3162,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          if (!api) return;
          const threadKey = scopedThreadKey(threadRef);
          const selectionState = useThreadSelectionStore.getState();
@@ -2234,7 +2412,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
          if (
            !fromSearch &&
            selectionState.hasSelection() &&
-@@ -3132,8 +3172,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3132,8 +3174,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          // Search results also reach threads in collapsed shelves, which are not rendered rows.
          const thread =
            threadByKeyRef.current.get(threadKey) ??
@@ -2268,7 +2446,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
          const threadWorkspacePath =
            thread.worktreePath ??
            projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-@@ -3498,7 +3562,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3498,7 +3564,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
@@ -2284,7 +2462,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3694,7 +3765,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3694,7 +3767,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  snoozedThreadCount={snoozedThreads.length}
                >
                  <ul
@@ -2293,7 +2471,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                    // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
                    // controls.
                    role="presentation"
-@@ -3736,17 +3807,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3736,17 +3809,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
@@ -2317,7 +2495,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3775,9 +3852,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3775,9 +3854,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                  ? "unsettle"
                                  : "settle"
                            }
@@ -2330,7 +2508,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                            multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                            isPinned={thread.pinnedAt != null}
                            dropVerb={
-@@ -3790,12 +3867,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3790,12 +3869,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            }
                            sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                            snoozedUntil={
@@ -2350,11 +2528,11 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-@@ -3950,6 +4032,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3950,6 +4034,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
-+                      if (item.marker === "active-placeholder") {
++                      if (item.marker === "pinned-divider") {
 +                        items.push(
 +                          <SidebarWorkflowInbox
 +                            key="workflow-inbox"
@@ -2368,7 +2546,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3958,6 +4051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3958,6 +4053,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -2376,7 +2554,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4155,9 +4249,144 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4155,9 +4251,144 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -8504,6 +8682,20 @@ index c4b360f09fe8f2cfda5a787934f18c96287e76a0..6f696f8a4c09c268e42548cd988a98bc
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  import { resolveSidebarRowLines, type SidebarRowLayout } from "./sidebarRowLayout";
  
+diff --git a/apps/web/src/components/sidebar/SidebarListMarkers.tsx b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+index 7edcf34f724a742997759003d3e88b170aa44d0f..bb97b8fd31b23178e9ac5d3031de36a3b2410865 100644
+--- a/apps/web/src/components/sidebar/SidebarListMarkers.tsx
++++ b/apps/web/src/components/sidebar/SidebarListMarkers.tsx
+@@ -10,7 +10,8 @@ import {
+ } from "../Sidebar.logic";
+ import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
+ 
+-function SortableSidebarMarker(props: {
++/** A row that is no thread but still makes room while one is dragged. */
++export function SortableSidebarMarker(props: {
+   marker: SidebarListMarker;
+   className?: string;
+   children?: ReactNode;
 diff --git a/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx b/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx
 index a3347f7a8d1780f37a9991a46635a2abd3b738c7..973e2bccf0598ba014369cf22245d2e7759ead1f 100644
 --- a/apps/web/src/components/sidebar/SidebarProjectFolderHeader.tsx
@@ -9342,10 +9534,10 @@ index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64bbaf28f41
+index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e7787faa6
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,267 @@
 +import { Fragment, type RefObject } from "react";
 +import { Link } from "@tanstack/react-router";
 +import { useSidebarMobile } from "../ui/sidebar";
@@ -9363,7 +9555,9 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +import { markReportsRead, type WorkflowReport } from "../workflows/workflowReports";
 +import { workflowReportKey } from "../workflows/workflowReports.discovery";
 +import {
++  workflowInboxHeadingId,
 +  workflowInboxItemKey,
++  workflowInboxRowId,
 +  type WorkflowInboxGroup,
 +  type WorkflowInboxItem,
 +} from "./workflowRows.logic";
@@ -9371,10 +9565,10 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +import {
 +  sidebarCardHeightRem,
 +  SidebarRowCardBody,
-+  SidebarRowItem,
 +  SidebarRowSurface,
 +  sidebarRowIdleClassName,
 +} from "./SidebarRowCard";
++import { SortableSidebarMarker } from "./SidebarListMarkers";
 +import { useWorkflowBadgeLabel } from "./SidebarWorkflowBadge";
 +
 +const workflowRowHeight = `${sidebarCardHeightRem({
@@ -9398,7 +9592,10 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +}) {
 +  const label = useWorkflowBadgeLabel({ count: 1, kind: item.question.kind });
 +  return (
-+    <SidebarRowItem className={group && "relative ps-5"}>
++    <SortableSidebarMarker
++      marker={workflowInboxRowId(item.key)}
++      className={cn("py-0.5", group && "relative ps-5")}
++    >
 +      {group ? <GroupRail last={group.last} /> : null}
 +      <SidebarRowSurface
 +        data-sidebar-row={`workflow:${item.key}`}
@@ -9418,7 +9615,7 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +          </div>
 +        </SidebarRowCardBody>
 +      </SidebarRowSurface>
-+    </SidebarRowItem>
++    </SortableSidebarMarker>
 +  );
 +}
 +
@@ -9427,7 +9624,10 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +  const open = useOpenWorkflowReport();
 +  const { isMobile, setOpenMobile } = useSidebarMobile();
 +  return (
-+    <SidebarRowItem className={group && "relative ps-5"}>
++    <SortableSidebarMarker
++      marker={workflowInboxRowId(workflowReportKey(report))}
++      className={cn("py-0.5", group && "relative ps-5")}
++    >
 +      {group ? <GroupRail last={group.last} /> : null}
 +      <SidebarRowSurface
 +        data-sidebar-row={`workflow-report:${workflowReportKey(report)}`}
@@ -9457,7 +9657,7 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +          </div>
 +        </SidebarRowCardBody>
 +      </SidebarRowSurface>
-+    </SidebarRowItem>
++    </SortableSidebarMarker>
 +  );
 +}
 +
@@ -9498,13 +9698,13 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +  onOpen: (question: InboxAddress) => void;
 +}) {
 +  return groups.map(({ workflow, items }) => {
-+    const id = `workflow-inbox:${workflow}`;
++    const id = workflowInboxHeadingId(workflow);
 +    const grouped = items.length > 1;
 +    const closed = grouped && collapsed.includes(workflow);
 +    return (
 +      <Fragment key={workflow}>
 +        {grouped ? (
-+          <li className="flex h-9 shrink-0 list-none items-center pt-1">
++          <SortableSidebarMarker marker={id} className="flex h-9 shrink-0 items-center pt-1">
 +            <button
 +              type="button"
 +              data-sidebar-row={id}
@@ -9537,7 +9737,7 @@ index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64b
 +                {items.length}
 +              </span>
 +            </button>
-+          </li>
++          </SortableSidebarMarker>
 +        ) : null}
 +        {closed
 +          ? null
@@ -10030,14 +10230,15 @@ index 0000000000000000000000000000000000000000..48b9a2e866c24eab3e6d2f5ca7907533
 +}
 diff --git a/apps/web/src/components/sidebar/workflowRows.logic.ts b/apps/web/src/components/sidebar/workflowRows.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..aea383dd59af7003c906b69ec339232ac6545d2a
+index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e94040c0e2983
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/workflowRows.logic.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,111 @@
 +import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 +import type { AttentionItem } from "../workflows/workflowAttention";
++import type { SidebarInboxMarker } from "../Sidebar.logic";
 +import { workflowReportKey, type WorkflowReport } from "../workflows/workflowReports.discovery";
 +
 +export type WorkflowBadge = {
@@ -10100,18 +10301,21 @@ index 0000000000000000000000000000000000000000..aea383dd59af7003c906b69ec339232a
 +export const workflowInboxItemKey = (item: WorkflowInboxItem) =>
 +  item.kind === "question" ? item.question.key : workflowReportKey(item.report);
 +
-+/** Changes whenever these rows push the threads below them up or down. */
-+export const workflowInboxLayoutKey = (
++export const workflowInboxHeadingId = (workflow: string): SidebarInboxMarker =>
++  `workflow-inbox:${workflow}`;
++export const workflowInboxRowId = (key: string): SidebarInboxMarker => `workflow-inbox:row:${key}`;
++
++/** The rows the inbox draws, in order. The threads below move whenever these change. */
++export const workflowInboxRowIds = (
 +  groups: readonly WorkflowInboxGroup[],
 +  collapsed: readonly string[],
-+) =>
-+  JSON.stringify(
-+    groups.map(({ workflow, items }) => [
-+      workflow,
-+      collapsed.includes(workflow),
-+      items.map(workflowInboxItemKey),
-+    ]),
-+  );
++): readonly SidebarInboxMarker[] =>
++  groups.flatMap(({ workflow, items }) => {
++    const rows = items.map((item) => workflowInboxRowId(workflowInboxItemKey(item)));
++    if (rows.length === 1) return rows;
++    const heading = workflowInboxHeadingId(workflow);
++    return collapsed.includes(workflow) ? [heading] : [heading, ...rows];
++  });
 +
 +export function sidebarWorkflowRows(
 +  items: readonly AttentionItem[],
