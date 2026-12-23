@@ -12,6 +12,8 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 **Workflows** lists the run that created the conversation and active runs with a matching owner tag or thread subject in the same environment. Each row says what the run is about and what it is doing, most urgent first. Selecting one opens it beside the chat with its open question, current standing, history and a closed technical log. Enable Workflows in Settings → Labs on that environment. The sidebar shelf lists every open run in the environments you are connected to, whether or not this client has its agent threads. It leaves out runs that belong only to archived projects. T3 sends its newest 500 runs, so the frontend remembers open runs it has seen and reads older ones separately until they end. A run that left that window before this client ever connected cannot be found.
 
+The inbox lists every open workflow question above your threads, including one tied to a settled thread. Several from the same workflow share a heading that collapses. The thread keeps its badge and stays where you left it.
+
 A workflow describes itself. It journals a step named `status/<slug>` whenever its situation changes, and the latest one in journal order is current:
 
 ```json
