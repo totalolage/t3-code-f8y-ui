@@ -56,11 +56,12 @@ index d2c606e5b3370263c19aad886f43e5c445b2769e..1d26090582637152ef0f9b04e014242d
          '[data-sidebar="trigger"] svg',
        )!;
 diff --git a/apps/web/src/components/AppSidebarLayout.tsx b/apps/web/src/components/AppSidebarLayout.tsx
-index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6ae35a4037 100644
+index bf7f498a42668ecb35efaefac94e5d43d89c3d15..bcde42748476ba5301022273285814969a3bdd01 100644
 --- a/apps/web/src/components/AppSidebarLayout.tsx
 +++ b/apps/web/src/components/AppSidebarLayout.tsx
-@@ -1,8 +1,11 @@
+@@ -1,8 +1,12 @@
 +import { ReportInbox } from "./workflows/ReportInbox";
++import { WorkflowReportFallback } from "./workflows/useOpenWorkflowReport";
 +import { WorkflowArrival, CollapsedWorkflowBadge } from "./workflows/WorkflowArrival";
  import { useAtomValue } from "@effect/atom-react";
  import { useGT } from "gt-react";
@@ -71,7 +72,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
    useState,
    useSyncExternalStore,
    type CSSProperties,
-@@ -33,7 +36,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
+@@ -33,7 +37,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
  import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
  import { cn, isMacPlatform } from "../lib/utils";
  import { primaryServerKeybindingsAtom } from "../state/server";
@@ -80,7 +81,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
  import {
    PanelAnimationSuppressionProvider,
    usePanelAnimationSettings,
-@@ -45,7 +48,6 @@ import ThreadSidebar from "./Sidebar";
+@@ -45,7 +49,6 @@ import ThreadSidebar from "./Sidebar";
  import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
  import { isAppModalPage } from "./sidebar/mainAppLocation";
  import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -88,7 +89,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
  import {
    clampThreadSidebarWidth,
    resolveInitialThreadSidebarWidth,
-@@ -322,11 +324,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -322,11 +325,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
    const router = useRouter();
    const usagePageOpen = useLocation({ select: (location) => location.pathname === "/usage" });
    const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -111,7 +112,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
    const shortcutLabel = shortcutLabelForCommand(keybindings, "sidebar.toggle", {
      context: { usagePageOpen },
    });
-@@ -369,15 +379,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -369,15 +380,19 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
        toggleSidebar();
      };
  
@@ -132,7 +133,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
  
    // The control lives as long as the shell, so it carries the shell's commands. Created
    // once so re-renders never re-register them.
-@@ -395,15 +409,15 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -395,15 +410,15 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
        )}
        data-sidebar-control=""
      >
@@ -154,7 +155,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
                aria-label={gt`Toggle main sidebar`}
              />
            }
-@@ -419,7 +433,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
+@@ -419,7 +434,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
    );
  }
  
@@ -163,7 +164,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
    children,
    showSidebar = true,
  }: {
-@@ -503,6 +517,12 @@ export function AppSidebarLayout({
+@@ -503,6 +518,12 @@ export function AppSidebarLayout({
                }}
                style={windowControlsInsetStyle}
              >
@@ -176,7 +177,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
                <ThreadSidebar routeReveal={sidebarRouteReveal} />
                <SidebarRail onDoubleClick={resetSidebarWidth} />
              </Sidebar>
-@@ -516,3 +536,11 @@ export function AppSidebarLayout({
+@@ -516,3 +537,12 @@ export function AppSidebarLayout({
      </PanelAnimationSuppressionProvider>
    );
  }
@@ -185,6 +186,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..032a468842e6c91e31dbb843da801f6a
 +  return (
 +    <ReportInbox>
 +      <AppSidebarLayoutContent {...props} />
++      <WorkflowReportFallback />
 +    </ReportInbox>
 +  );
 +}
@@ -343,17 +345,19 @@ index de322f5061ccd97deb44af23fd05bcff8e001687..5bc9089210e1ee2129a07fb834ee74a0
      if (!workflowRun) {
        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3062d3394 100644
+index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cffbf7db63 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,8 @@
 +import { serverEnvironment } from "../state/server";
 +import * as attention from "./workflows/workflowAttention";
++import * as reportInbox from "./workflows/ReportInbox";
++import * as workflowReports from "./workflows/workflowReports";
 +import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,7 +30,8 @@ import {
+@@ -27,7 +32,8 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
@@ -363,16 +367,18 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3
  import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  import { useState } from "react";
-@@ -66,6 +70,8 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
+@@ -66,6 +72,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
  });
 +
 +vi.mock("./workflows/workflowAttention", { spy: true });
++vi.mock("./workflows/ReportInbox", { spy: true });
++vi.mock("./workflows/workflowReports", { spy: true });
  vi.mock("../state/assets", { spy: true });
  vi.mock("../state/entities", { spy: true });
  vi.mock("../state/environments", { spy: true });
-@@ -92,10 +98,6 @@ vi.mock("../commandPaletteBus", () => ({
+@@ -92,10 +102,6 @@ vi.mock("../commandPaletteBus", () => ({
    openCommandPalette: vi.fn(),
    isCommandPaletteOpen: () => false,
  }));
@@ -383,7 +389,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3
  
  function project(id: string): Project {
    return {
-@@ -701,6 +703,139 @@ describe("sidebar thread click", () => {
+@@ -701,6 +707,322 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -505,7 +511,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3
 +    await act(() => registry.set(projection, snapshot()));
 +    // A lone question needs no heading.
 +    expect(questions()).toHaveLength(1);
-+    expect(screen.container.querySelector('[data-sidebar-row^="workflow-questions:"]')).toBeNull();
++    expect(screen.container.querySelector('[data-sidebar-row^="workflow-inbox:"]')).toBeNull();
 +    items.splice(0, 1);
 +    await act(() => registry.set(projection, snapshot()));
 +    expect(
@@ -520,10 +526,193 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3
 +  },
 +);
 +
++it("lists unread workflow reports beside the threads until they are opened", async () => {
++  vi.mocked(useProjects).mockReturnValue([project("workflow")]);
++  vi.mocked(useQuietThreadShells).mockReturnValue([]);
++  const report = (slug: string, level: string, minute: number) =>
++    workflowReports.reportForStep(
++      EnvironmentId.make("local"),
++      { runId: "run", workflow: "call-notes", title: "Client call", status: "running" } as never,
++      {
++        name: `note/${slug}`,
++        kind: "step",
++        status: "completed",
++        result: {
++          schema: "t3wf/note",
++          v: 1,
++          text: `${slug} title`,
++          level,
++          owner: null,
++          at: `2026-01-02T00:0${minute}:00Z`,
++        },
++      } as never,
++    )!;
++  const unread = Atom.make([
++    report("older", "done", 1),
++    report("routine", "info", 2),
++    report("newer", "warn", 3),
++  ]);
++  const registry = AtomRegistry.make();
++  using _reports = vi.spyOn(reportInbox, "useReportInbox").mockImplementation(function useUnread() {
++    return useAtomValue(unread);
++  });
++  using markRead = vi.spyOn(workflowReports, "markReportsRead").mockImplementation((read) => {
++    registry.set(
++      unread,
++      registry.get(unread).filter((item) => !read.includes(item)),
++    );
++  });
++  await using screen = await render(
++    <RegistryContext.Provider value={registry}>
++      <SidebarProvider>
++        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++      </SidebarProvider>
++    </RegistryContext.Provider>,
++  );
++  const rows = () =>
++    Array.from(
++      screen.container.querySelectorAll<HTMLElement>('[data-sidebar-row^="workflow-report:"]'),
++    );
++  expect(rows().map((row) => row.textContent)).toEqual([
++    expect.stringContaining("newer title"),
++    expect.stringContaining("older title"),
++  ]);
++  await expect.element(screen.getByRole("button", { name: /^Call notes ?2$/ })).toBeVisible();
++  const [newer] = registry.get(unread).slice(-1);
++  await userEvent.click(screen.getByText("newer title"));
++  expect(markRead).toHaveBeenCalledWith([newer]);
++  expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining("older title")]);
++  expect(screen.container.querySelector('[data-sidebar-row^="workflow-inbox:"]')).toBeNull();
++});
++
++describe("workflow rows above the threads", () => {
++  // Without the app's own styles, rows have other heights and the list does not move them.
++  async function renderInbox(asks: number) {
++    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
++    window.localStorage.removeItem("t3code:sidebar:collapsed-workflow-inbox");
++    const environmentId = EnvironmentId.make("local");
++    const ask = (index: number) =>
++      attention.questionItem(
++        environmentId,
++        "Local",
++        {
++          runId: "run",
++          name: `ask-${index}`,
++          kind: "approval",
++          request: {},
++          askedAt: "2026-01-02T00:00:00Z",
++          thread: null,
++        },
++        undefined,
++        undefined,
++        null,
++        false,
++      );
++    const activeProject = project("workflow");
++    const questions = Atom.make(Array.from({ length: asks }, (_, index) => ask(index)));
++    const threads = Atom.make([0, 1, 2, 3].map((index) => threadShell(activeProject.id, index)));
++    const registry = AtomRegistry.make();
++    vi.mocked(useProjects).mockReturnValue([activeProject]);
++    vi.mocked(useQuietThreadShells).mockImplementation(function useThreads() {
++      return useAtomValue(threads);
++    });
++    vi.spyOn(attention, "useWorkflowAttention").mockImplementation(function useQuestions() {
++      const items = useAtomValue(questions);
++      return { owners: [], items, total: items.length, incomplete: false };
++    });
++    const style = document.createElement("style");
++    style.textContent = appCss;
++    document.head.append(style);
++    const ui = (
++      <RegistryContext.Provider value={registry}>
++        <SidebarProvider>
++          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++        </SidebarProvider>
++      </RegistryContext.Provider>
++    );
++    const screen = await render(ui);
++    const listed = () =>
++      Array.from(screen.container.querySelectorAll<HTMLElement>("[data-thread-item]"));
++    return {
++      ui,
++      screen,
++      listed,
++      arrive: () => act(() => registry.set(questions, [...registry.get(questions), ask(asks)])),
++      removeThread: (key: string) =>
++        act(() =>
++          registry.set(
++            threads,
++            registry
++              .get(threads)
++              .filter(
++                (thread) =>
++                  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) !== key,
++              ),
++          ),
++        ),
++      async [Symbol.asyncDispose]() {
++        await screen[Symbol.asyncDispose]();
++        style.remove();
++        window.localStorage.removeItem("t3code:sidebar:collapsed-workflow-inbox");
++        vi.mocked(attention.useWorkflowAttention).mockRestore();
++      },
++    };
++  }
++
++  // Moves the clock past the time in which a move still counts as the user's own.
++  function afterOwnInput() {
++    const now = performance.now.bind(performance);
++    return vi.spyOn(performance, "now").mockImplementation(() => now() + 1_000);
++  }
++
++  function pressReaches(row: HTMLElement) {
++    const reached = vi.fn((event: Event) => event.stopPropagation());
++    row.addEventListener("pointerdown", reached);
++    const target = row.querySelector<HTMLElement>("[data-sidebar-row]") ?? row;
++    for (const type of ["pointerdown", "pointerup"]) {
++      target.dispatchEvent(
++        new PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, button: 0 }),
++      );
++    }
++    row.removeEventListener("pointerdown", reached);
++    return reached.mock.calls.length > 0;
++  }
++
++  it("drops a press on a thread that an arriving question just moved", async () => {
++    await using inbox = await renderInbox(0);
++    using _later = afterOwnInput();
++    const row = inbox.listed()[1]!;
++    const before = row.offsetTop;
++    await inbox.arrive();
++    expect(row.offsetTop - before).toBeGreaterThan(row.offsetHeight / 2);
++    expect(pressReaches(row)).toBe(false);
++  });
++
++  it("keeps presses on threads working after a heading was closed, and remembers it", async () => {
++    await using inbox = await renderInbox(3);
++    const heading = inbox.screen.getByRole("button", { name: /^Run ?3$/ });
++    await userEvent.click(heading);
++    using _later = afterOwnInput();
++    const [first] = inbox.listed();
++    await inbox.removeThread(inbox.listed().at(-1)!.dataset.threadItem!);
++    expect(
++      inbox.screen.container.querySelector('li[inert] [data-sidebar-row^="workflow:"]'),
++    ).toBeNull();
++    expect(pressReaches(first!)).toBe(true);
++    await using again = await render(inbox.ui);
++    expect(again.container.querySelector('[data-sidebar-row^="workflow:"]')).toBeNull();
++    expect(
++      again.container
++        .querySelector('[data-sidebar-row^="workflow-inbox:"]')
++        ?.getAttribute("aria-expanded"),
++    ).toBe("false");
++  });
++});
++
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -800,6 +935,1126 @@ function overflowingParts(card: HTMLElement) {
+@@ -800,6 +1122,1126 @@ function overflowingParts(card: HTMLElement) {
    });
  }
  
@@ -1651,7 +1840,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..c232acd1c0c2632a46ce8541f321eba3
    const states = ["plain", "long", "linked", "working", "pinned"] as const;
    const RUNNING_TERMINALS = ["term-1"];
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
-index 9b98c032b9823d238f39910fd094473789cffd27..202cc1563ef5d383192691a30459b85ade10ae11 100644
+index 9b98c032b9823d238f39910fd094473789cffd27..d9ab0451b1579150a2fb880d7e6d2317ce3fd71a 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
 +++ b/apps/web/src/components/Sidebar.logic.test.ts
 @@ -27,6 +27,8 @@ import {
@@ -1667,11 +1856,11 @@ index 9b98c032b9823d238f39910fd094473789cffd27..202cc1563ef5d383192691a30459b85a
  
  import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type Thread } from "../types";
  import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
-+import { sidebarWorkflowRows } from "./sidebar/workflowRows.logic";
++import { sidebarWorkflowRows, workflowInboxGroups } from "./sidebar/workflowRows.logic";
  import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
  
  const localEnvironmentId = EnvironmentId.make("environment-local");
-@@ -249,6 +252,58 @@ describe("resolveThreadStatusPill", () => {
+@@ -249,6 +252,63 @@ describe("resolveThreadStatusPill", () => {
    });
  });
  
@@ -1712,9 +1901,14 @@ index 9b98c032b9823d238f39910fd094473789cffd27..202cc1563ef5d383192691a30459b85a
 +        },
 +      ],
 +    );
-+    expect(rows.groups).toEqual([
-+      { workflow: "intake", items: [asks[0], asks[2]] },
-+      { workflow: "offer", items: [asks[1], asks[3]] },
++    expect(
++      workflowInboxGroups(asks, []).map(({ workflow, items }) => [
++        workflow,
++        items.map((item) => item.kind === "question" && item.question.title),
++      ]),
++    ).toEqual([
++      ["intake", ["first", "second"]],
++      ["offer", ["choice", "third"]],
 +    ]);
 +    const badge = rows.byThread.get(
 +      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
@@ -1730,7 +1924,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..202cc1563ef5d383192691a30459b85a
  function makeThread(overrides: ThreadFixtureOverrides = {}): Thread {
    return makeThreadFixture({
      id: ThreadId.make("thread-1"),
-@@ -454,6 +509,66 @@ describe("navigation after parking a thread", () => {
+@@ -454,6 +514,66 @@ describe("navigation after parking a thread", () => {
    );
  });
  
@@ -1854,17 +2048,23 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..a51c9014807b57905c8376c54d66576c
  
  export function resolveSidebarRowAccessibility(input: {
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f42f553f3 100644
+index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..a64d8694e80ed6906ab7ab5e2b6ddba2a58772d3 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -1,8 +1,20 @@
+@@ -1,8 +1,26 @@
 +import { SidebarWorkflowSessions } from "./sidebar/SidebarWorkflowSessions";
 +import { useWorkflowAttention } from "./workflows/workflowAttention";
-+import { sidebarWorkflowRows } from "./sidebar/workflowRows.logic";
++import { useReportInbox } from "./workflows/ReportInbox";
++import {
++  sidebarWorkflowRows,
++  workflowInboxGroups,
++  workflowInboxLayoutKey,
++} from "./sidebar/workflowRows.logic";
 +import {
 +  type InboxAddress,
 +  InboxQuestionDialog,
-+  SidebarWorkflowQuestions,
++  SidebarWorkflowInbox,
++  useCollapsedInboxWorkflows,
 +} from "./sidebar/SidebarWorkflowNavigation";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -1878,7 +2078,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
  import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
  import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
  import {
-@@ -208,6 +220,8 @@ import {
+@@ -208,6 +226,8 @@ import {
    deleteSelectedThreadEntries,
    isSidebarNestedLinkClick,
    isTrailingDoubleClick,
@@ -1887,7 +2087,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
    orderItemsByPreferredIds,
    planSidebarGroupMove,
    threadGroupDestinations,
-@@ -277,6 +291,7 @@ import {
+@@ -277,6 +297,7 @@ import {
  import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
  import {
    SidebarSearchResultRow,
@@ -1895,7 +2095,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
    SortableThreadRow,
    type SidebarProviderEntry,
    type SidebarSweepAction,
-@@ -1064,6 +1079,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1064,6 +1085,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      select: (matches) =>
        matches.find((match) => isSidebarUtilityPage(match.pathname))?.pathname ?? null,
    });
@@ -1908,7 +2108,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
    const routeDraftThread = useComposerDraftStore((store) =>
      routeTarget?.kind === "draft" ? store.getDraftSession(routeTarget.draftId) : null,
    );
-@@ -1175,6 +1196,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1175,6 +1202,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              ? asLaunchingThread(thread)
              : thread,
          );
@@ -1918,10 +2118,12 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
 +  const [inboxQuestion, setInboxQuestion] = useState<InboxAddress | null>(null);
 +  const workflowsRef = useRef<HTMLButtonElement>(null);
 +  const workflowRows = sidebarWorkflowRows(attention.items, threads, projectGroups);
++  const workflowInbox = workflowInboxGroups(attention.items, useReportInbox());
++  const [collapsedInbox, setCollapsedInbox] = useCollapsedInboxWorkflows();
    const routeRowThreadKey =
      routeThreadRef === null
        ? null
-@@ -1696,6 +1723,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1696,6 +1731,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        routeRowThreadKey !== null && orderedThreadKeysRef.current.includes(routeRowThreadKey)
          ? routeRowThreadKey
          : null;
@@ -1936,7 +2138,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
      if (isModClick) {
        event.preventDefault();
        toggleThreadSelection(threadKey, openThreadKey);
-@@ -1712,6 +1747,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1712,6 +1755,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      }
      navigateToThread(threadRef);
    };
@@ -1944,7 +2146,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
    const handleThreadClickStable = useStableCallback(handleThreadClick);
  
    // Snapshot navigation before partition mutation; background parks use a null plan.
-@@ -1814,7 +1850,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1814,7 +1858,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const coSettlingKeys = new Set(threadKeys);
      for (const threadKey of threadKeys) {
        const thread = threadByKeyRef.current.get(threadKey);
@@ -1953,7 +2155,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
        attemptSettle(scopeThreadRef(thread.environmentId, thread.id), { coSettlingKeys });
      }
    };
-@@ -1879,15 +1915,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1879,15 +1923,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      };
    };
  
@@ -1969,7 +2171,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
    // Folder rows drag out to the composer or onto another project's folder. Folders own their
    // order, so nothing sorts in the list.
    const isContextDrag =
-@@ -2064,6 +2091,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2064,6 +2099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          const thread = threadByKeyRef.current.get(key);
          return (
            thread !== undefined &&
@@ -1977,23 +2179,38 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
            sectionByThreadKeyRef.current.get(key) === originSection &&
            serverConfigs.has(thread.environmentId)
          );
-@@ -2257,6 +2285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2257,6 +2293,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
-+    workflowRows.groups.length === 0 &&
++    workflowInbox.length === 0 &&
      pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2307,6 +2336,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2307,6 +2344,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
      if (
        !hasProjectFolders &&
-+      workflowRows.groups.length === 0 &&
++      workflowInbox.length === 0 &&
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2789,9 +2819,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2389,12 +2427,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     snoozedShelfExpanded,
+     settledShelfExpanded,
+     showEmptyState,
++    workflowInboxLayoutKey(workflowInbox, collapsedInbox),
+   ].join(":");
+   const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
+   useLayoutEffect(() => {
+     shiftGuardRef.current?.update();
+-    // Expanding a shelf or hiding the empty state shifts offsets even for stationary rows.
++    // Expanding a shelf, a workflow's inbox row or hiding the empty state shifts offsets even for stationary rows.
+     const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
+     previousShelfLayoutKeyRef.current = shelfLayoutKey;
+     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
+@@ -2789,9 +2828,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        const api = readLocalApi();
        if (!api) return;
        const selectedThreadKeys = [...useThreadSelectionStore.getState().selectedThreadKeys];
@@ -2007,7 +2224,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
        if (threadKeys.length === 0) return;
        const count = threadKeys.length;
        const selectionNow = new Date();
-@@ -3120,7 +3151,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3120,7 +3160,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          if (!api) return;
          const threadKey = scopedThreadKey(threadRef);
          const selectionState = useThreadSelectionStore.getState();
@@ -2016,7 +2233,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
          if (
            !fromSearch &&
            selectionState.hasSelection() &&
-@@ -3132,8 +3163,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3132,8 +3172,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          // Search results also reach threads in collapsed shelves, which are not rendered rows.
          const thread =
            threadByKeyRef.current.get(threadKey) ??
@@ -2050,7 +2267,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
          const threadWorkspacePath =
            thread.worktreePath ??
            projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-@@ -3498,7 +3553,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3498,7 +3562,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
@@ -2066,7 +2283,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3694,7 +3756,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3694,7 +3765,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  snoozedThreadCount={snoozedThreads.length}
                >
                  <ul
@@ -2075,7 +2292,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                    // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
                    // controls.
                    role="presentation"
-@@ -3736,17 +3798,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3736,17 +3807,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
@@ -2099,7 +2316,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3775,9 +3843,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3775,9 +3852,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                  ? "unsettle"
                                  : "settle"
                            }
@@ -2112,7 +2329,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                            multiplePullRequestsSupported={serverConfigs.has(thread.environmentId)}
                            isPinned={thread.pinnedAt != null}
                            dropVerb={
-@@ -3790,12 +3858,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3790,12 +3867,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            }
                            sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                            snoozedUntil={
@@ -2132,15 +2349,17 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-@@ -3950,6 +4023,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3950,6 +4032,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
 +                      if (item.marker === "active-placeholder") {
 +                        items.push(
-+                          <SidebarWorkflowQuestions
-+                            key="workflow-questions"
-+                            groups={workflowRows.groups}
++                          <SidebarWorkflowInbox
++                            key="workflow-inbox"
++                            groups={workflowInbox}
++                            collapsed={collapsedInbox}
++                            setCollapsed={setCollapsedInbox}
 +                            onOpen={setInboxQuestion}
 +                          />,
 +                        );
@@ -2148,7 +2367,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3958,6 +4040,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3958,6 +4051,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -2156,7 +2375,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..77732c45c1f3d8b8c42c316d6837674f
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4155,9 +4238,144 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4155,9 +4249,144 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                </SidebarSortableContext>
              </DndContext>
            ) : null}
@@ -9122,21 +9341,31 @@ index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff2337eb4f6ac
+index 0000000000000000000000000000000000000000..aad3c3e37c75447d01c04f2dad6db64bbaf28f41
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,259 @@
 +import { Fragment, type RefObject } from "react";
 +import { Link } from "@tanstack/react-router";
++import { useSidebarMobile } from "../ui/sidebar";
 +import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 +import { WorkflowQuestionSurface } from "../workflows/WorkflowQuestionSurface";
 +import { T, useGT } from "gt-react";
-+import { ChevronDownIcon, WorkflowIcon } from "lucide-react";
++import { ChevronDownIcon, FileTextIcon, WorkflowIcon } from "lucide-react";
 +import * as Schema from "effect/Schema";
 +import { useLocalStorage } from "../../hooks/useLocalStorage";
 +import { cn } from "~/lib/utils";
 +import { readableName } from "../workflows/workflowDisplayName";
-+import type { WorkflowQuestionGroup } from "./workflowRows.logic";
++import { RelativeLabel } from "../workflows/WorkflowRunFeed";
++import { useOpenWorkflowReport } from "../workflows/useOpenWorkflowReport";
++import { WorkflowReportLevel } from "../workflows/WorkflowReportContent";
++import { markReportsRead, type WorkflowReport } from "../workflows/workflowReports";
++import { workflowReportKey } from "../workflows/workflowReports.discovery";
++import {
++  workflowInboxItemKey,
++  type WorkflowInboxGroup,
++  type WorkflowInboxItem,
++} from "./workflowRows.logic";
 +import type { AttentionItem } from "../workflows/workflowAttention";
 +import {
 +  sidebarCardHeightRem,
@@ -9154,14 +9383,16 @@ index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff233
 +  reservesWrappedTitle: false,
 +})}rem`;
 +
++/** The heading a row sits under, with the row's place below it. */
++type RowGroup = { id: string; last: boolean } | undefined;
++
 +export function SidebarWorkflowRow({
 +  item,
 +  group,
 +  onOpen,
 +}: {
 +  item: AttentionItem;
-+  /** The heading this row sits under, with the row's place below it. */
-+  group?: { id: string; last: boolean } | undefined;
++  group?: RowGroup;
 +  onOpen: () => void;
 +}) {
 +  const label = useWorkflowBadgeLabel({ count: 1, kind: item.question.kind });
@@ -9190,6 +9421,49 @@ index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff233
 +  );
 +}
 +
++/** An unread report. Opening it marks it read, which takes the row away. */
++function SidebarReportRow({ report, group }: { report: WorkflowReport; group: RowGroup }) {
++  const open = useOpenWorkflowReport();
++  const { isMobile, setOpenMobile } = useSidebarMobile();
++  return (
++    <SidebarRowItem className={group && "relative ps-5"}>
++      {group ? <GroupRail last={group.last} /> : null}
++      <SidebarRowSurface
++        data-sidebar-row={`workflow-report:${workflowReportKey(report)}`}
++        data-sidebar-parent={group?.id}
++        onClick={() => {
++          if (isMobile) setOpenMobile(false);
++          open(report);
++          markReportsRead([report]);
++        }}
++        className={sidebarRowIdleClassName}
++      >
++        <SidebarRowCardBody height={workflowRowHeight}>
++          <div className="flex h-5 min-w-0 items-center gap-1.5">
++            <FileTextIcon aria-hidden className="size-4 shrink-0 text-info-foreground" />
++            <span className="min-w-0 truncate text-sm font-medium" dir="auto">
++              {report.title}
++            </span>
++          </div>
++          <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-xs text-secondary-label">
++            <span className="min-w-0 flex-1 truncate">
++              <WorkflowReportLevel level={report.level} /> ·{" "}
++              {report.run.title || readableName(report.run.workflow)}
++            </span>
++            <span className="shrink-0 tabular-nums">
++              <RelativeLabel value={report.at} />
++            </span>
++          </div>
++        </SidebarRowCardBody>
++      </SidebarRowSurface>
++    </SidebarRowItem>
++  );
++}
++
++// Finished work is good news. Everything else here wants the user to act or look.
++const wantsAction = (item: WorkflowInboxItem) =>
++  item.kind === "question" || item.report.level !== "done";
++
 +// The same rail as a thread group's rows.
 +function GroupRail({ last }: { last: boolean }) {
 +  return (
@@ -9203,25 +9477,27 @@ index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff233
 +  );
 +}
 +
-+const COLLAPSED_KEY = "t3code:sidebar:collapsed-workflow-questions";
++const COLLAPSED_KEY = "t3code:sidebar:collapsed-workflow-inbox";
 +const CollapsedWorkflows = Schema.Array(Schema.String);
 +const NONE_COLLAPSED: readonly string[] = [];
 +
-+/** Open questions above the threads. Several from one workflow share a heading. */
-+export function SidebarWorkflowQuestions({
++export const useCollapsedInboxWorkflows = () =>
++  useLocalStorage(COLLAPSED_KEY, NONE_COLLAPSED, CollapsedWorkflows);
++
++/** Open questions and unread reports above the threads. Several from one workflow share a heading. */
++export function SidebarWorkflowInbox({
 +  groups,
++  collapsed,
++  setCollapsed,
 +  onOpen,
 +}: {
-+  groups: readonly WorkflowQuestionGroup[];
++  groups: readonly WorkflowInboxGroup[];
++  collapsed: readonly string[];
++  setCollapsed: ReturnType<typeof useCollapsedInboxWorkflows>[1];
 +  onOpen: (question: InboxAddress) => void;
 +}) {
-+  const [collapsed, setCollapsed] = useLocalStorage(
-+    COLLAPSED_KEY,
-+    NONE_COLLAPSED,
-+    CollapsedWorkflows,
-+  );
 +  return groups.map(({ workflow, items }) => {
-+    const id = `workflow-questions:${workflow}`;
++    const id = `workflow-inbox:${workflow}`;
 +    const grouped = items.length > 1;
 +    const closed = grouped && collapsed.includes(workflow);
 +    return (
@@ -9247,7 +9523,15 @@ index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff233
 +              <span className="min-w-0 flex-1 truncate" dir="auto">
 +                {readableName(workflow)}
 +              </span>
-+              {closed ? <span aria-hidden className="size-1.5 rounded-full bg-warning" /> : null}
++              {closed ? (
++                <span
++                  aria-hidden
++                  className={cn(
++                    "size-1.5 rounded-full",
++                    items.some(wantsAction) ? "bg-warning" : "bg-success",
++                  )}
++                />
++              ) : null}
 +              <span className="min-w-3 text-center text-xs font-normal text-secondary-label tabular-nums">
 +                {items.length}
 +              </span>
@@ -9256,20 +9540,27 @@ index 0000000000000000000000000000000000000000..6e1535dcb77c1dbd8280d4d1a88ff233
 +        ) : null}
 +        {closed
 +          ? null
-+          : items.map((item, index) => (
-+              <SidebarWorkflowRow
-+                key={item.key}
-+                item={item}
-+                group={grouped ? { id, last: index === items.length - 1 } : undefined}
-+                onOpen={() =>
-+                  onOpen({
-+                    owner: item.owner,
-+                    runId: item.question.runId,
-+                    name: item.question.name,
-+                  })
-+                }
-+              />
-+            ))}
++          : items.map((item, index) => {
++              const group = grouped ? { id, last: index === items.length - 1 } : undefined;
++              if (item.kind === "report") {
++                return (
++                  <SidebarReportRow
++                    key={workflowInboxItemKey(item)}
++                    report={item.report}
++                    group={group}
++                  />
++                );
++              }
++              const { owner, question } = item.question;
++              return (
++                <SidebarWorkflowRow
++                  key={workflowInboxItemKey(item)}
++                  item={item.question}
++                  group={group}
++                  onOpen={() => onOpen({ owner, runId: question.runId, name: question.name })}
++                />
++              );
++            })}
 +      </Fragment>
 +    );
 +  });
@@ -9738,14 +10029,15 @@ index 0000000000000000000000000000000000000000..48b9a2e866c24eab3e6d2f5ca7907533
 +}
 diff --git a/apps/web/src/components/sidebar/workflowRows.logic.ts b/apps/web/src/components/sidebar/workflowRows.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..fc8c741d03abcb3565b19bc7229607035c03adca
+index 0000000000000000000000000000000000000000..81aa9b3e824a7fd2797adeda14c613bb556b7006
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/workflowRows.logic.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,107 @@
 +import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 +import type { AttentionItem } from "../workflows/workflowAttention";
++import { workflowReportKey, type WorkflowReport } from "../workflows/workflowReports.discovery";
 +
 +export type WorkflowBadge = {
 +  count: number;
@@ -9761,39 +10053,83 @@ index 0000000000000000000000000000000000000000..fc8c741d03abcb3565b19bc722960703
 +  });
 +}
 +
-+export interface WorkflowQuestionGroup {
++export type WorkflowInboxItem =
++  | { readonly kind: "question"; readonly at: number; readonly question: AttentionItem }
++  | { readonly kind: "report"; readonly at: number; readonly report: WorkflowReport };
++
++export interface WorkflowInboxGroup {
 +  readonly workflow: string;
-+  readonly items: readonly AttentionItem[];
++  readonly items: readonly WorkflowInboxItem[];
 +}
 +
-+const NO_GROUPS: readonly WorkflowQuestionGroup[] = [];
-+
 +/**
-+ * Lists every open question by the workflow that asks it. A linked chat may be settled, snoozed,
-+ * delegated or far down the list, so its badge never stands in for the question's own row.
++ * What workflows put in front of the user, newest first, by the workflow it comes from: every open
++ * question, and every unread report that is more than routine progress. A linked chat may be
++ * settled, snoozed, delegated or far down the list, so its badge never stands in for these rows.
 + */
++export function workflowInboxGroups(
++  questions: readonly AttentionItem[],
++  unread: readonly WorkflowReport[],
++): readonly WorkflowInboxGroup[] {
++  const items: (WorkflowInboxItem & { readonly workflow: string })[] = [
++    ...questions.map((question) => ({
++      kind: "question" as const,
++      workflow: question.workflow,
++      at: Date.parse(question.question.askedAt) || 0,
++      question,
++    })),
++    ...unread
++      .filter((report) => report.level !== "info")
++      .map((report) => ({
++        kind: "report" as const,
++        workflow: report.run.workflow,
++        at: Date.parse(report.at) || 0,
++        report,
++      })),
++  ].sort((a, b) => b.at - a.at);
++  const groups = new Map<string, WorkflowInboxItem[]>();
++  for (const { workflow, ...item } of items) {
++    const group = groups.get(workflow);
++    if (group) group.push(item);
++    else groups.set(workflow, [item]);
++  }
++  return Array.from(groups, ([workflow, items]) => ({ workflow, items }));
++}
++
++export const workflowInboxItemKey = (item: WorkflowInboxItem) =>
++  item.kind === "question" ? item.question.key : workflowReportKey(item.report);
++
++/** Changes whenever these rows push the threads below them up or down. */
++export const workflowInboxLayoutKey = (
++  groups: readonly WorkflowInboxGroup[],
++  collapsed: readonly string[],
++) =>
++  JSON.stringify(
++    groups.map(({ workflow, items }) => [
++      workflow,
++      collapsed.includes(workflow),
++      items.map(workflowInboxItemKey),
++    ]),
++  );
++
 +export function sidebarWorkflowRows(
 +  items: readonly AttentionItem[],
 +  threads: readonly Pick<
 +    EnvironmentThreadShell,
 +    "id" | "environmentId" | "projectId" | "archivedAt"
 +  >[],
-+  projects: readonly Pick<SidebarProjectSnapshot, "memberProjectRefs" | "projectKey">[],
++  groups: readonly Pick<SidebarProjectSnapshot, "memberProjectRefs" | "projectKey">[],
 +) {
 +  const byThread = new Map<string, WorkflowBadge>();
 +  const byProject = new Map<string, WorkflowBadge>();
-+  const byWorkflow = new Map<string, AttentionItem[]>();
-+  if (items.length === 0) return { byThread, byProject, groups: NO_GROUPS };
++  if (items.length === 0) return { byThread, byProject };
 +  const threadsByKey = new Map(threads.map((t) => [`${t.environmentId}:${t.id}`, t]));
 +  const projectKeys = new Map(
-+    projects.flatMap((group) =>
++    groups.flatMap((group) =>
 +      group.memberProjectRefs.map((ref) => [scopedProjectKey(ref), group.projectKey] as const),
 +    ),
 +  );
 +  for (const item of items) {
-+    const group = byWorkflow.get(item.workflow);
-+    if (group) group.push(item);
-+    else byWorkflow.set(item.workflow, [item]);
 +    const key = item.thread && `${item.thread.environmentId}:${item.thread.threadId}`;
 +    const thread = key ? threadsByKey.get(key) : undefined;
 +    if (thread) {
@@ -9802,11 +10138,7 @@ index 0000000000000000000000000000000000000000..fc8c741d03abcb3565b19bc722960703
 +    }
 +    if (key && thread?.archivedAt === null) accumulate(byThread, key, item);
 +  }
-+  const groups: WorkflowQuestionGroup[] = Array.from(byWorkflow, ([workflow, items]) => ({
-+    workflow,
-+    items,
-+  }));
-+  return { byThread, byProject, groups };
++  return { byThread, byProject };
 +}
 diff --git a/apps/web/src/components/sidebar/workflowShelf.logic.test.ts b/apps/web/src/components/sidebar/workflowShelf.logic.test.ts
 new file mode 100644
@@ -14761,11 +15093,15 @@ index 0000000000000000000000000000000000000000..4a1e3f693217198d4826e610d08f11d2
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReportContent.tsx b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..584109fdf53b799dbe3c0afa1a3183d22794883a
+index 0000000000000000000000000000000000000000..88ed247bb3c08356f17e68004fd017cd7aff4993
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReportContent.tsx
-@@ -0,0 +1,23 @@
-+import { useGT } from "gt-react";
+@@ -0,0 +1,78 @@
++import { useAtomValue } from "@effect/atom-react";
++import { T, useGT } from "gt-react";
++import { AsyncResult } from "effect/reactivity";
++
++import { projectEnvironment } from "../../state/projects";
 +
 +import ChatMarkdown from "../ChatMarkdown";
 +import type { WorkflowReport } from "./workflowReports";
@@ -14782,12 +15118,163 @@ index 0000000000000000000000000000000000000000..584109fdf53b799dbe3c0afa1a3183d2
 +  return <span className={color}>{label}</span>;
 +}
 +
++// T3 shortens a step's result, so a workflow saves a long report on its own machine and journals
++// the title and this path instead.
++const savedReport =
++  /\n\nFull report on the workflow host\n\n(\/.*\/workflow-reports)\/([\da-f]{64}\.md)$/;
++
 +export function WorkflowReportText({ report }: { report: WorkflowReport }) {
-+  const text = report.text.trimStart();
++  const [, folder, file] = savedReport.exec(report.text) ?? [];
++  return folder && file ? (
++    <SavedReportText report={report} folder={folder} file={file} />
++  ) : (
++    <ReportText report={report} text={report.text} />
++  );
++}
++
++function SavedReportText({
++  report,
++  folder,
++  file,
++}: {
++  report: WorkflowReport;
++  folder: string;
++  file: string;
++}) {
++  const result = useAtomValue(
++    projectEnvironment.readFile({
++      environmentId: report.environmentId,
++      input: { cwd: folder, relativePath: file },
++    }),
++  );
++  if (AsyncResult.isInitial(result)) {
++    return (
++      <p role="status" className="text-xs text-muted-foreground">
++        <T>Loading</T>
++      </p>
++    );
++  }
++  // The path still tells the user where the report is when it cannot be read from here.
++  if (!AsyncResult.isSuccess(result)) return <ReportText report={report} text={report.text} />;
++  const { contents, truncated } = result.value;
++  return (
++    <>
++      <ReportText report={report} text={contents} />
++      {truncated ? (
++        <p className="text-xs wrap-anywhere text-muted-foreground">
++          {folder}/{file}
++        </p>
++      ) : null}
++    </>
++  );
++}
++
++function ReportText({ report, text: source }: { report: WorkflowReport; text: string }) {
++  const text = source.trimStart();
 +  const body = text.startsWith(report.title) ? text.slice(report.title.length).trimStart() : text;
 +  if (!body) return null;
 +  return <ChatMarkdown text={body} cwd={undefined} environmentId={report.environmentId} />;
 +}
+diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..3013e2469eb327645e099d23c767d4d324e689bb
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
+@@ -0,0 +1,94 @@
++import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
++import * as Cause from "effect/Cause";
++import { AsyncResult, Atom } from "effect/reactivity";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++import { render } from "../../../test/render";
++import { projectEnvironment } from "../../state/projects";
++import { useOpenWorkflowReport, WorkflowReportFallback } from "./useOpenWorkflowReport";
++import { WorkflowReportText } from "./WorkflowReportContent";
++import { reportForStep } from "./workflowReports";
++
++const environmentId = EnvironmentId.make("owner");
++const file = `${"a1".repeat(32)}.md`;
++const stub = `Client call\n\nFull report on the workflow host\n\n/srv/workflow-reports/${file}`;
++
++const report = (text: string) =>
++  reportForStep(
++    environmentId,
++    {
++      runId: "run",
++      workflow: "call-notes",
++      title: "Client call",
++      status: "running",
++      startedAt: "2026-03-10T10:00:00Z",
++    } as WorkflowRun,
++    {
++      name: "note/ready",
++      kind: "step",
++      status: "completed",
++      startedAt: "2026-03-10T11:00:00Z",
++      result: {
++        schema: "t3wf/note",
++        v: 1,
++        text,
++        level: "done",
++        owner: null,
++        at: "2026-03-10T11:00:00Z",
++      },
++    } as unknown as WorkflowStep,
++  )!;
++
++type ReadFile = ReturnType<typeof projectEnvironment.readFile>;
++
++it("opens a report without a chat in a dialog with the full text of its saved file", async () => {
++  using readFile = vi.spyOn(projectEnvironment, "readFile").mockReturnValue(
++    Atom.make(
++      AsyncResult.success({
++        relativePath: file,
++        contents: "Client call\n\nAgenda for the afternoon",
++        byteLength: 37,
++        truncated: false,
++      }),
++    ) as unknown as ReadFile,
++  );
++  function Open() {
++    const open = useOpenWorkflowReport();
++    return (
++      <button type="button" onClick={() => open(report(stub))}>
++        Open report
++      </button>
++    );
++  }
++  await using screen = await render(
++    <>
++      <Open />
++      <WorkflowReportFallback />
++    </>,
++  );
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  const dialog = page.getByRole("dialog");
++  await expect.element(dialog.getByText("Agenda for the afternoon")).toBeVisible();
++  expect(dialog.element().textContent).not.toContain("workflow-reports");
++  expect(readFile).toHaveBeenCalledWith({
++    environmentId,
++    input: { cwd: "/srv/workflow-reports", relativePath: file },
++  });
++});
++
++it("says where a saved report is when its file cannot be read", async () => {
++  using _readFile = vi
++    .spyOn(projectEnvironment, "readFile")
++    .mockReturnValue(Atom.make(AsyncResult.failure(Cause.fail("missing"))) as unknown as ReadFile);
++  await using screen = await render(<WorkflowReportText report={report(stub)} />);
++  const link = screen.getByRole("button", { name: `File options for ${file}` });
++  await expect.element(link).toBeVisible();
++  expect(link.element().getAttribute("data-markdown-copy")).toContain("/srv/workflow-reports/");
++});
++
++it("reads no file for a report that only mentions one", async () => {
++  using readFile = vi.spyOn(projectEnvironment, "readFile");
++  await using screen = await render(<WorkflowReportText report={report(`${stub}\n\nMore text`)} />);
++  await expect.element(screen.getByText("More text")).toBeVisible();
++  expect(readFile).not.toHaveBeenCalled();
++});
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..4dc81eba346c050c5ff321b966600fee17472b31 100644
 --- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
@@ -16140,7 +16627,7 @@ index 0000000000000000000000000000000000000000..391051a8cd861a0c0824b0d98aad98e2
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowsPage.tsx b/apps/web/src/components/workflows/WorkflowsPage.tsx
-index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b8052b10b 100644
+index bd8c201a3db18a0ec978698295062c57dcdb394b..dbe5ca2ced5e9d0af172c2c971410798ce8aae0a 100644
 --- a/apps/web/src/components/workflows/WorkflowsPage.tsx
 +++ b/apps/web/src/components/workflows/WorkflowsPage.tsx
 @@ -1,10 +1,13 @@
@@ -16167,15 +16654,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { Toggle, ToggleGroup } from "../ui/toggle-group";
  import {
-@@ -33,6 +36,7 @@ import {
- import { WorkspacePageHeader } from "../WorkspacePageHeader";
- import { WorkflowsEmpty } from "./WorkflowsEmpty";
- import { WorkflowInbox } from "./WorkflowInbox";
-+import { WorkflowReportFallback } from "./useOpenWorkflowReport";
- import {
-   activeWorkflowPaneTab,
-   toggleWorkflowPaneTab,
-@@ -45,13 +49,16 @@ const COPY_PATH = "copy-path";
+@@ -45,13 +48,16 @@ const COPY_PATH = "copy-path";
  const WorkflowDefinitionEditor = lazy(() => import("./WorkflowDefinitionEditor"));
  
  export interface WorkflowsSearch extends WorkflowPaneState {
@@ -16193,7 +16672,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
    /** The picked question's run shows in place of the question. */
    readonly detail?: "run";
  }
-@@ -100,6 +107,24 @@ export function WorkflowsPage() {
+@@ -100,6 +106,24 @@ export function WorkflowsPage() {
    const run = search.run === undefined ? {} : { run: search.run };
    const editing = search.definitions === true || search.file !== undefined;
    const queue = search.view === "queue" && !editing;
@@ -16218,7 +16697,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
    const scopeView = queue ? { view: "queue" as const } : {};
    const runOpen = search.detail === "run";
    // Opening or closing what is in place of a question keeps the list, with its place, under it.
-@@ -107,14 +132,18 @@ export function WorkflowsPage() {
+@@ -107,14 +131,18 @@ export function WorkflowsPage() {
    // The two views are one list in two scopes; the list keeps its own pick across the switch.
    const switchView = (next: "all" | "queue") => {
      if ((next === "queue") === queue) return;
@@ -16239,7 +16718,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
      runDetailFrom.current = router.state.location.state.__TSR_index;
      // The entry under it names this run first: a pick in the list does not reach the address,
      // and Back would otherwise land on whatever run the address named before.
-@@ -131,17 +160,6 @@ export function WorkflowsPage() {
+@@ -131,17 +159,6 @@ export function WorkflowsPage() {
        router.history.back();
      } else select({ ...env, ...scopeView, ...run });
    };
@@ -16257,7 +16736,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
    // An open file stays open while its environment is away, so a draft in it is not lost.
    const fileEnvironmentId =
      environmentId ?? (search.file === undefined || turnedOff ? null : asked);
-@@ -196,22 +214,42 @@ export function WorkflowsPage() {
+@@ -196,22 +213,42 @@ export function WorkflowsPage() {
          ? { pane: search.pane }
          : { pane: search.pane, tab: search.tab };
    const shownTab = activeWorkflowPaneTab(pane);
@@ -16304,7 +16783,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
    return (
      <SidebarInset
        {...workspaceAreaProps("workflows", 1)}
-@@ -219,9 +257,12 @@ export function WorkflowsPage() {
+@@ -219,9 +256,12 @@ export function WorkflowsPage() {
      >
        <div className="flex min-h-0 min-w-0 flex-1">
          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -16320,7 +16799,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
                  {editing ? (
                    <button
                      type="button"
-@@ -277,31 +318,44 @@ export function WorkflowsPage() {
+@@ -277,31 +317,44 @@ export function WorkflowsPage() {
                  </>
                )}
              </WorkspaceBreadcrumb>
@@ -16377,7 +16856,7 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
                    {connected.map((environment) => (
                      <SelectItem key={environment.environmentId} value={environment.environmentId}>
                        {environment.label}
-@@ -346,7 +400,12 @@ export function WorkflowsPage() {
+@@ -346,7 +399,11 @@ export function WorkflowsPage() {
                </Button>
              )}
            </WorkspacePageHeader>
@@ -16385,13 +16864,12 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..d3dddccac24f0629ca694dda03e4869b
 +          {questions ? (
 +            <>
 +              <WorkflowQueue key={search.env} search={search} />
-+              <WorkflowReportFallback />
 +            </>
 +          ) : editing && fileEnvironmentId !== null ? (
              <Suspense
                fallback={
                  <p className="p-6 text-sm text-muted-foreground" role="status">
-@@ -390,27 +449,50 @@ export function WorkflowsPage() {
+@@ -390,27 +447,50 @@ export function WorkflowsPage() {
                title={gt`No environment connected`}
                description={gt`Connect an environment to see its workflow runs.`}
              />
@@ -24852,7 +25330,7 @@ index 0000000000000000000000000000000000000000..a5fd0e1173c3d1c42fda1d861e13a2dd
 +]
 diff --git a/docs/internals/workflow-questions/spec.md b/docs/internals/workflow-questions/spec.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f23adc5d95c5417d269cac584b30397302b1ec5
+index 0000000000000000000000000000000000000000..0d18576d1be75e095e38c9168a0861fd09fda22d
 --- /dev/null
 +++ b/docs/internals/workflow-questions/spec.md
 @@ -0,0 +1,88 @@
@@ -24862,15 +25340,15 @@ index 0000000000000000000000000000000000000000..8f23adc5d95c5417d269cac584b30397
 +
 +## The experience to ship
 +
-+Finish an agent turn, hide its chat and leave the native pending request count at zero. While the user is elsewhere, have a disposable workflow ask for approval. The **chat itself** returns to the everyday inbox showing that it needs input. Open it and answer through the familiar **Ask User Question** interface. The workflow receives the answer directly, even though the agent has finished. Repeat with a custom choice from a workflow without a chat. Its standalone inbox row opens the same question interface. Neither path requires a refresh or a visit to Workflows.
++Finish an agent turn, hide its chat and leave the native pending request count at zero. While the user is elsewhere, have a disposable workflow ask for approval. The question gets **its own row** in the everyday inbox. Open it and answer through the familiar **Ask User Question** interface. The workflow receives the answer directly, even though the agent has finished. Repeat with a custom choice from a workflow without a chat. Its row opens the same question interface. Neither path requires a refresh or a visit to Workflows.
 +
 +### Find the question in the everyday inbox
 +
-+- **With a verified, accessible chat**, use its existing thread row. Show the usual needs-input indicator, a small Workflow label and the open workflow question count. Surface it among threads returning from Working. Keep a pinned chat in Pinned. Never add a separate workflow row for the same ask.
-+- Make this a temporary change to sidebar placement only. Show even a hidden, closed, settled or snoozed chat once, without restarting it, marking it unread, unarchiving it or clearing its snooze. Use the arrival time for normal inbox ordering and preserve manual ordering. Renders and reconnects never bump the row.
-+- Group linked questions by chat environment and thread ID. Multiple questions share one chat row. Opening it shows the oldest pending workflow question by default. Keep the current selection on arrival and let the user switch questions. An exact question link takes precedence.
-+- **Without a usable chat**, give each question a compact standalone row in the same list. Show the workflow icon, question title, kind and source. Open the question directly in the inbox. This covers missing, ambiguous or inaccessible links and chats that would require changing saved organization to open. Never create a synthetic chat. If the link becomes usable, move the question to its chat without duplicating it or losing the draft.
-+- Opening, marking read, settling or snoozing a chat never answers a question. While a question remains open, keep it discoverable. After the last question closes, remove the temporary placement and use the thread's current state, including any intervening user changes or native requests. A standalone row disappears on authoritative closure.
++- Give every open question its own compact row, below pinned chats and above the rest, whether or not it has a chat. A linked chat can be settled, snoozed, delegated or far down the list, so its row alone hides questions. Show the workflow icon, question title, kind and source. Open the question directly in the inbox. Never create a synthetic chat.
++- Group the rows by workflow, newest first. Two or more rows from one workflow share a heading that collapses. The choice is remembered on the device.
++- Leave a linked chat where the user put it. Never restart it, mark it unread, unarchive it or clear its snooze. Its row, when listed, shows a small Workflow label and the open question count. Opening it shows the oldest pending workflow question by default. Keep the current selection on arrival and let the user switch questions. An exact question link takes precedence.
++- List unread reports marked done, warning or failed in the same groups. Opening one marks it read and removes its row. Routine reports stay on the Workflows page.
++- Opening, marking read, settling or snoozing a chat never answers a question. While a question remains open, keep it discoverable. Its row disappears on authoritative closure.
 +- Preserve focus and scrolling on updates. Keep **Needs you** as a shortcut to the full question list, including items outside the current folder or project.
 +
 +### Review the full queue
@@ -24934,10 +25412,10 @@ index 0000000000000000000000000000000000000000..8f23adc5d95c5417d269cac584b30397
 +
 +Start with [synthetic cases](fixtures.json). Each entry wraps a contract-shaped question with its owner. These are client examples, never production decisions.
 +
-+- Exercise the release scenario above, including read, snooze, restart and reconnect. Verify hidden state survives and the first snapshot is silent. Verify a single returning chat row, zero duplicate workflow rows and no new agent turn, native request or transcript message. Confirm normal placement resumes after the last ask closes. Repeat with the Working shelf disabled.
-+- Verify a threadless ask opens the same Ask User Question interface from a standalone row. Restore a missing chat link while editing and verify the draft survives with no duplicate row.
++- Exercise the release scenario above, including read, snooze, restart and reconnect. Verify hidden state survives and the first snapshot is silent. Verify one inbox row per ask, a linked chat that stays where it was and no new agent turn, native request or transcript message. Confirm normal placement resumes after the last ask closes. Repeat with the Working shelf disabled.
++- Verify a threadless ask opens the same Ask User Question interface from its row. Restore a missing chat link while editing and verify the draft survives with no duplicate row.
 +- Present a native prompt alongside a workflow question. Answer each independently in both orders. Check that the workflow choice goes only to workflows.answer and the native answer only to its original request.
-+- Show two names on one thread. Expect one chat row, two questions in Needs you and a remaining question after the first closes. Also test the same run/name in different owners. Switch views, follow exact links, preserve separate drafts and rapidly submit from two surfaces. Verify one dispatch per question and correct owner routing.
++- Show two names on one thread. Expect two inbox rows under one heading, two questions in Needs you and a remaining question after the first closes. Also test the same run/name in different owners. Switch views, follow exact links, preserve separate drafts and rapidly submit from two surfaces. Verify one dispatch per question and correct owner routing.
 +- Test generic change with whitespace and continue without a reason. Check blocked links, missing choices, unknown kinds, legacy policy, recovery, absent summaries, conflicting bindings and inaccessible threads.
 +- Simulate another client winning before RPC success, withdrawal, timeout, cancellation, lost response, stale tab, reissued name, partial snapshot, disabled owner and permission loss. Verify no false success, stale submission, replay or misleading zero.
 +- Test keyboard-only, screen-reader announcements and 360 px layout. Check notifications disabled, no body leakage, no automatic selection or submission, and focus after closure.
@@ -24945,7 +25423,7 @@ index 0000000000000000000000000000000000000000..8f23adc5d95c5417d269cac584b30397
 +
 +Implement shared state and reconciliation first, then the shared Ask User Question panel and everyday inbox placement, then the full queue, navigation, run detail and notices. Gate release on both disposable paths. Keep the existing per-environment queue reachable throughout.
 diff --git a/docs/user/workflows.md b/docs/user/workflows.md
-index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..5c684376ea399671c1ef544597c41a6081844398 100644
+index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..f69c1d0d2e9dc5eae5fa709ab2f09c3b126271d5 100644
 --- a/docs/user/workflows.md
 +++ b/docs/user/workflows.md
 @@ -82,7 +82,9 @@ t3 workflow store set <key> '<json>'
@@ -24953,7 +25431,7 @@ index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..5c684376ea399671c1ef544597c41a60
  ## Follow runs, agent threads, and failures
  
 -Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
-+On web and desktop, an open question brings its chat back to the sidebar with a Workflow indicator. If there is no accessible chat, the question appears on its own. Open **Needs you** to review questions across environments. Choose an option, add a reason if required, then select **Submit answer**. Policy decisions ask for confirmation. Opening or settling a chat leaves the workflow question pending.
++On web and desktop, every open question has its own row in the sidebar, below pinned chats and above the rest. Its chat shows a Workflow indicator and stays where you left it. Unread reports marked done, warning or failed are listed the same way until you open them. Two or more rows from one workflow share a heading that collapses. Open **Needs you** to review questions across environments. Choose an option, add a reason if required, then select **Submit answer**. Policy decisions ask for confirmation. Opening or settling a chat leaves the workflow question pending.
 +
 +Use **Open workflows** in the command palette to inspect **All runs**, including older runs that need attention. J and K move through that list. Use L to open a linked issue or pull request. Open a run to read its steps and agent threads or to resume or cancel it.
  

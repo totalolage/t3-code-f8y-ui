@@ -1,6 +1,6 @@
 # T3 Code F8Y UI
 
-My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
+My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions and reports in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
 
 This implementation pins Living Front-end in `frontend.lock` and applies `compat.patch` followed by `personal.patch`. The first patch brings overlapping T3 changes into the stable base and adds the shared workflow decision component. Keep that component in the first patch so the commit still contributes changes when replayed on a newer release that already has the upstream edits. The second patch integrates the F8Y customizations. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
 
@@ -12,7 +12,7 @@ This is an experimental, independent integration. The initial source is [v0.1.16
 
 **Workflows** lists the run that created the conversation and active runs with a matching owner tag or thread subject in the same environment. Each row says what the run is about and what it is doing, most urgent first. Selecting one opens it beside the chat with its open question, current standing, history and a closed technical log. Enable Workflows in Settings → Labs on that environment. The sidebar shelf lists every open run in the environments you are connected to, whether or not this client has its agent threads. It leaves out runs that belong only to archived projects. T3 sends its newest 500 runs, so the frontend remembers open runs it has seen and reads older ones separately until they end. A run that left that window before this client ever connected cannot be found.
 
-The inbox lists every open workflow question above your threads, including one tied to a settled thread. Several from the same workflow share a heading that collapses. The thread keeps its badge and stays where you left it.
+The inbox lists every open workflow question below your pinned threads and above the rest, including one tied to a settled thread. Several from the same workflow share a heading that collapses. The thread keeps its badge and stays where you left it. Unread workflow reports marked done, warning or failed sit under the same headings until you open them. Routine updates stay in Reports on the Workflows page. A report that a workflow saved to its own `workflow-reports` folder opens in full.
 
 A workflow describes itself. It journals a step named `status/<slug>` whenever its situation changes, and the latest one in journal order is current:
 
