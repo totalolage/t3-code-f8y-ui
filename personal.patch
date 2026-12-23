@@ -345,7 +345,7 @@ index de322f5061ccd97deb44af23fd05bcff8e001687..5bc9089210e1ee2129a07fb834ee74a0
      if (!workflowRun) {
        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cffbf7db63 100644
+index b67dc6082ca6893f5cb691c078ed7e95f256eeab..85f7c18349b123ee36a59e6be891bf29c1dd8732 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,8 @@
@@ -389,7 +389,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cf
  
  function project(id: string): Project {
    return {
-@@ -701,6 +707,322 @@ describe("sidebar thread click", () => {
+@@ -701,6 +707,323 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -529,7 +529,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cf
 +it("lists unread workflow reports beside the threads until they are opened", async () => {
 +  vi.mocked(useProjects).mockReturnValue([project("workflow")]);
 +  vi.mocked(useQuietThreadShells).mockReturnValue([]);
-+  const report = (slug: string, level: string, minute: number) =>
++  const report = (slug: string, inbox: boolean, minute: number) =>
 +    workflowReports.reportForStep(
 +      EnvironmentId.make("local"),
 +      { runId: "run", workflow: "call-notes", title: "Client call", status: "running" } as never,
@@ -541,16 +541,17 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cf
 +          schema: "t3wf/note",
 +          v: 1,
 +          text: `${slug} title`,
-+          level,
++          level: "done",
++          inbox,
 +          owner: null,
 +          at: `2026-01-02T00:0${minute}:00Z`,
 +        },
 +      } as never,
 +    )!;
 +  const unread = Atom.make([
-+    report("older", "done", 1),
-+    report("routine", "info", 2),
-+    report("newer", "warn", 3),
++    report("older", true, 1),
++    report("routine", false, 2),
++    report("newer", true, 3),
 +  ]);
 +  const registry = AtomRegistry.make();
 +  using _reports = vi.spyOn(reportInbox, "useReportInbox").mockImplementation(function useUnread() {
@@ -712,7 +713,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..8d7f70e872c2086f489a5c4649fc98cf
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -800,6 +1122,1126 @@ function overflowingParts(card: HTMLElement) {
+@@ -800,6 +1123,1126 @@ function overflowingParts(card: HTMLElement) {
    });
  }
  
@@ -10029,7 +10030,7 @@ index 0000000000000000000000000000000000000000..48b9a2e866c24eab3e6d2f5ca7907533
 +}
 diff --git a/apps/web/src/components/sidebar/workflowRows.logic.ts b/apps/web/src/components/sidebar/workflowRows.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..81aa9b3e824a7fd2797adeda14c613bb556b7006
+index 0000000000000000000000000000000000000000..aea383dd59af7003c906b69ec339232ac6545d2a
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/workflowRows.logic.ts
 @@ -0,0 +1,107 @@
@@ -10064,7 +10065,7 @@ index 0000000000000000000000000000000000000000..81aa9b3e824a7fd2797adeda14c613bb
 +
 +/**
 + * What workflows put in front of the user, newest first, by the workflow it comes from: every open
-+ * question, and every unread report that is more than routine progress. A linked chat may be
++ * question, and every unread report its workflow says is for the user. A linked chat may be
 + * settled, snoozed, delegated or far down the list, so its badge never stands in for these rows.
 + */
 +export function workflowInboxGroups(
@@ -10079,7 +10080,7 @@ index 0000000000000000000000000000000000000000..81aa9b3e824a7fd2797adeda14c613bb
 +      question,
 +    })),
 +    ...unread
-+      .filter((report) => report.level !== "info")
++      .filter((report) => report.inbox)
 +      .map((report) => ({
 +        kind: "report" as const,
 +        workflow: report.run.workflow,
@@ -15093,7 +15094,7 @@ index 0000000000000000000000000000000000000000..4a1e3f693217198d4826e610d08f11d2
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReportContent.tsx b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2d701acb539cd4b5ead95b3daadbf1096b61361e
+index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd2341d22bdf
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 @@ -0,0 +1,81 @@
@@ -15105,6 +15106,7 @@ index 0000000000000000000000000000000000000000..2d701acb539cd4b5ead95b3daadbf109
 +import { projectEnvironment } from "../../state/projects";
 +
 +import ChatMarkdown from "../ChatMarkdown";
++import { reportBody } from "./reportText";
 +import type { WorkflowReport } from "./workflowReports";
 +
 +export function WorkflowReportLevel({ level }: { level: WorkflowReport["level"] }) {
@@ -15172,18 +15174,17 @@ index 0000000000000000000000000000000000000000..2d701acb539cd4b5ead95b3daadbf109
 +  );
 +}
 +
-+function ReportText({ report, text: source }: { report: WorkflowReport; text: string }) {
-+  const text = source.trimStart();
-+  const body = text.startsWith(report.title) ? text.slice(report.title.length).trimStart() : text;
++function ReportText({ report, text }: { report: WorkflowReport; text: string }) {
++  const body = reportBody(text, report.title);
 +  if (!body) return null;
 +  return <ChatMarkdown text={body} cwd={undefined} environmentId={report.environmentId} />;
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1cc924d4e123b16890401569f2d5193028e88ef6
+index 0000000000000000000000000000000000000000..8b0a9cd8b7e88ef5513eaca3f333bf6c18ef1471
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,154 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { RegistryContext } from "@effect/atom-react";
 +import * as Cause from "effect/Cause";
@@ -15262,6 +15263,36 @@ index 0000000000000000000000000000000000000000..1cc924d4e123b16890401569f2d51930
 +    environmentId,
 +    input: { cwd: "/srv/workflow-reports", relativePath: file },
 +  });
++  await userEvent.keyboard("{Escape}");
++  await expect.element(dialog).not.toBeInTheDocument();
++});
++
++it("gives a report written as one long line a short heading and short paragraphs", async () => {
++  const sentence =
++    "The change keeps the reason and drops anything that could be private to a user. ";
++  function Open() {
++    const open = useOpenWorkflowReport();
++    return (
++      <button
++        type="button"
++        onClick={() => open(report(`Pull request opened. ${sentence.repeat(8)}`))}
++      >
++        Open report
++      </button>
++    );
++  }
++  await using screen = await render(
++    <>
++      <Open />
++      <WorkflowReportFallback />
++    </>,
++  );
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  const dialog = page.getByRole("dialog");
++  await expect
++    .element(dialog.getByRole("heading", { name: "Pull request opened", exact: true }))
++    .toBeVisible();
++  expect(dialog.element().querySelectorAll(".chat-markdown p").length).toBeGreaterThan(2);
 +});
 +
 +it("keeps a saved report on screen when its server disconnects", async () => {
@@ -16975,10 +17006,10 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..dbe5ca2ced5e9d0af172c2c971410798
        </div>
 diff --git a/apps/web/src/components/workflows/reportGroups.test.ts b/apps/web/src/components/workflows/reportGroups.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7941fd84474cd82bf08840524ca4287cfea154f
+index 0000000000000000000000000000000000000000..11be29b42582c8503d81814d39f4b42d0fac4c2e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportGroups.test.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +import { EnvironmentId, ThreadId, type WorkflowStep } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
 +import { reportGroups } from "./reportGroups";
@@ -17016,6 +17047,7 @@ index 0000000000000000000000000000000000000000..f7941fd84474cd82bf08840524ca4287
 +    step: step("note/" + second, second, second),
 +    title: id,
 +    text: id,
++    inbox: false,
 +    run: {
 +      runId: id,
 +      workflow: "check",
@@ -17071,12 +17103,139 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +  }
 +  return groups;
 +}
+diff --git a/apps/web/src/components/workflows/reportText.test.ts b/apps/web/src/components/workflows/reportText.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d0f172dd273078f35c2d1abd93444bfa9c18f8a5
+--- /dev/null
++++ b/apps/web/src/components/workflows/reportText.test.ts
+@@ -0,0 +1,55 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { reportBody, reportTitle } from "./reportText";
++
++const wall =
++  "Pull request opened: Opened PR #12 (not merged). Failures were logged without a reason because the sanitizer dropped it, including the cause that the driver gave. They now log the operation, the state and the server message for infrastructure errors, redacted and capped. Socket errors log their code. Other causes are still dropped because they can hold private values.";
++
++describe("report title", () => {
++  it.each([
++    ["a short first line", "Sheet ready\n\nBody", "Sheet ready"],
++    [
++      "the longest opening clause that fits",
++      wall,
++      "Pull request opened: Opened PR #12 (not merged)",
++    ],
++    [
++      "a clause before a colon",
++      `T-1: coverage impaired for the tracker (sub_1): state check failed: ${"command ".repeat(8)}`,
++      "T-1: coverage impaired for the tracker (sub_1): state check failed",
++    ],
++    ["whole words when there is no clause", "word ".repeat(40), `${"word ".repeat(16).trim()}…`],
++    ["a single long word", "x".repeat(200), `${"x".repeat(80)}…`],
++    ["nothing", "", ""],
++  ])("takes %s", (_, text, title) => {
++    expect(reportTitle(text)).toBe(title);
++  });
++});
++
++describe("report body", () => {
++  it("breaks a wall of sentences into short paragraphs and loses none of it", () => {
++    const body = reportBody(wall, reportTitle(wall));
++    const paragraphs = body.split("\n\n");
++    expect(paragraphs.length).toBeGreaterThan(1);
++    expect(paragraphs[0]).toMatch(/^Failures were logged/);
++    expect(`${reportTitle(wall)}. ${paragraphs.join(" ")}`).toBe(wall);
++  });
++
++  it("keeps the whole text below a heading that was cut mid-sentence", () => {
++    const text = "word ".repeat(40).trim();
++    expect(reportBody(text, reportTitle(text))).toBe(text);
++  });
++
++  it("leaves lists, code and short text as they were written", () => {
++    const long = "One sentence here. ".repeat(30).trim();
++    const text = `Title\n\n- ${long}\n\n\`\`\`\n${long}\n\`\`\`\n\nShort. Text.`;
++    expect(reportBody(text, "Title")).toBe(text.slice("Title\n\n".length));
++  });
++
++  it("does not break inside code or a link", () => {
++    const code = `Run \`${"First. Second. ".repeat(30)}\` now.`;
++    const link = `See [${"First. Second. ".repeat(30)}](https://example.com) now.`;
++    expect(reportBody(code, "")).toBe(code);
++    expect(reportBody(link, "")).toBe(link);
++  });
++});
+diff --git a/apps/web/src/components/workflows/reportText.ts b/apps/web/src/components/workflows/reportText.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..133b7c112e6095be77007f59c7962479afb277bb
+--- /dev/null
++++ b/apps/web/src/components/workflows/reportText.ts
+@@ -0,0 +1,60 @@
++const TITLE_MAX = 80;
++const PARAGRAPH_MAX = 320;
++const PARAGRAPH_MIN = 120;
++
++/**
++ * A heading that fits on a line or two. Some workflows write the whole report as one line, so a long
++ * first line gives up its opening clause instead.
++ */
++export function reportTitle(text: string): string {
++  const line = text.trimStart().split(/\r?\n/, 1)[0]!.trim();
++  if (line.length <= TITLE_MAX) return line;
++  let end = 0;
++  for (const { index } of line.slice(0, TITLE_MAX + 2).matchAll(/[.:;!?](?=\s)/g)) end = index;
++  if (end > 0) return line.slice(0, end);
++  const cut = line.slice(0, TITLE_MAX);
++  return `${cut.slice(0, cut.lastIndexOf(" ") + 1 || TITLE_MAX).trimEnd()}…`;
++}
++
++const count = (text: string, mark: string) => text.split(mark).length - 1;
++const markdownClosed = (text: string) =>
++  count(text, "`") % 2 === 0 &&
++  count(text, "**") % 2 === 0 &&
++  count(text, "[") === count(text, "]");
++
++/** Breaks a wall of sentences into short paragraphs. */
++function shortParagraphs(line: string): string {
++  // Lists, quotes, headings, tables, HTML and indented code keep the shape their author gave them.
++  if (line.length <= PARAGRAPH_MAX || /^(?:\s|[-*+>#|<]|\d+[.)]\s)/.test(line)) return line;
++  const paragraphs: string[] = [];
++  let paragraph = "";
++  for (const sentence of line.split(/(?<=[.!?])\s+(?=[\p{Lu}"“([`])/u)) {
++    paragraph = paragraph ? `${paragraph} ${sentence}` : sentence;
++    if (paragraph.length < PARAGRAPH_MIN || !markdownClosed(paragraph)) continue;
++    paragraphs.push(paragraph);
++    paragraph = "";
++  }
++  if (paragraph) paragraphs.push(paragraph);
++  return paragraphs.join("\n\n");
++}
++
++/** What a report says below its heading, as Markdown. */
++export function reportBody(text: string, title: string): string {
++  const source = text.trimStart();
++  const body = source.startsWith(title)
++    ? source.slice(title.length).replace(/^[.:;!?]*\s+/, "")
++    : source;
++  let fence = "";
++  return body
++    .split(/\r?\n/)
++    .map((line) => {
++      const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
++      if (fence) {
++        if (mark.startsWith(fence)) fence = "";
++        return line;
++      }
++      fence = mark;
++      return mark ? line : shortParagraphs(line);
++    })
++    .join("\n");
++}
 diff --git a/apps/web/src/components/workflows/useOpenWorkflowReport.tsx b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e7165bfc95d9683f86b98f04e4c20261b7ae1dc1
+index 0000000000000000000000000000000000000000..bec546b594e0d0ddb096688ee774912a64336db3
 --- /dev/null
 +++ b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,114 @@
 +import { useEffect } from "react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -17095,6 +17254,7 @@ index 0000000000000000000000000000000000000000..e7165bfc95d9683f86b98f04e4c20261
 +  DialogPopup,
 +  DialogTitle,
 +} from "../ui/dialog";
++import { readableName } from "./workflowDisplayName";
 +import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
 +import type { WorkflowReport } from "./workflowReports";
 +
@@ -17174,12 +17334,12 @@ index 0000000000000000000000000000000000000000..e7165bfc95d9683f86b98f04e4c20261
 +      }}
 +    >
 +      {report && (
-+        <DialogPopup>
++        <DialogPopup className="max-w-2xl">
 +          <DialogHeader>
-+            <DialogTitle className="me-6 break-words">{report.title}</DialogTitle>
++            <DialogTitle className="me-6">{report.title}</DialogTitle>
 +            <DialogDescription>
-+              {report.run.title || report.run.workflow} ·{" "}
-+              <WorkflowReportLevel level={report.level} />
++              <WorkflowReportLevel level={report.level} /> ·{" "}
++              {report.run.title || readableName(report.run.workflow)}
 +            </DialogDescription>
 +          </DialogHeader>
 +          <DialogPanel>
@@ -18851,10 +19011,10 @@ index 0000000000000000000000000000000000000000..526a8153acb584af14ed7a7a9fcc5095
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c4072d377999
+index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380995c4ff0
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,245 @@
 +import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 +import {
 +  ThreadId,
@@ -18864,6 +19024,8 @@ index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c407
 +  type WorkflowStep,
 +} from "@t3tools/contracts";
 +
++import { reportTitle } from "./reportText";
++
 +export interface WorkflowReport {
 +  environmentId: EnvironmentId;
 +  run: WorkflowRun;
@@ -18872,6 +19034,8 @@ index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c407
 +  title: string;
 +  text: string;
 +  level: "info" | "warn" | "failed" | "done";
++  /** The workflow says the user has to act on this or asked to receive it. */
++  inbox: boolean;
 +  at: string;
 +}
 +
@@ -18887,6 +19051,10 @@ index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c407
 +  }
 +  return run.subject ? thread(workflowReferenceThreadId(run.subject)) : null;
 +}
++
++// Workflows written before `inbox` do not say which notes are for the user. Their failures and
++// finished sheets are. Remove this once every running workflow sets the field.
++const undeclaredSheet = "note/sheet";
 +
 +export function reportForStep(
 +  environmentId: EnvironmentId,
@@ -18913,21 +19081,32 @@ index 0000000000000000000000000000000000000000..1b9b62a3e19df725ada8415740f8c407
 +      result.level === "done") &&
 +    "at" in result &&
 +    typeof result.at === "string"
-+      ? ({ text: result.text, level: result.level, at: result.at, owner: result.owner } as const)
++      ? ({
++          text: result.text,
++          level: result.level,
++          at: result.at,
++          owner: result.owner,
++          inbox: "inbox" in result ? result.inbox : undefined,
++        } as const)
 +      : null;
 +  // The server can store a large result as a cut JSON string, or omit it before the value is stored.
 +  const fallback = step.status === "failed" || result === null || typeof result === "string";
 +  if (note === null && !fallback) return null;
 +
 +  const text = note?.text ?? "";
++  const level = note?.level ?? (step.status === "failed" ? "failed" : "info");
 +  return {
 +    environmentId,
 +    run,
 +    step,
 +    owner: thread(note?.owner) ?? runOwner(run),
-+    title: text.trimStart().split(/\r?\n/, 1)[0]?.trim() || step.name,
++    title: reportTitle(text) || step.name,
 +    text,
-+    level: note?.level ?? (step.status === "failed" ? "failed" : "info"),
++    level,
++    inbox:
++      typeof note?.inbox === "boolean"
++        ? note.inbox
++        : level === "failed" || step.name === undeclaredSheet,
 +    at: note?.at || step.endedAt || step.startedAt,
 +  };
 +}
@@ -19141,10 +19320,10 @@ index 0000000000000000000000000000000000000000..942192dce4a54afa39c5e8ffaccbf65a
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.test.ts b/apps/web/src/components/workflows/workflowReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..05a3d42683e65c00eab5c63e8b6b874d641243de
+index 0000000000000000000000000000000000000000..831df7495cd868754684aefdfd7e7c5de91f2790
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.test.ts
-@@ -0,0 +1,233 @@
+@@ -0,0 +1,249 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -19241,6 +19420,22 @@ index 0000000000000000000000000000000000000000..05a3d42683e65c00eab5c63e8b6b874d
 +    );
 +    expect(reportForStep(a, { ...run, subject }, untargeted)?.owner).toBe("subject");
 +    expect(reportForStep(a, run, step)?.owner).toBe("from-note");
++  });
++
++  it.each([
++    ["a marked note", { ...note, inbox: true }, "note/first", true],
++    [
++      "a failure marked as not for the user",
++      { ...note, level: "failed", inbox: false },
++      "note/first",
++      false,
++    ],
++    ["an unmarked warning", note, "note/first", false],
++    ["an unmarked finished note", { ...note, level: "done" }, "note/first", false],
++    ["an unmarked failure", { ...note, level: "failed" }, "note/first", true],
++    ["an unmarked sheet", { ...note, level: "done" }, "note/sheet", true],
++  ])("decides whether %s goes to the inbox", (_, result, name, inbox) => {
++    expect(reportForStep(a, run, { ...step, name, result })?.inbox).toBe(inbox);
 +  });
 +
 +  it("uses a stable per-environment journal key even when an initially missing result arrives", () => {
@@ -25363,7 +25558,7 @@ index 0000000000000000000000000000000000000000..a5fd0e1173c3d1c42fda1d861e13a2dd
 +]
 diff --git a/docs/internals/workflow-questions/spec.md b/docs/internals/workflow-questions/spec.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d18576d1be75e095e38c9168a0861fd09fda22d
+index 0000000000000000000000000000000000000000..0826f1578ad0f9de516d7704ee18aaec8d43e52e
 --- /dev/null
 +++ b/docs/internals/workflow-questions/spec.md
 @@ -0,0 +1,88 @@
@@ -25380,7 +25575,7 @@ index 0000000000000000000000000000000000000000..0d18576d1be75e095e38c9168a0861fd
 +- Give every open question its own compact row, below pinned chats and above the rest, whether or not it has a chat. A linked chat can be settled, snoozed, delegated or far down the list, so its row alone hides questions. Show the workflow icon, question title, kind and source. Open the question directly in the inbox. Never create a synthetic chat.
 +- Group the rows by workflow, newest first. Two or more rows from one workflow share a heading that collapses. The choice is remembered on the device.
 +- Leave a linked chat where the user put it. Never restart it, mark it unread, unarchive it or clear its snooze. Its row, when listed, shows a small Workflow label and the open question count. Opening it shows the oldest pending workflow question by default. Keep the current selection on arrival and let the user switch questions. An exact question link takes precedence.
-+- List unread reports marked done, warning or failed in the same groups. Opening one marks it read and removes its row. Routine reports stay on the Workflows page.
++- List an unread report in the same groups only when its record sets `inbox: true`. A workflow sets it when the user has to act and no open question covers it, or when the user asked to receive the result. The level only colors the row. Opening a report marks it read and removes its row. Every other report stays on the Workflows page. A record without the field counts as marked only when it failed or is a finished sheet (`note/sheet`), until every workflow sets it.
 +- Opening, marking read, settling or snoozing a chat never answers a question. While a question remains open, keep it discoverable. Its row disappears on authoritative closure.
 +- Preserve focus and scrolling on updates. Keep **Needs you** as a shortcut to the full question list, including items outside the current folder or project.
 +
@@ -25456,7 +25651,7 @@ index 0000000000000000000000000000000000000000..0d18576d1be75e095e38c9168a0861fd
 +
 +Implement shared state and reconciliation first, then the shared Ask User Question panel and everyday inbox placement, then the full queue, navigation, run detail and notices. Gate release on both disposable paths. Keep the existing per-environment queue reachable throughout.
 diff --git a/docs/user/workflows.md b/docs/user/workflows.md
-index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..f69c1d0d2e9dc5eae5fa709ab2f09c3b126271d5 100644
+index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..a4acc76f68d18fea561dd30a13feff76d57b6fbc 100644
 --- a/docs/user/workflows.md
 +++ b/docs/user/workflows.md
 @@ -82,7 +82,9 @@ t3 workflow store set <key> '<json>'
@@ -25464,7 +25659,7 @@ index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..f69c1d0d2e9dc5eae5fa709ab2f09c3b
  ## Follow runs, agent threads, and failures
  
 -Open **Open workflows** from the command palette (web/desktop). **Needs you** lists the questions waiting on you and moves to the next one once you answer; **All runs** lists recent runs, along with any older ones that still need you. Either way, pick a run to answer its question right there (press a number, then Enter), open its linked issue or pull request with L, read its steps and agent threads, or resume or cancel it. J and K move through the list.
-+On web and desktop, every open question has its own row in the sidebar, below pinned chats and above the rest. Its chat shows a Workflow indicator and stays where you left it. Unread reports marked done, warning or failed are listed the same way until you open them. Two or more rows from one workflow share a heading that collapses. Open **Needs you** to review questions across environments. Choose an option, add a reason if required, then select **Submit answer**. Policy decisions ask for confirmation. Opening or settling a chat leaves the workflow question pending.
++On web and desktop, every open question has its own row in the sidebar, below pinned chats and above the rest. Its chat shows a Workflow indicator and stays where you left it. Unread reports that a workflow marks for you are listed the same way until you open them. Every other report stays on the Workflows page. Two or more rows from one workflow share a heading that collapses. Open **Needs you** to review questions across environments. Choose an option, add a reason if required, then select **Submit answer**. Policy decisions ask for confirmation. Opening or settling a chat leaves the workflow question pending.
 +
 +Use **Open workflows** in the command palette to inspect **All runs**, including older runs that need attention. J and K move through that list. Use L to open a linked issue or pull request. Open a run to read its steps and agent threads or to resume or cancel it.
  
