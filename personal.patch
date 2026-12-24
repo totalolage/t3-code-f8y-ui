@@ -345,7 +345,7 @@ index de322f5061ccd97deb44af23fd05bcff8e001687..5bc9089210e1ee2129a07fb834ee74a0
      if (!workflowRun) {
        const owner = thread ?? drafts.getDraftThreadByRef(ref) ?? familyRow(ownerFamilies, ref);
 diff --git a/apps/web/src/components/Sidebar.browser.test.tsx b/apps/web/src/components/Sidebar.browser.test.tsx
-index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7d1c67dde 100644
+index b67dc6082ca6893f5cb691c078ed7e95f256eeab..a356f1e6baebb9c33bbf30f5e6592ff4e70acab0 100644
 --- a/apps/web/src/components/Sidebar.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.browser.test.tsx
 @@ -1,3 +1,8 @@
@@ -357,16 +357,18 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
  import appCss from "../index.css?inline";
  import {
    createMemoryHistory,
-@@ -27,7 +32,8 @@ import {
+@@ -27,8 +32,9 @@ import {
  } from "@t3tools/contracts";
  import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
  import { isMacPlatform } from "@t3tools/shared/keybindings";
 -import { AsyncResult } from "effect/reactivity";
+-import { describe, expect, it, vi } from "vite-plus/test";
 +import { RegistryContext, useAtomValue } from "@effect/atom-react";
 +import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
- import { describe, expect, it, vi } from "vite-plus/test";
++import { describe, expect, it, vi, onTestFinished } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  import { useState } from "react";
+ 
 @@ -66,6 +72,10 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
    const actual = await original();
    return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
@@ -389,7 +391,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
  
  function project(id: string): Project {
    return {
-@@ -701,6 +707,382 @@ describe("sidebar thread click", () => {
+@@ -701,6 +707,394 @@ describe("sidebar thread click", () => {
    });
  });
  
@@ -526,7 +528,13 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
 +  },
 +);
 +
-+it("lists unread workflow reports beside the threads until they are opened", async () => {
++it("keeps an opened report in the inbox until it is snoozed or settled", async () => {
++  const clear = () => {
++    for (const key of ["t3:workflow-notes:v1", "settled-expanded", "snoozed-expanded"])
++      window.localStorage.removeItem(key.startsWith("t3:") ? key : `t3code:sidebar:${key}`);
++  };
++  clear();
++  onTestFinished(clear);
 +  vi.mocked(useProjects).mockReturnValue([project("workflow")]);
 +  vi.mocked(useQuietThreadShells).mockReturnValue([]);
 +  const report = (slug: string, inbox: boolean, minute: number) =>
@@ -548,42 +556,48 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
 +        },
 +      } as never,
 +    )!;
-+  const unread = Atom.make([
-+    report("older", true, 1),
-+    report("routine", false, 2),
-+    report("newer", true, 3),
-+  ]);
-+  const registry = AtomRegistry.make();
-+  using _reports = vi.spyOn(reportInbox, "useReportInbox").mockImplementation(function useUnread() {
-+    return useAtomValue(unread);
-+  });
-+  using markRead = vi.spyOn(workflowReports, "markReportsRead").mockImplementation((read) => {
-+    registry.set(
-+      unread,
-+      registry.get(unread).filter((item) => !read.includes(item)),
-+    );
++  const reports = [report("older", true, 1), report("routine", false, 2), report("newer", true, 3)];
++  using _reports = vi.spyOn(reportInbox, "useReportInbox").mockImplementation(function useInbox() {
++    return workflowReports.useNoteShelves(reports);
 +  });
 +  await using screen = await render(
-+    <RegistryContext.Provider value={registry}>
-+      <SidebarProvider>
-+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-+      </SidebarProvider>
-+    </RegistryContext.Provider>,
++    <SidebarProvider>
++      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
++    </SidebarProvider>,
 +  );
-+  const rows = () =>
++  const rows = (parent: string) =>
 +    Array.from(
 +      screen.container.querySelectorAll<HTMLElement>('[data-sidebar-row^="workflow-report:"]'),
-+    );
-+  expect(rows().map((row) => row.textContent)).toEqual([
-+    expect.stringContaining("newer title"),
-+    expect.stringContaining("older title"),
-+  ]);
++    )
++      .filter((row) => (row.dataset.sidebarParent ?? "").startsWith(parent))
++      .map((row) => /\w+ title/.exec(row.textContent)?.[0]);
++  const row = (title: string) =>
++    screen.getByRole("button", { name: new RegExp(title) }).filter({ hasText: title });
++  expect(rows("workflow-inbox:")).toEqual(["newer title", "older title"]);
 +  await expect.element(screen.getByRole("button", { name: /^Call notes ?2$/ })).toBeVisible();
-+  const [newer] = registry.get(unread).slice(-1);
++
 +  await userEvent.click(screen.getByText("newer title"));
-+  expect(markRead).toHaveBeenCalledWith([newer]);
-+  expect(rows().map((row) => row.textContent)).toEqual([expect.stringContaining("older title")]);
-+  expect(screen.container.querySelector('[data-sidebar-row^="workflow-inbox:"]')).toBeNull();
++  expect(rows("workflow-inbox:")).toEqual(["newer title", "older title"]);
++
++  await userEvent.hover(screen.getByText("newer title"));
++  await userEvent.click(row("newer title").getByRole("button", { name: "Settle" }));
++  expect(rows("")).toEqual(["older title"]);
++  await userEvent.click(screen.getByTestId("sidebar-settled-shelf-toggle"));
++  expect(rows("shelf:settled")).toEqual(["newer title"]);
++  await userEvent.hover(screen.getByText("newer title"));
++  await userEvent.click(row("newer title").getByRole("button", { name: "Un-settle" }));
++  expect(rows("workflow-inbox:")).toEqual(["newer title", "older title"]);
++
++  await userEvent.hover(screen.getByText("older title"));
++  await userEvent.click(row("older title").getByRole("button", { name: "Snooze" }));
++  await userEvent.click(page.getByRole("menuitem").first());
++  const snoozedShelf = screen.getByTestId("sidebar-snoozed-shelf-toggle");
++  await expect.element(snoozedShelf).toHaveTextContent("Snoozed1");
++  await userEvent.click(snoozedShelf);
++  expect(rows("shelf:snoozed")).toEqual(["older title"]);
++  await userEvent.hover(screen.getByText("older title"));
++  await userEvent.click(row("older title").getByRole("button", { name: "Wake" }));
++  expect(rows("workflow-inbox:")).toEqual(["newer title", "older title"]);
 +});
 +
 +describe("workflow rows above the threads", () => {
@@ -772,7 +786,7 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
  describe("sidebar settled pagination", () => {
    it("retries a failed page without revealing another one", async () => {
      // Threads below `loaded` are listed; a page past them fails while `failing` is set.
-@@ -800,6 +1182,489 @@ function overflowingParts(card: HTMLElement) {
+@@ -800,6 +1194,489 @@ function overflowingParts(card: HTMLElement) {
    });
  }
  
@@ -1263,10 +1277,10 @@ index b67dc6082ca6893f5cb691c078ed7e95f256eeab..841c3b69d3f48a6643c60f0b938bf5a7
    const states = ["plain", "long", "linked", "working", "pinned"] as const;
    const RUNNING_TERMINALS = ["term-1"];
 diff --git a/apps/web/src/components/Sidebar.drag.test.ts b/apps/web/src/components/Sidebar.drag.test.ts
-index 7ec30c3463747432704d6678487111ba4d6a84a2..41ae9d3a59d462f91bb13c2e0fe10390e6f7a845 100644
+index 7ec30c3463747432704d6678487111ba4d6a84a2..215f990b073576edf6829808b2304e95974bc18b 100644
 --- a/apps/web/src/components/Sidebar.drag.test.ts
 +++ b/apps/web/src/components/Sidebar.drag.test.ts
-@@ -74,6 +74,42 @@ function preview(
+@@ -74,6 +74,74 @@ function preview(
    );
  }
  
@@ -1306,22 +1320,55 @@ index 7ec30c3463747432704d6678487111ba4d6a84a2..41ae9d3a59d462f91bb13c2e0fe10390
 +  });
 +});
 +
++describe("workflow reports on the shelves", () => {
++  const snoozed = marker("workflow-note:snoozed:run");
++  const settled = marker("workflow-note:settled:run");
++  const items = [
++    pinnedHeader,
++    divider,
++    marker("active-placeholder"),
++    thread("a", "active"),
++    thread("b", "active"),
++    marker("snoozed-header"),
++    snoozed,
++    settledHeader,
++    settled,
++    marker("settled-placeholder"),
++    thread("done", "settled"),
++  ];
++  const input = { items, settledOrder: ["done"], settledExpanded: true };
++
++  it("keep their room while a thread moves within its section", () => {
++    const result = preview(input, "b", "a");
++    for (const item of [snoozed, settled, thread("done", "settled")])
++      expect(result.get(sidebarListItemId(item))).toEqual(stationary);
++  });
++
++  it("take a thread for the shelf they are on, unless that is Snoozed", () => {
++    expect(resolveSidebarDropTarget(items, "b", sidebarListItemId(settled))?.section).toBe(
++      "settled",
++    );
++    expect(resolveSidebarDropTarget(items, "b", sidebarListItemId(snoozed))).toBeNull();
++  });
++});
++
  describe("sidebar collision detection", () => {
    function collisionArgs(blockedAboveSource = false) {
      const rows = [thread("source", "active"), thread("blocked", "active")];
 diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
-index 0235b717ca442b52166b80bdd456a751d3644ac2..c26d7debf219bec0a949735104e31fbfda368687 100644
+index 0235b717ca442b52166b80bdd456a751d3644ac2..33401c1b1611dec86b514604a7bfec076fb70963 100644
 --- a/apps/web/src/components/Sidebar.drag.ts
 +++ b/apps/web/src/components/Sidebar.drag.ts
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  import { closestCenter, type CollisionDetection, type Modifier } from "@dnd-kit/core";
  import type { SortingStrategy } from "@dnd-kit/sortable";
  import {
 +  isSidebarInboxRow,
++  isSidebarNoteRow,
    resolveSidebarDropTarget,
    sidebarListItemId,
    sidebarMarkerId,
-@@ -31,7 +32,8 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
+@@ -31,7 +33,8 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
      item.marker === "settled-header");
  
  const endsSection = (item: SidebarListItem) =>
@@ -1331,7 +1378,7 @@ index 0235b717ca442b52166b80bdd456a751d3644ac2..c26d7debf219bec0a949735104e31fbf
  
  /**
   * The row a dragged group is over. A heading and its member rows move as one block, which can be
-@@ -294,6 +296,7 @@ export function createSidebarSortingStrategy(input: {
+@@ -294,21 +297,24 @@ export function createSidebarSortingStrategy(input: {
      };
      marker("pinned-header");
      projected.push(...groups.pinned);
@@ -1339,6 +1386,24 @@ index 0235b717ca442b52166b80bdd456a751d3644ac2..c26d7debf219bec0a949735104e31fbf
      marker("pinned-divider");
      section("active");
      if (items.some((item) => item.kind === "marker" && item.marker === "working-header")) {
+       marker("working-header");
+       projected.push(...groups.working);
+     }
++    const snoozedNotes = items.filter((item) => isSidebarNoteRow(item, "snoozed"));
+     if (
+       groups.snoozed.length > 0 ||
+       ((active.section !== "snoozed" || (input.snoozedThreadCount ?? 0) > 1) &&
+         items.some((item) => item.kind === "marker" && item.marker === "snoozed-header"))
+     ) {
+       marker("snoozed-header");
+-      projected.push(...groups.snoozed);
++      projected.push(...snoozedNotes, ...groups.snoozed);
+     }
+     marker("settled-header");
++    projected.push(...items.filter((item) => isSidebarNoteRow(item, "settled")));
+     section("settled");
+     const heights = projected.map((item) => {
+       const index = indices.get(sidebarListItemId(item));
 diff --git a/apps/web/src/components/Sidebar.logic.test.ts b/apps/web/src/components/Sidebar.logic.test.ts
 index 9b98c032b9823d238f39910fd094473789cffd27..d9ab0451b1579150a2fb880d7e6d2317ce3fd71a 100644
 --- a/apps/web/src/components/Sidebar.logic.test.ts
@@ -1492,7 +1557,7 @@ index 9b98c032b9823d238f39910fd094473789cffd27..d9ab0451b1579150a2fb880d7e6d2317
    it.each([
      {
 diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index 53b0697d65047101a803ffcdf9b4984e85b30818..7911d413e91a897ac3b78e6715c3082f03901bd6 100644
+index 53b0697d65047101a803ffcdf9b4984e85b30818..8e7b844acc9439b358f8a1dfe3088bf062ed95ee 100644
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
 @@ -48,6 +48,8 @@ import {
@@ -1547,22 +1612,27 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..7911d413e91a897ac3b78e6715c3082f
  export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
  
  export function resolveSidebarRowAccessibility(input: {
-@@ -218,7 +256,13 @@ export type SidebarListMarker =
+@@ -218,7 +256,18 @@ export type SidebarListMarker =
    | "pinned-divider"
    | "working-header"
    | "snoozed-header"
 -  | "settled-header";
 +  | "settled-header"
 +  /** One row of the workflow inbox, which sits between Pinned and Active. */
-+  | SidebarInboxMarker;
++  | SidebarInboxMarker
++  | SidebarNoteMarker;
 +export type SidebarInboxMarker = `workflow-inbox:${string}`;
++/** A workflow report the user snoozed or settled, listed first on that shelf. */
++export type SidebarNoteMarker = `workflow-note:${"snoozed" | "settled"}:${string}`;
 +
 +export const isSidebarInboxRow = (item: SidebarListItem | undefined) =>
 +  item?.kind === "marker" && item.marker.startsWith("workflow-inbox:");
++export const isSidebarNoteRow = (item: SidebarListItem, shelf: "snoozed" | "settled") =>
++  item.kind === "marker" && item.marker.startsWith(`workflow-note:${shelf}:`);
  
  export function sidebarMarkerId(marker: SidebarListMarker): string {
    return `${SIDEBAR_MARKER_PREFIX}${marker}`;
-@@ -386,9 +430,12 @@ export function resolveSidebarDropTarget(
+@@ -386,9 +435,12 @@ export function resolveSidebarDropTarget(
      const item = moved[index];
      if (!item) return null;
      if (item.kind === "marker") {
@@ -1579,27 +1649,29 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..7911d413e91a897ac3b78e6715c3082f
          : null;
      }
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7feb1d401e4 100644
+index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..78511fb00cdc2f4ae1ca9c7680ce2021c9d0cf3b 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
-@@ -1,3 +1,16 @@
+@@ -1,3 +1,18 @@
 +import { useWorkflowAttention } from "./workflows/workflowAttention";
 +import { useReportInbox } from "./workflows/ReportInbox";
 +import {
 +  sidebarWorkflowRows,
 +  workflowInboxGroups,
 +  workflowInboxRowIds,
++  workflowNoteRowId,
 +} from "./sidebar/workflowRows.logic";
 +import {
 +  type InboxAddress,
 +  InboxQuestionDialog,
++  SidebarReportShelf,
 +  SidebarWorkflowInbox,
 +  useCollapsedInboxWorkflows,
 +} from "./sidebar/SidebarWorkflowNavigation";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { msg, T, useGT, useMessages, plural, part } from "gt-react";
  import { m } from "../i18n/messages";
-@@ -208,6 +221,8 @@ import {
+@@ -208,6 +223,8 @@ import {
    deleteSelectedThreadEntries,
    isSidebarNestedLinkClick,
    isTrailingDoubleClick,
@@ -1608,7 +1680,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
    orderItemsByPreferredIds,
    planSidebarGroupMove,
    threadGroupDestinations,
-@@ -1175,6 +1190,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1175,6 +1192,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              ? asLaunchingThread(thread)
              : thread,
          );
@@ -1618,21 +1690,28 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
 +  const [inboxQuestion, setInboxQuestion] = useState<InboxAddress | null>(null);
 +  const workflowsRef = useRef<HTMLButtonElement>(null);
 +  const workflowRows = sidebarWorkflowRows(attention.items, threads, projectGroups);
-+  const workflowInbox = workflowInboxGroups(attention.items, useReportInbox());
++  const reports = useReportInbox();
++  const workflowInbox = workflowInboxGroups(attention.items, reports.open);
 +  const [collapsedInbox, setCollapsedInbox] = useCollapsedInboxWorkflows();
 +  const inboxRowIds = workflowInboxRowIds(workflowInbox, collapsedInbox);
    const routeRowThreadKey =
      routeThreadRef === null
        ? null
-@@ -2257,6 +2281,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2257,7 +2284,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const canShowEmptyState =
      !isSearchingThreads &&
      !hasProjectFolders &&
+-    pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
 +    workflowInbox.length === 0 &&
-     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
++    pinnedThreads.length +
++      activeThreads.length +
++      workingThreads.length +
++      snoozedThreads.length +
++      reports.snoozed.length ===
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
-@@ -2307,6 +2332,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+   const showEmptyState = useComposerDraftStore(
+@@ -2307,10 +2339,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
      if (
        !hasProjectFolders &&
@@ -1640,7 +1719,13 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
        pinnedThreads.length +
          activeThreads.length +
          workingThreads.length +
-@@ -2319,6 +2345,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+         snoozedThreads.length +
++        reports.snoozed.length +
++        reports.settled.length +
+         settledCount ===
+         0
+     ) {
+@@ -2319,6 +2354,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
      const pinnedRows = rowsOf(pinnedThreads, "pinned");
      items.push(...pinnedRows);
@@ -1648,11 +1733,34 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
      items.push({ kind: "marker", marker: "pinned-divider" });
      const activeRows = rowsOf(activeThreads, "active");
      items.push({ kind: "marker", marker: "active-placeholder" });
-@@ -2389,12 +2416,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2327,11 +2363,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+       items.push({ kind: "marker", marker: "working-header" });
+       items.push(...rowsOf(visibleWorkingThreads, "working"));
+     }
+-    if (snoozedThreads.length > 0) {
++    const noteRows = (shelf: "snoozed" | "settled") =>
++      reports[shelf].map((report) => ({
++        kind: "marker" as const,
++        marker: workflowNoteRowId(shelf, report),
++      }));
++    if (snoozedThreads.length + reports.snoozed.length > 0) {
+       items.push({ kind: "marker", marker: "snoozed-header" });
++      if (snoozedShelfExpanded) items.push(...noteRows("snoozed"));
+       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
+     }
+     items.push({ kind: "marker", marker: "settled-header" });
++    if (settledShelfExpanded) items.push(...noteRows("settled"));
+     const settledRows = rowsOf(renderedSettledThreads, "settled");
+     items.push({ kind: "marker", marker: "settled-placeholder" });
+     items.push(...settledRows);
+@@ -2389,12 +2432,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      snoozedShelfExpanded,
      settledShelfExpanded,
      showEmptyState,
 +    ...inboxRowIds,
++    ...(["snoozed", "settled"] as const).flatMap((shelf) =>
++      reports[shelf].map((report) => workflowNoteRowId(shelf, report)),
++    ),
    ].join(":");
    const previousShelfLayoutKeyRef = useRef(shelfLayoutKey);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records moved rows and updates list motion after each layout-affecting commit
@@ -1663,7 +1771,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
      const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
      previousShelfLayoutKeyRef.current = shelfLayoutKey;
      listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-@@ -3498,7 +3526,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3498,7 +3545,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
@@ -1679,7 +1787,16 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
        <SidebarContent
          ref={sidebarContentRef}
          className="min-h-full"
-@@ -3736,6 +3771,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3691,7 +3745,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                 settledExpanded={settledShelfExpanded}
+                 settledVisibleCount={settledVisibleCount}
+                 routeThreadKey={routeRowThreadKey}
+-                snoozedThreadCount={snoozedThreads.length}
++                snoozedThreadCount={snoozedThreads.length + reports.snoozed.length}
+               >
+                 <ul
+                   ref={attachTreeRef}
+@@ -3736,6 +3790,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
@@ -1688,7 +1805,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
                        return (
                          <MemoSortableThreadRow
                            key={threadKey}
-@@ -3747,6 +3784,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3747,6 +3803,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              optimisticDrop !== null
                            }
                            thread={thread}
@@ -1696,7 +1813,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -3790,12 +3828,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3790,12 +3847,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            }
                            sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                            snoozedUntil={
@@ -1716,7 +1833,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-@@ -3950,6 +3993,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3950,6 +4012,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -1734,7 +1851,7 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -3958,6 +4012,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3958,6 +4031,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -1742,7 +1859,63 @@ index b073d2c2a1544bb218fa7c2afd62096fcd8a276b..37adc2d82f3ce5510bd579051b54d7fe
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onToggle={toggleProjectFolder}
-@@ -4157,7 +4212,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4066,13 +4140,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                               marker="snoozed-header"
+                               className={cn(workingThreads.length === 0 && "mt-auto")}
+                               label={gt({ context: "sidebar section" })`Snoozed`}
+-                              count={snoozedThreads.length}
++                              count={snoozedThreads.length + reports.snoozed.length}
+                               toggle={{
+                                 expanded: snoozedShelfExpanded,
+                                 onToggle: toggleSnoozedShelf,
+                               }}
+                             />,
+                           );
++                          if (snoozedShelfExpanded) {
++                            items.push(
++                              <SidebarReportShelf
++                                key="snoozed-reports"
++                                shelf="snoozed"
++                                reports={reports}
++                              />,
++                            );
++                          }
+                           break;
+                         case "settled-header":
+                           items.push(
+@@ -4080,10 +4163,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                               key="settled-shelf-header"
+                               marker="settled-header"
+                               className={cn(
+-                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
++                                workingThreads.length +
++                                  snoozedThreads.length +
++                                  reports.snoozed.length ===
++                                  0 && "mt-auto",
+                               )}
+                               label={gt({ context: "sidebar section" })`Settled`}
+-                              count={settledCount}
++                              count={settledCount + reports.settled.length}
+                               dragging={from !== null}
+                               isDropTarget={dragTargetSection === "settled"}
+                               toggle={{
+@@ -4092,6 +4178,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                               }}
+                             />,
+                           );
++                          if (settledShelfExpanded) {
++                            items.push(
++                              <SidebarReportShelf
++                                key="settled-reports"
++                                shelf="settled"
++                                reports={reports}
++                              />,
++                            );
++                          }
+                           break;
+                         case "settled-placeholder":
+                           items.push(
+@@ -4157,7 +4252,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            ) : null}
          </SidebarGroup>
        </SidebarContent>
@@ -8510,41 +8683,59 @@ index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e7787faa6
+index 0000000000000000000000000000000000000000..ec2b335ff45ec774f6029478d89da9a4310a26da
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
-@@ -0,0 +1,267 @@
-+import { Fragment, type RefObject } from "react";
+@@ -0,0 +1,437 @@
++import { Fragment, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 +import { Link } from "@tanstack/react-router";
 +import { useSidebarMobile } from "../ui/sidebar";
 +import { Dialog, DialogPanel, DialogPopup, DialogTitle } from "../ui/dialog";
 +import { WorkflowQuestionSurface } from "../workflows/WorkflowQuestionSurface";
-+import { T, useGT } from "gt-react";
-+import { ChevronDownIcon, FileTextIcon, WorkflowIcon } from "lucide-react";
++import { T, useGT, useMessages } from "gt-react";
++import {
++  AlarmClockOffIcon,
++  CheckIcon,
++  ChevronDownIcon,
++  ClockIcon,
++  FileTextIcon,
++  Undo2Icon,
++  WorkflowIcon,
++} from "lucide-react";
 +import * as Schema from "effect/Schema";
 +import { useLocalStorage } from "../../hooks/useLocalStorage";
 +import { cn } from "~/lib/utils";
++import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
++import { workflowReportActionLabels } from "../threadActionMenu.logic";
++import { MenuTrigger } from "../ui/menu";
++import { ReportSnoozeMenu } from "../workflows/ReportSnoozeMenu";
++import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++import { useWorkflowReportActions } from "../workflows/useWorkflowReportActions";
++import type { WorkflowNoteShelves } from "../workflows/workflowNotes";
 +import { readableName } from "../workflows/workflowDisplayName";
 +import { RelativeLabel } from "../workflows/WorkflowRunFeed";
 +import { useOpenWorkflowReport } from "../workflows/useOpenWorkflowReport";
 +import { WorkflowReportLevel } from "../workflows/WorkflowReportContent";
-+import { markReportsRead, type WorkflowReport } from "../workflows/workflowReports";
++import type { WorkflowReport } from "../workflows/workflowReports";
 +import { workflowReportKey } from "../workflows/workflowReports.discovery";
 +import {
 +  workflowInboxHeadingId,
 +  workflowInboxItemKey,
 +  workflowInboxRowId,
++  workflowNoteRowId,
 +  type WorkflowInboxGroup,
 +  type WorkflowInboxItem,
 +} from "./workflowRows.logic";
 +import type { AttentionItem } from "../workflows/workflowAttention";
 +import {
++  activateOnEnterOrSpace,
 +  sidebarCardHeightRem,
 +  SidebarRowCardBody,
 +  SidebarRowSurface,
 +  sidebarRowIdleClassName,
 +} from "./SidebarRowCard";
 +import { SortableSidebarMarker } from "./SidebarListMarkers";
++import { SnoozeWakeLabel } from "./SidebarThreadRow";
 +import { useWorkflowBadgeLabel } from "./SidebarWorkflowBadge";
 +
 +const workflowRowHeight = `${sidebarCardHeightRem({
@@ -8595,26 +8786,130 @@ index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e
 +  );
 +}
 +
-+/** An unread report. Opening it marks it read, which takes the row away. */
-+function SidebarReportRow({ report, group }: { report: WorkflowReport; group: RowGroup }) {
++const rowActionClassName =
++  "inline-flex h-full cursor-pointer items-center rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground";
++
++function RowAction(props: { label: string; onClick: () => void; children: ReactNode }) {
++  return (
++    <SharedTooltipTrigger
++      side="right"
++      render={
++        <button
++          type="button"
++          aria-label={props.label}
++          onClick={(event) => {
++            event.stopPropagation();
++            props.onClick();
++          }}
++          className={rowActionClassName}
++        />
++      }
++      label={props.label}
++    >
++      {props.children}
++    </SharedTooltipTrigger>
++  );
++}
++
++/** The time of a report, which gives way to the same actions a thread row shows on hover. */
++function ReportRowEnd({
++  actions,
++  children,
++}: {
++  actions: ReturnType<typeof useWorkflowReportActions>;
++  children: ReactNode;
++}) {
++  const labels = workflowReportActionLabels(useMessages());
++  const [snoozing, setSnoozing] = useState(false);
++  const { status, settle, restore } = actions;
++  return (
++    <span className="group/end relative flex shrink-0 items-center self-stretch text-xs text-secondary-label">
++      <span
++        className={cn(
++          "tabular-nums group-any-hover/sidebar-row:hidden group-has-[:focus-visible]/end:hidden",
++          snoozing && "hidden",
++        )}
++      >
++        {children}
++      </span>
++      <span
++        className={cn(
++          "pointer-events-none absolute inset-y-0 right-0 -mr-1 flex items-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:static has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100",
++          snoozing && "pointer-events-auto static opacity-100",
++        )}
++      >
++        {status === "open" ? (
++          <>
++            <ReportSnoozeMenu open={snoozing} onOpenChange={setSnoozing} actions={actions}>
++              <SharedTooltipTrigger
++                render={
++                  <MenuTrigger
++                    render={
++                      <button
++                        type="button"
++                        aria-label={labels.snooze}
++                        onClick={(event) => event.stopPropagation()}
++                        className={rowActionClassName}
++                      />
++                    }
++                  />
++                }
++                label={labels.snooze}
++              >
++                <ClockIcon className="size-3" />
++              </SharedTooltipTrigger>
++            </ReportSnoozeMenu>
++            <RowAction label={labels.settle} onClick={settle}>
++              <CheckIcon className="size-3" />
++            </RowAction>
++          </>
++        ) : status === "snoozed" ? (
++          <RowAction label={labels.unsnooze} onClick={restore}>
++            <AlarmClockOffIcon className="size-3" />
++          </RowAction>
++        ) : (
++          <RowAction label={labels.unsettle} onClick={restore}>
++            <Undo2Icon className="size-3.5" />
++          </RowAction>
++        )}
++      </span>
++    </span>
++  );
++}
++
++function useReportRow(report: WorkflowReport) {
 +  const open = useOpenWorkflowReport();
 +  const { isMobile, setOpenMobile } = useSidebarMobile();
++  const actions = useWorkflowReportActions(report);
++  const surface = {
++    "data-sidebar-row": `workflow-report:${workflowReportKey(report)}`,
++    onClick: () => {
++      if (isMobile) setOpenMobile(false);
++      open(report);
++    },
++    onContextMenu: (event) => {
++      event.preventDefault();
++      void actions.showMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
++    },
++    onKeyDown: (event) => {
++      if (event.target === event.currentTarget) openContextMenuFromKeyboard(event);
++      activateOnEnterOrSpace(event);
++    },
++    className: sidebarRowIdleClassName,
++  } satisfies ComponentProps<typeof SidebarRowSurface> & { "data-sidebar-row": string };
++  return { actions, surface };
++}
++
++/** A report in the inbox. Opening it changes nothing; it leaves when the user parks it. */
++function SidebarReportRow({ report, group }: { report: WorkflowReport; group: RowGroup }) {
++  const { actions, surface } = useReportRow(report);
 +  return (
 +    <SortableSidebarMarker
 +      marker={workflowInboxRowId(workflowReportKey(report))}
 +      className={cn("py-0.5", group && "relative ps-5")}
 +    >
 +      {group ? <GroupRail last={group.last} /> : null}
-+      <SidebarRowSurface
-+        data-sidebar-row={`workflow-report:${workflowReportKey(report)}`}
-+        data-sidebar-parent={group?.id}
-+        onClick={() => {
-+          if (isMobile) setOpenMobile(false);
-+          open(report);
-+          markReportsRead([report]);
-+        }}
-+        className={sidebarRowIdleClassName}
-+      >
++      <SidebarRowSurface {...surface} data-sidebar-parent={group?.id}>
 +        <SidebarRowCardBody height={workflowRowHeight}>
 +          <div className="flex h-5 min-w-0 items-center gap-1.5">
 +            <FileTextIcon aria-hidden className="size-4 shrink-0 text-info-foreground" />
@@ -8627,14 +8922,62 @@ index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e
 +              <WorkflowReportLevel level={report.level} /> ·{" "}
 +              {report.run.title || readableName(report.run.workflow)}
 +            </span>
-+            <span className="shrink-0 tabular-nums">
++            <ReportRowEnd actions={actions}>
 +              <RelativeLabel value={report.at} />
-+            </span>
++            </ReportRowEnd>
 +          </div>
 +        </SidebarRowCardBody>
 +      </SidebarRowSurface>
 +    </SortableSidebarMarker>
 +  );
++}
++
++function ShelfReportRow({
++  report,
++  shelf,
++  children,
++}: {
++  report: WorkflowReport;
++  shelf: "snoozed" | "settled";
++  children: ReactNode;
++}) {
++  const { actions, surface } = useReportRow(report);
++  return (
++    <SortableSidebarMarker marker={workflowNoteRowId(shelf, report)} className="py-0.5">
++      <SidebarRowSurface {...surface} data-sidebar-parent={`shelf:${shelf}`}>
++        <SidebarRowCardBody height="2.25rem">
++          <div className="flex h-5 min-w-0 items-center gap-1.5">
++            <FileTextIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
++            <span className="min-w-0 flex-1 truncate text-sm" dir="auto">
++              {report.title}
++            </span>
++            <ReportRowEnd actions={actions}>{children}</ReportRowEnd>
++          </div>
++        </SidebarRowCardBody>
++      </SidebarRowSurface>
++    </SortableSidebarMarker>
++  );
++}
++
++/** The reports the user snoozed or settled, on the shelf that holds such threads. */
++export function SidebarReportShelf({
++  shelf,
++  reports,
++}: {
++  shelf: "snoozed" | "settled";
++  reports: WorkflowNoteShelves;
++}) {
++  return shelf === "snoozed"
++    ? reports.snoozed.map((report) => (
++        <ShelfReportRow key={workflowReportKey(report)} report={report} shelf={shelf}>
++          <SnoozeWakeLabel snoozedUntil={report.snoozedUntil} />
++        </ShelfReportRow>
++      ))
++    : reports.settled.map((report) => (
++        <ShelfReportRow key={workflowReportKey(report)} report={report} shelf={shelf}>
++          <RelativeLabel value={report.settledAt} />
++        </ShelfReportRow>
++      ));
 +}
 +
 +// Finished work is good news. Everything else here wants the user to act or look.
@@ -8661,7 +9004,7 @@ index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e
 +export const useCollapsedInboxWorkflows = () =>
 +  useLocalStorage(COLLAPSED_KEY, NONE_COLLAPSED, CollapsedWorkflows);
 +
-+/** Open questions and unread reports above the threads. Several from one workflow share a heading. */
++/** Open questions and reports above the threads. Several from one workflow share a heading. */
 +export function SidebarWorkflowInbox({
 +  groups,
 +  collapsed,
@@ -8783,15 +9126,15 @@ index 0000000000000000000000000000000000000000..79dde3520606594c58cb59b7390c153e
 +}
 diff --git a/apps/web/src/components/sidebar/workflowRows.logic.ts b/apps/web/src/components/sidebar/workflowRows.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e94040c0e2983
+index 0000000000000000000000000000000000000000..ad7088cd66487be09fdd72ebd600e73f7bf7dc80
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/workflowRows.logic.ts
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,117 @@
 +import { scopedProjectKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 +import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 +import type { AttentionItem } from "../workflows/workflowAttention";
-+import type { SidebarInboxMarker } from "../Sidebar.logic";
++import type { SidebarInboxMarker, SidebarNoteMarker } from "../Sidebar.logic";
 +import { workflowReportKey, type WorkflowReport } from "../workflows/workflowReports.discovery";
 +
 +export type WorkflowBadge = {
@@ -8819,12 +9162,13 @@ index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e9404
 +
 +/**
 + * What workflows put in front of the user, newest first, by the workflow it comes from: every open
-+ * question, and every unread report its workflow says is for the user. A linked chat may be
-+ * settled, snoozed, delegated or far down the list, so its badge never stands in for these rows.
++ * question, and every report its workflow says is for the user until they snooze or settle it. A
++ * report whose snooze ended counts as new. A linked chat may be settled, snoozed, delegated or far
++ * down the list, so its badge never stands in for these rows.
 + */
 +export function workflowInboxGroups(
 +  questions: readonly AttentionItem[],
-+  unread: readonly WorkflowReport[],
++  reports: readonly WorkflowReport[],
 +): readonly WorkflowInboxGroup[] {
 +  const items: (WorkflowInboxItem & { readonly workflow: string })[] = [
 +    ...questions.map((question) => ({
@@ -8833,12 +9177,12 @@ index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e9404
 +      at: Date.parse(question.question.askedAt) || 0,
 +      question,
 +    })),
-+    ...unread
++    ...reports
 +      .filter((report) => report.inbox)
 +      .map((report) => ({
 +        kind: "report" as const,
 +        workflow: report.run.workflow,
-+        at: Date.parse(report.at) || 0,
++        at: Date.parse(report.returnedAt ?? report.at) || 0,
 +        report,
 +      })),
 +  ].sort((a, b) => b.at - a.at);
@@ -8857,6 +9201,11 @@ index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e9404
 +export const workflowInboxHeadingId = (workflow: string): SidebarInboxMarker =>
 +  `workflow-inbox:${workflow}`;
 +export const workflowInboxRowId = (key: string): SidebarInboxMarker => `workflow-inbox:row:${key}`;
++
++export const workflowNoteRowId = (
++  shelf: "snoozed" | "settled",
++  report: WorkflowReport,
++): SidebarNoteMarker => `workflow-note:${shelf}:${workflowReportKey(report)}`;
 +
 +/** The rows the inbox draws, in order. The threads below move whenever these change. */
 +export const workflowInboxRowIds = (
@@ -8898,6 +9247,61 @@ index 0000000000000000000000000000000000000000..642ee578de9d037f1ddf1f3cef2e9404
 +  }
 +  return { byThread, byProject };
 +}
+diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
+index cf9d0cbce05fc7635ca0e8a6aa0289f3c68333c8..b73c5ab02867afbc83829b59511840e66cfbd021 100644
+--- a/apps/web/src/components/threadActionMenu.logic.ts
++++ b/apps/web/src/components/threadActionMenu.logic.ts
+@@ -270,7 +270,7 @@ function withShortcutDetails(
+ function snoozeChildren(
+   presets: ReadonlyArray<SnoozePreset>,
+   resolve: MessageResolver,
+-): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
++): ReadonlyArray<ContextMenuItem<`snooze:${string}`>> {
+   return [
+     ...presets.map((preset) => ({
+       id: `snooze:${preset.id}` as const,
+@@ -285,6 +285,41 @@ function snoozeChildren(
+   ];
+ }
+ 
++export type WorkflowReportMenuId = Extract<
++  ThreadActionMenuId,
++  "settle" | "unsettle" | "snooze" | `snooze:${string}` | "unsnooze"
++>;
++
++/** The labels a workflow report shares with a thread. */
++export const workflowReportActionLabels = (resolve: MessageResolver) => ({
++  settle: resolve(msg({ context: "verb, settle the thread" })`Settle`),
++  unsettle: resolve(msg({ context: "verb, un-settle the thread" })`Un-settle`),
++  snooze: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
++  unsnooze: resolve(msg({ context: "verb, wake a snoozed thread" })`Wake`),
++});
++
++export function buildWorkflowReportMenuItems(
++  status: "open" | "snoozed" | "settled",
++  presets: ReadonlyArray<SnoozePreset>,
++  resolve: MessageResolver,
++): ReadonlyArray<ContextMenuItem<WorkflowReportMenuId>> {
++  const labels = workflowReportActionLabels(resolve);
++  if (status === "settled") {
++    return [{ id: "unsettle", label: labels.unsettle, icon: "circle-check" }];
++  }
++  return [
++    { id: "settle", label: labels.settle, icon: "circle-check" },
++    status === "snoozed"
++      ? { id: "unsnooze", label: labels.unsnooze, icon: "clock" }
++      : {
++          id: "snooze",
++          label: labels.snooze,
++          icon: "clock",
++          children: snoozeChildren(presets, resolve),
++        },
++  ];
++}
++
+ /** Thread identifiers first, then workspace details. */
+ function copyChildren(
+   branch: string | null,
 diff --git a/apps/web/src/components/ui/menu.tsx b/apps/web/src/components/ui/menu.tsx
 index 91fedfe6781ba7ed19cf1fe2a9d40a8a0e7621ae..8002dc2af8fa415a5226d8b5eabce55a5e943df1 100644
 --- a/apps/web/src/components/ui/menu.tsx
@@ -8970,21 +9374,22 @@ index 515a3f976dfe152e7fb9851cfd803496584fa280..8172680d36c46f9768a007652e9fb7ba
                onKeyDown={toast.transitionStatus === "ending" ? undefined : consumeToastEscape}
 diff --git a/apps/web/src/components/workflows/ReportInbox.tsx b/apps/web/src/components/workflows/ReportInbox.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8e3ac17619657df7cddf50fe4afe0a89a8e8dda
+index 0000000000000000000000000000000000000000..f2d516f3ca830225306cc81f68310e599b29783d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ReportInbox.tsx
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +import { createContext, useContext, type ReactNode } from "react";
-+import { useUnreadReports, type WorkflowReport } from "./workflowReports";
++import type { WorkflowNoteShelves } from "./workflowNotes";
++import { useWorkflowReports } from "./workflowReports";
 +
-+const Reports = createContext<readonly WorkflowReport[]>([]);
++const Reports = createContext<WorkflowNoteShelves>({ open: [], snoozed: [], settled: [] });
 +const Counts = createContext<ReadonlyMap<string, number>>(new Map());
 +
 +export function ReportInbox({ children }: { children: ReactNode }) {
-+  const reports = useUnreadReports();
++  const reports = useWorkflowReports();
 +
 +  const map = new Map<string, number>();
-+  for (const { owner, environmentId } of reports) {
++  for (const { owner, environmentId } of reports.open) {
 +    if (!owner) continue;
 +    const key = JSON.stringify([environmentId, owner]);
 +    map.set(key, (map.get(key) ?? 0) + 1);
@@ -9006,10 +9411,11 @@ index 0000000000000000000000000000000000000000..c8e3ac17619657df7cddf50fe4afe0a8
 +}
 diff --git a/apps/web/src/components/workflows/ReportQueue.tsx b/apps/web/src/components/workflows/ReportQueue.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08f5721490
+index 0000000000000000000000000000000000000000..2692f21650ee1bd8b7ce5c53bbaae329ea2150a1
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ReportQueue.tsx
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,117 @@
++import { WorkflowReportActions } from "./WorkflowReportActions";
 +import { WorkflowReportLevel } from "./WorkflowReportContent";
 +import { useAtomValue } from "@effect/atom-react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -9038,6 +9444,7 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +  const first = reports[0];
 +  if (!first) return null;
 +  const { run } = first;
++  const routine = reports.filter((report) => !report.inbox);
 +  const state = workflowRunState({ run, questions: [], children: [] }, m);
 +  return (
 +    <div className="border-b px-4 py-2">
@@ -9052,31 +9459,39 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +        </span>
 +      </div>
 +      {reports.map((report) => (
-+        <Button
-+          key={report.step.name}
-+          variant="ghost"
-+          size="sm-multiline"
-+          className="my-1 w-full cursor-pointer flex-col items-stretch text-left"
-+          onClick={() => {
-+            open(report);
-+            markReportsRead([report]);
-+          }}
-+        >
-+          <span className="flex justify-between gap-2 text-xs text-muted-foreground">
-+            <WorkflowReportLevel level={report.level} />
-+            <RelativeLabel value={report.at} />
-+          </span>
-+          <span className="line-clamp-3 wrap-anywhere">{report.title}</span>
-+        </Button>
++        <div key={report.step.name} className="my-1">
++          <Button
++            variant="ghost"
++            size="sm-multiline"
++            className="w-full cursor-pointer flex-col items-stretch text-left"
++            onClick={() => {
++              open(report);
++              markReportsRead([report]);
++            }}
++          >
++            <span className="flex justify-between gap-2 text-xs text-muted-foreground">
++              <WorkflowReportLevel level={report.level} />
++              <RelativeLabel value={report.at} />
++            </span>
++            <span className="line-clamp-3 wrap-anywhere">{report.title}</span>
++          </Button>
++          {report.inbox ? (
++            <div className="flex flex-wrap gap-2 px-2 py-1">
++              <WorkflowReportActions report={report} />
++            </div>
++          ) : null}
++        </div>
 +      ))}
-+      <Button
-+        variant="link"
-+        size="xs"
-+        className="cursor-pointer"
-+        onClick={() => markReportsRead(reports)}
-+      >
-+        <T>Mark all as read</T>
-+      </Button>
++      {routine.length > 0 ? (
++        <Button
++          variant="link"
++          size="xs"
++          className="cursor-pointer"
++          onClick={() => markReportsRead(routine)}
++        >
++          <T>Mark all as read</T>
++        </Button>
++      ) : null}
 +    </div>
 +  );
 +}
@@ -9088,7 +9503,7 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +  env: string | undefined;
 +  labels: ReadonlyMap<string, string>;
 +}) {
-+  const reports = useReportInbox().filter((report) => !env || report.environmentId === env);
++  const reports = useReportInbox().open.filter((report) => !env || report.environmentId === env);
 +  if (!reports.length) return null;
 +  return (
 +    <section>
@@ -9115,6 +9530,80 @@ index 0000000000000000000000000000000000000000..1c62f0abb7f4857eb85ec82ec1d8ae08
 +        );
 +      })}
 +    </section>
++  );
++}
+diff --git a/apps/web/src/components/workflows/ReportSnoozeMenu.tsx b/apps/web/src/components/workflows/ReportSnoozeMenu.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..a69fe09a74e9ba131f8988a0601fd5b9272ef9c7
+--- /dev/null
++++ b/apps/web/src/components/workflows/ReportSnoozeMenu.tsx
+@@ -0,0 +1,68 @@
++import { T, useMessages } from "gt-react";
++import type { ReactNode } from "react";
++
++import { requestCustomSnooze } from "../customSnoozeDialogStore";
++import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
++import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator } from "../ui/menu";
++import type { useWorkflowReportActions } from "./useWorkflowReportActions";
++
++/** A thread's snooze choices for a report. `children` is the trigger. */
++export function ReportSnoozeMenu({
++  open,
++  onOpenChange,
++  actions: { environmentId, timestampFormat, snooze },
++  onSnoozed,
++  children,
++}: {
++  open: boolean;
++  onOpenChange: (open: boolean) => void;
++  actions: ReturnType<typeof useWorkflowReportActions>;
++  onSnoozed?: (() => void) | undefined;
++  children: ReactNode;
++}) {
++  const messages = useMessages();
++  const presets = open
++    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
++      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
++    : [];
++  return (
++    <Menu open={open} onOpenChange={onOpenChange}>
++      {children}
++      <MenuPopup side="bottom" align="end">
++        {presets.map((preset) => (
++          <MenuItem
++            key={preset.id}
++            onClick={(event) => {
++              event.stopPropagation();
++              const picked = pickSnoozePreset(
++                presets,
++                preset.id,
++                timestampFormat,
++                environmentId,
++                messages,
++              );
++              if (!picked) return;
++              snooze(picked);
++              onSnoozed?.();
++            }}
++          >
++            {preset.label}
++            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
++          </MenuItem>
++        ))}
++        {presets.length > 0 ? <MenuSeparator /> : null}
++        <MenuItem
++          onClick={async (event) => {
++            event.stopPropagation();
++            const choice = await requestCustomSnooze();
++            if (!choice) return;
++            snooze(choice);
++            onSnoozed?.();
++          }}
++        >
++          <T>Custom…</T>
++        </MenuItem>
++      </MenuPopup>
++    </Menu>
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
@@ -13320,6 +13809,80 @@ index 0000000000000000000000000000000000000000..4a1e3f693217198d4826e610d08f11d2
 +    </div>
 +  );
 +}
+diff --git a/apps/web/src/components/workflows/WorkflowReportActions.tsx b/apps/web/src/components/workflows/WorkflowReportActions.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..eefe3e12562b6cbd5babe5ab9031e67d579d778e
+--- /dev/null
++++ b/apps/web/src/components/workflows/WorkflowReportActions.tsx
+@@ -0,0 +1,68 @@
++import { useMessages } from "gt-react";
++import { AlarmClockOffIcon, CheckIcon, ClockIcon, Undo2Icon } from "lucide-react";
++import { useState } from "react";
++
++import { workflowReportActionLabels } from "../threadActionMenu.logic";
++import { Button } from "../ui/button";
++import { MenuTrigger } from "../ui/menu";
++import { ReportSnoozeMenu } from "./ReportSnoozeMenu";
++import type { WorkflowReport } from "./workflowReports";
++import { useWorkflowReportActions } from "./useWorkflowReportActions";
++
++/** Snooze and Settle as buttons beside an inbox report, or what takes them back. */
++export function WorkflowReportActions({
++  report,
++  size = "xs",
++  onParked,
++}: {
++  report: WorkflowReport;
++  size?: "xs" | "sm";
++  /** Runs once the report has left the inbox. */
++  onParked?: () => void;
++}) {
++  const actions = useWorkflowReportActions(report);
++  const { status, settle, restore } = actions;
++  const labels = workflowReportActionLabels(useMessages());
++  const [snoozing, setSnoozing] = useState(false);
++  if (!report.inbox) return null;
++  if (status === "settled") {
++    return (
++      <Button size={size} variant="outline" onClick={restore}>
++        <Undo2Icon aria-hidden />
++        {labels.unsettle}
++      </Button>
++    );
++  }
++  return (
++    <>
++      {status === "snoozed" ? (
++        <Button size={size} variant="outline" onClick={restore}>
++          <AlarmClockOffIcon aria-hidden />
++          {labels.unsnooze}
++        </Button>
++      ) : (
++        <ReportSnoozeMenu
++          open={snoozing}
++          onOpenChange={setSnoozing}
++          actions={actions}
++          onSnoozed={onParked}
++        >
++          <MenuTrigger render={<Button size={size} variant="outline" />}>
++            <ClockIcon aria-hidden />
++            {labels.snooze}
++          </MenuTrigger>
++        </ReportSnoozeMenu>
++      )}
++      <Button
++        size={size}
++        onClick={() => {
++          settle();
++          onParked?.();
++        }}
++      >
++        <CheckIcon aria-hidden />
++        {labels.settle}
++      </Button>
++    </>
++  );
++}
 diff --git a/apps/web/src/components/workflows/WorkflowReportContent.tsx b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd2341d22bdf
@@ -13409,10 +13972,11 @@ index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd23
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46dddd9869b
+index 0000000000000000000000000000000000000000..95809691848f86373dfb7c718caae7ef37d792e5
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,248 @@
++import "../../index.css";
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { RegistryContext } from "@effect/atom-react";
 +import * as Cause from "effect/Cause";
@@ -13421,16 +13985,18 @@ index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46d
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
 +import { act, render } from "../../../test/render";
++import { undoLatestThreadAction } from "../../hooks/showThreadUndoNotice";
 +import { projectEnvironment } from "../../state/projects";
++import { CustomSnoozeDialogHost } from "../LazyRootDialogs";
 +import { useOpenWorkflowReport, WorkflowReportFallback } from "./useOpenWorkflowReport";
 +import { WorkflowReportText } from "./WorkflowReportContent";
-+import { reportForStep } from "./workflowReports";
++import { readNoteState, reportForStep, setNoteState, useNoteShelves } from "./workflowReports";
 +
 +const environmentId = EnvironmentId.make("owner");
 +const file = `${"a1".repeat(32)}.md`;
 +const stub = `Client call\n\nFull report on the workflow host\n\n/srv/workflow-reports/${file}`;
 +
-+const report = (text: string) =>
++const report = (text: string, inbox = false) =>
 +  reportForStep(
 +    environmentId,
 +    {
@@ -13450,6 +14016,7 @@ index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46d
 +        v: 1,
 +        text,
 +        level: "done",
++        inbox,
 +        owner: null,
 +        at: "2026-03-10T11:00:00Z",
 +      },
@@ -13492,6 +14059,96 @@ index 0000000000000000000000000000000000000000..37963c6196524f5e91bf0da5b34af46d
 +    input: { cwd: "/srv/workflow-reports", relativePath: file },
 +  });
 +  await userEvent.keyboard("{Escape}");
++  await expect.element(dialog).not.toBeInTheDocument();
++});
++
++it("settles an inbox report from its dialog, and closing the dialog leaves it alone", async () => {
++  const note = report("Finish DEMO-1 yourself\n\nThe worker could not.", true);
++  setNoteState(note, {});
++  function Open() {
++    const open = useOpenWorkflowReport();
++    return (
++      <button type="button" onClick={() => open(note)}>
++        Open report
++      </button>
++    );
++  }
++  await using screen = await render(
++    <>
++      <Open />
++      <WorkflowReportFallback />
++    </>,
++  );
++  const dialog = page.getByRole("dialog");
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  await expect.element(dialog.getByRole("button", { name: "Settle" })).toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(dialog).not.toBeInTheDocument();
++  expect(readNoteState(note)).toEqual({});
++
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  await userEvent.click(dialog.getByRole("button", { name: "Snooze" }));
++  await userEvent.click(page.getByRole("menuitem").first());
++  await expect.element(dialog).not.toBeInTheDocument();
++  expect(readNoteState(note)).toEqual({ snoozedUntil: expect.any(String) });
++
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  await userEvent.click(dialog.getByRole("button", { name: "Settle" }));
++  await expect.element(dialog).not.toBeInTheDocument();
++  expect(readNoteState(note)).toEqual({ settledAt: expect.any(String) });
++  undoLatestThreadAction();
++  await vi.waitFor(() => expect(readNoteState(note).snoozedUntil).toBeDefined());
++});
++
++it("moves a report by itself when its snooze or its week on the Settled shelf ends", async () => {
++  const day = 24 * 60 * 60_000;
++  const start = Date.parse("2026-03-10T12:00:00Z");
++  const note = report("Finish DEMO-3 yourself", true);
++  using now = vi.spyOn(Date, "now").mockReturnValue(start);
++  function Shelves() {
++    const { open, snoozed, settled } = useNoteShelves([note]);
++    return <output>{[open, snoozed, settled].map(({ length }) => length).join(" ")}</output>;
++  }
++  setNoteState(note, { snoozedUntil: new Date(start + 1).toISOString() });
++  await using screen = await render(<Shelves />);
++  const shelves = screen.getByRole("status");
++  await expect.element(shelves).toHaveTextContent("0 1 0");
++  now.mockReturnValue(start + day);
++  await expect.element(shelves).toHaveTextContent("1 0 0");
++  await act(() =>
++    setNoteState(note, { settledAt: new Date(start + 1000 + day - 7 * day).toISOString() }),
++  );
++  await expect.element(shelves).toHaveTextContent("0 0 1");
++  now.mockReturnValue(start + 2 * day);
++  await expect.element(shelves).toHaveTextContent("0 0 0");
++});
++
++it("snoozes an inbox report from its dialog until a time the user types in", async () => {
++  const note = report("Finish DEMO-2 yourself", true);
++  setNoteState(note, {});
++  function Open() {
++    const open = useOpenWorkflowReport();
++    return (
++      <button type="button" onClick={() => open(note)}>
++        Open report
++      </button>
++    );
++  }
++  await using screen = await render(
++    <>
++      <Open />
++      <WorkflowReportFallback />
++      <CustomSnoozeDialogHost />
++    </>,
++  );
++  await userEvent.click(screen.getByRole("button", { name: "Open report" }));
++  const dialog = page.getByRole("dialog");
++  await userEvent.click(dialog.getByRole("button", { name: "Snooze" }));
++  await userEvent.click(page.getByRole("menuitem", { name: "Custom…" }));
++  const custom = page.getByRole("dialog", { name: "Custom snooze" });
++  await userEvent.click(custom.getByText("Duration", { exact: true }));
++  await userEvent.click(custom.getByRole("button", { name: "Snooze", exact: true }));
++  await vi.waitFor(() => expect(readNoteState(note)).toEqual({ snoozedUntil: expect.any(String) }));
 +  await expect.element(dialog).not.toBeInTheDocument();
 +});
 +
@@ -14159,10 +14816,10 @@ index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..1c0fe51bbd5cd5ba2a007c03020bcd30
 -}
 diff --git a/apps/web/src/components/workflows/WorkflowRunPanel.tsx b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..c042c5714e289a23689c15acc1ec6f8a528b8eee
+index 0000000000000000000000000000000000000000..d1a74bc371a5d8ebc6867ec52adb44a2803fd4e5
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
-@@ -0,0 +1,617 @@
+@@ -0,0 +1,623 @@
 +import {
 +  workflowReferenceIssue,
 +  workflowReferencePullRequest,
@@ -14216,6 +14873,7 @@ index 0000000000000000000000000000000000000000..c042c5714e289a23689c15acc1ec6f8a
 +import { useWorkflowRunActions } from "./useWorkflowRunActions";
 +import { useWorkflowAttention } from "./workflowAttention";
 +import { WorkflowQuestionSurface } from "./WorkflowQuestionSurface";
++import { WorkflowReportActions } from "./WorkflowReportActions";
 +import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
 +import { markReportsRead, reportForStep, type WorkflowReport } from "./workflowReports";
 +import { WORKFLOW_VIEW_TEXT, workflowHaltReason, workflowRunView } from "./workflowRunView.logic";
@@ -14728,6 +15386,11 @@ index 0000000000000000000000000000000000000000..c042c5714e289a23689c15acc1ec6f8a
 +              </p>
 +            )}
 +            <WorkflowReportText report={report} />
++            {report.inbox ? (
++              <div className="flex flex-wrap gap-2 pt-2">
++                <WorkflowReportActions report={report} />
++              </div>
++            ) : null}
 +          </div>
 +        )}
 +      </details>
@@ -15575,10 +16238,10 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +}
 diff --git a/apps/web/src/components/workflows/useOpenWorkflowReport.tsx b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..bec546b594e0d0ddb096688ee774912a64336db3
+index 0000000000000000000000000000000000000000..b6ff03eb620985002bb2a73c71334c165ad9915e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,122 @@
 +import { useEffect } from "react";
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -15592,12 +16255,14 @@ index 0000000000000000000000000000000000000000..bec546b594e0d0ddb096688ee774912a
 +import {
 +  Dialog,
 +  DialogDescription,
++  DialogFooter,
 +  DialogHeader,
 +  DialogPanel,
 +  DialogPopup,
 +  DialogTitle,
 +} from "../ui/dialog";
 +import { readableName } from "./workflowDisplayName";
++import { WorkflowReportActions } from "./WorkflowReportActions";
 +import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
 +import type { WorkflowReport } from "./workflowReports";
 +
@@ -15669,11 +16334,12 @@ index 0000000000000000000000000000000000000000..bec546b594e0d0ddb096688ee774912a
 +
 +export function WorkflowReportFallback() {
 +  const report = useReportNavigation((state) => state.fallback);
++  const close = () => useReportNavigation.setState({ fallback: null });
 +  return (
 +    <Dialog
 +      open={report !== null}
 +      onOpenChange={(open) => {
-+        if (!open) useReportNavigation.setState({ fallback: null });
++        if (!open) close();
 +      }}
 +    >
 +      {report && (
@@ -15688,10 +16354,94 @@ index 0000000000000000000000000000000000000000..bec546b594e0d0ddb096688ee774912a
 +          <DialogPanel>
 +            <WorkflowReportText report={report} />
 +          </DialogPanel>
++          {report.inbox ? (
++            <DialogFooter>
++              <WorkflowReportActions report={report} size="sm" onParked={close} />
++            </DialogFooter>
++          ) : null}
 +        </DialogPopup>
 +      )}
 +    </Dialog>
 +  );
++}
+diff --git a/apps/web/src/components/workflows/useWorkflowReportActions.ts b/apps/web/src/components/workflows/useWorkflowReportActions.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..436af976d19cc17a8bf6db385f803faf0b1822ef
+--- /dev/null
++++ b/apps/web/src/components/workflows/useWorkflowReportActions.ts
+@@ -0,0 +1,73 @@
++import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
++import type { ContextMenuSource } from "@t3tools/contracts";
++import { AsyncResult } from "effect/reactivity";
++import { msg, useMessages } from "gt-react";
++
++import { useClientSettings } from "../../hooks/useSettings";
++import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
++import type { MessageResolver } from "../../i18n/messages";
++import { readLocalApi } from "../../localApi";
++import { requestCustomSnooze, type SnoozeChoice } from "../customSnoozeDialogStore";
++import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
++import { buildWorkflowReportMenuItems } from "../threadActionMenu.logic";
++import type { WorkflowNoteState } from "./workflowNotes";
++import { readNoteState, setNoteState, useNoteStatus, type WorkflowReport } from "./workflowReports";
++import { workflowReportKey } from "./workflowReports.discovery";
++
++const undoKind = "workflow-report";
++
++function park(
++  report: WorkflowReport,
++  action: "Settled" | "Snoozed",
++  state: WorkflowNoteState,
++  resolve: MessageResolver,
++) {
++  const before = readNoteState(report);
++  setNoteState(report, state);
++  // Shares the threads' notice, so one undo takes back threads and reports parked together.
++  showThreadUndoNotice({
++    action,
++    claim: ThreadUndo.begin(undoKind, workflowReportKey(report)),
++    undo: async () => {
++      setNoteState(report, before);
++      return AsyncResult.success(undefined);
++    },
++    failureTitle: resolve(
++      action === "Settled" ? msg("Failed to undo settle") : msg("Failed to wake thread"),
++    ),
++  });
++}
++
++/** What a thread offers, for a report in the inbox. Only these take it out of there. */
++export function useWorkflowReportActions(report: WorkflowReport) {
++  const status = useNoteStatus(report);
++  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
++  const messages = useMessages();
++  const { environmentId } = report;
++  const settle = () => park(report, "Settled", { settledAt: new Date().toISOString() }, messages);
++  const snooze = ({ snoozedUntil }: SnoozeChoice) =>
++    park(report, "Snoozed", { snoozedUntil }, messages);
++  const restore = () => {
++    ThreadUndo.invalidate(undoKind, workflowReportKey(report));
++    setNoteState(report, {});
++  };
++  const showMenu = async (position: { x: number; y: number }, source: ContextMenuSource) => {
++    const presets = resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages);
++    const clicked = await readLocalApi()?.contextMenu.show(
++      buildWorkflowReportMenuItems(status, presets, messages),
++      position,
++      source,
++    );
++    if (clicked === "settle") settle();
++    else if (clicked === "unsettle" || clicked === "unsnooze") restore();
++    else if (clicked === "snooze:custom") {
++      const choice = await requestCustomSnooze();
++      if (choice) snooze(choice);
++    } else if (clicked?.startsWith("snooze:")) {
++      const id = clicked.slice("snooze:".length);
++      const picked = pickSnoozePreset(presets, id, timestampFormat, environmentId, messages);
++      if (picked) snooze(picked);
++    }
++  };
++  return { status, environmentId, timestampFormat, settle, snooze, restore, showMenu };
 +}
 diff --git a/apps/web/src/components/workflows/useWorkflowRunActions.ts b/apps/web/src/components/workflows/useWorkflowRunActions.ts
 new file mode 100644
@@ -17219,6 +17969,294 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +      ),
 +  };
 +}
+diff --git a/apps/web/src/components/workflows/workflowNotes.test.ts b/apps/web/src/components/workflows/workflowNotes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d57bd4fcbccb05111894467ad94af20d456110d6
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowNotes.test.ts
+@@ -0,0 +1,99 @@
++import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
++import { describe, expect, it, vi } from "vite-plus/test";
++
++import {
++  createWorkflowNotes,
++  workflowNoteRuns,
++  workflowNoteShelves,
++  workflowNotesStorageKey,
++} from "./workflowNotes";
++import { reportForStep, workflowReportKey } from "./workflowReports.discovery";
++
++const env = EnvironmentId.make("env");
++const now = Date.parse("2026-03-10T12:00:00Z");
++const day = 24 * 60 * 60 * 1000;
++const iso = (ms: number) => new Date(ms).toISOString();
++const report = (runId: string, inbox = true) =>
++  reportForStep(
++    env,
++    { runId, workflow: "demo" } as WorkflowRun,
++    {
++      name: "note/a",
++      kind: "step",
++      status: "completed",
++      result: { schema: "t3wf/note", v: 1, text: runId, level: "warn", inbox, at: iso(now - day) },
++    } as unknown as WorkflowStep,
++  )!;
++const memory = (initial: string | null = null) => {
++  let stored = initial;
++  return {
++    getItem: () => stored,
++    setItem: (_key: string, value: string) => {
++      stored = value;
++    },
++  };
++};
++const ids = (reports: readonly { run: WorkflowRun }[]) => reports.map(({ run }) => run.runId);
++
++describe("workflow note shelves", () => {
++  it("lets only snoozing and settling move an inbox note, and reading a routine one", () => {
++    const names = ["new", "read", "snoozed", "later", "woken", "settled", "old"];
++    const all = [...names.map((name) => report(name)), report("routine", false)];
++    const key = (name: string) => workflowReportKey(report(name));
++    const notes = {
++      [key("read")]: {},
++      [key("snoozed")]: { snoozedUntil: iso(now + day) },
++      [key("later")]: { snoozedUntil: iso(now + 2 * day) },
++      [key("woken")]: { snoozedUntil: iso(now) },
++      [key("settled")]: { settledAt: iso(now - day) },
++      [key("old")]: { settledAt: iso(now - 8 * day) },
++    };
++    const read = new Set([key("read"), workflowReportKey(report("routine", false))]);
++    const shelves = workflowNoteShelves(all, notes, read, now);
++    expect(ids(shelves.open)).toEqual(["new", "read", "woken"]);
++    expect(shelves.open[2]?.returnedAt).toBe(iso(now));
++    expect(ids(shelves.snoozed)).toEqual(["snoozed", "later"]);
++    expect(ids(shelves.settled)).toEqual(["settled"]);
++    expect(ids(workflowNoteShelves(all, notes, new Set(), now).open)).toContain("routine");
++    // A note settled long ago is on no shelf, so its run is not read again.
++    expect([...(workflowNoteRuns(notes, now).get(env) ?? [])]).toEqual([
++      "read",
++      "snoozed",
++      "later",
++      "woken",
++      "settled",
++    ]);
++  });
++});
++
++describe("workflow notes", () => {
++  it("remembers inbox notes across reloads and keeps what another window did", () => {
++    const storage = memory();
++    const notes = createWorkflowNotes(() => storage);
++    const other = createWorkflowNotes(() => storage);
++    const listener = vi.fn();
++    notes.subscribe(listener);
++    const seen = [report("a"), report("b"), report("routine", false)];
++    notes.remember(seen);
++    other.set(workflowReportKey(report("a")), { settledAt: iso(now) });
++    notes.remember(seen);
++    expect(listener).toHaveBeenCalledOnce();
++    notes.set(workflowReportKey(report("b")), { snoozedUntil: iso(now) });
++    expect(createWorkflowNotes(() => storage).snapshot()).toEqual({
++      [workflowReportKey(report("a"))]: { settledAt: iso(now) },
++      [workflowReportKey(report("b"))]: { snoozedUntil: iso(now) },
++    });
++  });
++
++  it("skips malformed entries and works without storage", () => {
++    const key = workflowReportKey(report("a"));
++    const stored = { [key]: { settledAt: 5, snoozedUntil: "soon" }, nonsense: {}, "[1]": {} };
++    const notes = createWorkflowNotes(() => memory(JSON.stringify(stored)));
++    expect(notes.snapshot()).toEqual({ [key]: {} });
++    const blocked = createWorkflowNotes(() => {
++      throw new Error(`${workflowNotesStorageKey} blocked`);
++    });
++    blocked.set(key, { settledAt: iso(now) });
++    expect(blocked.snapshot()[key]).toEqual({ settledAt: iso(now) });
++  });
++});
+diff --git a/apps/web/src/components/workflows/workflowNotes.ts b/apps/web/src/components/workflows/workflowNotes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e84c9e120
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowNotes.ts
+@@ -0,0 +1,177 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++
++import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
++
++export const workflowNotesStorageKey = "t3:workflow-notes:v1";
++/** How long a settled note stays on the Settled shelf. */
++const settledShelfMs = 7 * 24 * 60 * 60 * 1000;
++
++/** What the user did with a note. Neither field: it waits in the inbox. */
++export interface WorkflowNoteState {
++  readonly snoozedUntil?: string;
++  readonly settledAt?: string;
++}
++type Notes = Readonly<Record<string, WorkflowNoteState>>;
++
++const noNotes: Notes = {};
++
++export interface WorkflowNoteShelves {
++  /** Inbox notes that wait for the user, and unread routine reports. */
++  readonly open: readonly WorkflowReport[];
++  readonly snoozed: readonly (WorkflowReport & { readonly snoozedUntil: string })[];
++  readonly settled: readonly (WorkflowReport & { readonly settledAt: string })[];
++}
++
++export type WorkflowNoteStatus = "open" | "snoozed" | "settled";
++
++export function workflowNoteStatus(
++  state: WorkflowNoteState | undefined,
++  nowMs: number,
++): WorkflowNoteStatus {
++  if (state?.settledAt !== undefined) return "settled";
++  return state?.snoozedUntil !== undefined && Date.parse(state.snoozedUntil) > nowMs
++    ? "snoozed"
++    : "open";
++}
++
++const onSettledShelf = ({ settledAt }: WorkflowNoteState, nowMs: number) =>
++  settledAt === undefined || Date.parse(settledAt) > nowMs - settledShelfMs;
++
++/** When each note next changes shelves by itself, for the wake clock. */
++export const workflowNoteDeadlines = (notes: Notes) =>
++  Object.values(notes).map(({ snoozedUntil, settledAt }) => ({
++    snoozedUntil:
++      settledAt === undefined
++        ? snoozedUntil
++        : new Date(Date.parse(settledAt) + settledShelfMs).toISOString(),
++  }));
++
++/** Reading decides about routine reports only. An inbox note waits for the user to act on it. */
++export function workflowNoteShelves(
++  reports: readonly WorkflowReport[],
++  notes: Notes,
++  read: ReadonlySet<string>,
++  nowMs: number,
++): WorkflowNoteShelves {
++  const open: WorkflowReport[] = [];
++  const snoozed: WorkflowNoteShelves["snoozed"][number][] = [];
++  const settled: WorkflowNoteShelves["settled"][number][] = [];
++  for (const report of reports) {
++    const key = workflowReportKey(report);
++    if (!report.inbox) {
++      if (!read.has(key)) open.push(report);
++      continue;
++    }
++    const state = notes[key] ?? {};
++    const status = workflowNoteStatus(state, nowMs);
++    if (status === "open") {
++      open.push(state.snoozedUntil ? { ...report, returnedAt: state.snoozedUntil } : report);
++    } else if (status === "snoozed") {
++      snoozed.push({ ...report, snoozedUntil: state.snoozedUntil! });
++    } else if (onSettledShelf(state, nowMs)) {
++      settled.push({ ...report, settledAt: state.settledAt! });
++    }
++  }
++  snoozed.sort((a, b) => Date.parse(a.snoozedUntil) - Date.parse(b.snoozedUntil));
++  settled.sort((a, b) => Date.parse(b.settledAt) - Date.parse(a.settledAt));
++  return { open, snoozed, settled };
++}
++
++/** The runs whose notes are still shown somewhere, by environment. */
++export function workflowNoteRuns(
++  notes: Notes,
++  nowMs: number,
++): ReadonlyMap<EnvironmentId, readonly string[]> {
++  const runs = new Map<EnvironmentId, Set<string>>();
++  for (const [key, state] of Object.entries(notes)) {
++    if (!onSettledShelf(state, nowMs)) continue;
++    const [environmentId, runId] = JSON.parse(key) as [EnvironmentId, string];
++    const ids = runs.get(environmentId);
++    if (ids) ids.add(runId);
++    else runs.set(environmentId, new Set([runId]));
++  }
++  return new Map(Array.from(runs, ([id, ids]) => [id, [...ids]]));
++}
++
++const isNoteKey = (key: string) => {
++  try {
++    const parts: unknown = JSON.parse(key);
++    return (
++      Array.isArray(parts) && parts.length === 3 && parts.every((part) => typeof part === "string")
++    );
++  } catch {
++    return false;
++  }
++};
++
++function parseNotes(raw: string | null): Notes {
++  const value: unknown = JSON.parse(raw ?? "{}");
++  if (value === null || typeof value !== "object") return noNotes;
++  return Object.fromEntries(
++    Object.entries(value).flatMap(([key, state]: [string, unknown]) => {
++      if (!isNoteKey(key) || state === null || typeof state !== "object") return [];
++      const time = (name: keyof WorkflowNoteState) => {
++        const at: unknown = (state as Record<string, unknown>)[name];
++        return typeof at === "string" && !Number.isNaN(Date.parse(at)) ? { [name]: at } : {};
++      };
++      return [[key, { ...time("snoozedUntil"), ...time("settledAt") }]];
++    }),
++  );
++}
++
++/**
++ * Every inbox note this client has shown, and what the user did with it. The server lists only its
++ * newest runs, so a note would otherwise leave the inbox as soon as its run leaves that list.
++ */
++export function createWorkflowNotes(storage: () => Pick<Storage, "getItem" | "setItem">) {
++  let notes = noNotes;
++  let persisted: string | null | undefined;
++  const listeners = new Set<() => void>();
++
++  function snapshot() {
++    try {
++      const raw = storage().getItem(workflowNotesStorageKey);
++      if (raw !== persisted) {
++        persisted = raw;
++        notes = parseNotes(raw);
++      }
++    } catch {
++      // Keep the session's notes if storage is unavailable or malformed.
++    }
++    return notes;
++  }
++
++  function write(next: Notes) {
++    notes = next;
++    try {
++      const value = JSON.stringify(next);
++      storage().setItem(workflowNotesStorageKey, value);
++      persisted = value;
++    } catch {
++      // The local view still updates when storage is disabled.
++    }
++    for (const listener of listeners) listener();
++  }
++
++  return {
++    snapshot,
++    serverSnapshot: () => noNotes,
++    subscribe(listener: () => void) {
++      listeners.add(listener);
++      return () => {
++        listeners.delete(listener);
++      };
++    },
++    remember(reports: readonly WorkflowReport[]) {
++      const current = snapshot();
++      const added = reports.flatMap((report) => {
++        const key = workflowReportKey(report);
++        return report.inbox && current[key] === undefined ? [[key, {}] as const] : [];
++      });
++      if (added.length > 0) write({ ...current, ...Object.fromEntries(added) });
++    },
++    set(key: string, state: WorkflowNoteState) {
++      write({ ...snapshot(), [key]: state });
++    },
++  };
++}
 diff --git a/apps/web/src/components/workflows/workflowOpenRuns.test.ts b/apps/web/src/components/workflows/workflowOpenRuns.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..88c835c9d2fa812ddcce79945da59c27426ec287
@@ -17354,10 +18392,10 @@ index 0000000000000000000000000000000000000000..526a8153acb584af14ed7a7a9fcc5095
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380995c4ff0
+index 0000000000000000000000000000000000000000..705c49f2feb2455528e3abed317c98e40f37953a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,261 @@
 +import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 +import {
 +  ThreadId,
@@ -17380,6 +18418,8 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +  /** The workflow says the user has to act on this or asked to receive it. */
 +  inbox: boolean;
 +  at: string;
++  /** When the snooze of an open note ended. */
++  returnedAt?: string;
 +}
 +
 +const noteSlug = (name: string) => (name.startsWith("note/") ? name.slice("note/".length) : "");
@@ -17459,7 +18499,9 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +
 +interface RunScan {
 +  environmentId: EnvironmentId;
-+  run: WorkflowRun;
++  runId: string;
++  /** Null for a run the server no longer lists. */
++  run: WorkflowRun | null;
 +  generation: number;
 +  revision: string;
 +  reports: readonly WorkflowReport[];
@@ -17480,7 +18522,10 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +
 +const readParallelism = 4;
 +
-+/** The live list omits step values. Walk the listed window once, then reread changed runs. */
++/**
++ * The live list omits step values. Walk the listed window once, then reread changed runs. `kept`
++ * names runs to read even when the server no longer lists them.
++ */
 +export function createWorkflowReportDiscovery(
 +  load: (
 +    environmentId: EnvironmentId,
@@ -17506,7 +18551,7 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +      pending.delete(key);
 +      const controller = new AbortController();
 +      active.set(key, controller);
-+      void load(scan.environmentId, scan.run.runId, controller.signal)
++      void load(scan.environmentId, scan.runId, controller.signal)
 +        .then(
 +          (detail) => {
 +            const current = scans.get(key);
@@ -17535,21 +18580,29 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +        environmentId: EnvironmentId;
 +        generation: number;
 +        runs: readonly WorkflowRun[];
++        kept?: readonly string[];
 +      }[],
 +    ) {
 +      const remaining = new Set(scans.keys());
 +      const nextLists = new Map<EnvironmentId, readonly WorkflowRun[]>();
-+      for (const { environmentId, generation, runs } of sources) {
++      for (const { environmentId, generation, runs, kept = [] } of sources) {
 +        const newFrame = lastLists.get(environmentId) !== runs;
 +        nextLists.set(environmentId, runs);
-+        for (const run of runs) {
-+          const key = JSON.stringify([environmentId, run.runId]);
++        const listed = new Set(runs.map(({ runId }) => runId));
++        const wanted = [
++          ...runs.map((run) => ({ runId: run.runId, run })),
++          ...kept.flatMap((runId) => (listed.has(runId) ? [] : [{ runId, run: null }])),
++        ];
++        for (const { runId, run } of wanted) {
++          const key = JSON.stringify([environmentId, runId]);
 +          remaining.delete(key);
 +          const previous = scans.get(key);
 +          const revision =
 +            previous?.run === run && previous.generation === generation
 +              ? previous.revision
-+              : runRevision(run, generation);
++              : run === null
++                ? JSON.stringify([generation, "kept"])
++                : runRevision(run, generation);
 +          if (previous?.revision === revision) {
 +            previous.run = run;
 +            // A completed step can reach the list just before its result is written. One later
@@ -17570,6 +18623,7 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +          }
 +          const scan = {
 +            environmentId,
++            runId,
 +            run,
 +            generation,
 +            revision,
@@ -17579,7 +18633,7 @@ index 0000000000000000000000000000000000000000..c68799eb720c278f71fe7d0a9e50f380
 +          scans.set(key, scan);
 +          pending.delete(key);
 +          // If the summary accounts for every step and none has finished, it has no report yet.
-+          if (run.progress?.done === 0 && run.progress.failed === 0) continue;
++          if (run?.progress?.done === 0 && run.progress.failed === 0) continue;
 +          pending.set(key, scan);
 +        }
 +      }
@@ -17663,10 +18717,10 @@ index 0000000000000000000000000000000000000000..942192dce4a54afa39c5e8ffaccbf65a
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.test.ts b/apps/web/src/components/workflows/workflowReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..831df7495cd868754684aefdfd7e7c5de91f2790
+index 0000000000000000000000000000000000000000..166e59b2b2d781d4446b3592b477eb6b3c8ba6b2
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.test.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,269 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -17815,6 +18869,26 @@ index 0000000000000000000000000000000000000000..831df7495cd868754684aefdfd7e7c5d
 +    discovery.dispose();
 +  });
 +
++  it("keeps a remembered report when its run leaves the list or was never on it", async () => {
++    const load = vi.fn((_env: EnvironmentId, runId: string) =>
++      Promise.resolve(detail({ ...run, runId }, [step])),
++    );
++    const publish = vi.fn();
++    const discovery = createWorkflowReportDiscovery(load, publish);
++    const shown = () =>
++      (publish.mock.lastCall?.[0] ?? []).map((report: { run: WorkflowRun }) => report.run.runId);
++    discovery.update([{ ...frame([run]), kept: ["old"] }]);
++    await vi.waitFor(() => expect(shown()).toEqual(["run", "old"]));
++    discovery.update([{ ...frame([]), kept: ["run", "old"] }]);
++    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(3));
++    expect(shown()).toEqual(["run", "old"]);
++    // An unchanged frame reads nothing again, and a forgotten run goes away.
++    discovery.update([{ ...frame([]), kept: ["old"] }]);
++    expect(shown()).toEqual(["old"]);
++    expect(load).toHaveBeenCalledTimes(3);
++    discovery.dispose();
++  });
++
 +  it("hydrates a missing result on a later native frame with the same run summary", async () => {
 +    const first = Promise.withResolvers<WorkflowRunDetail>();
 +    const fallback = Promise.withResolvers<void>();
@@ -17918,10 +18992,10 @@ index 0000000000000000000000000000000000000000..831df7495cd868754684aefdfd7e7c5d
 +});
 diff --git a/apps/web/src/components/workflows/workflowReports.ts b/apps/web/src/components/workflows/workflowReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3eb7a4b89aefa555ae27f049671033e128c55dbb
+index 0000000000000000000000000000000000000000..682989764531699cd951b18917a912d6786aef21
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.ts
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,140 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 +import { request } from "@t3tools/client-runtime/rpc";
@@ -17935,6 +19009,18 @@ index 0000000000000000000000000000000000000000..3eb7a4b89aefa555ae27f049671033e1
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { serverEnvironment } from "../../state/server";
 +import { createWorkflowReportReads, workflowReportReadStorageKey } from "./workflowReports.read";
++import { useSnoozeWakeClock } from "../Sidebar.logic";
++import {
++  createWorkflowNotes,
++  workflowNoteDeadlines,
++  workflowNoteRuns,
++  workflowNoteShelves,
++  workflowNotesStorageKey,
++  workflowNoteStatus,
++  type WorkflowNoteShelves,
++  type WorkflowNoteState,
++  type WorkflowNoteStatus,
++} from "./workflowNotes";
 +import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
 +import {
 +  createWorkflowReportDiscovery,
@@ -17967,42 +19053,88 @@ index 0000000000000000000000000000000000000000..3eb7a4b89aefa555ae27f049671033e1
 +
 +const emptyReports: readonly WorkflowReport[] = [];
 +const reads = createWorkflowReportReads(() => window.localStorage);
++const notes = createWorkflowNotes(() => window.localStorage);
 +
-+function watchReadKeys(listener: () => void) {
-+  const unsubscribe = reads.subscribe(listener);
-+  function onStorage(event: StorageEvent) {
-+    if (event.key === workflowReportReadStorageKey || event.key === null) listener();
-+  }
-+  window.addEventListener("storage", onStorage);
-+  return () => {
-+    unsubscribe();
-+    window.removeEventListener("storage", onStorage);
++function watchStorage(store: Pick<typeof reads, "subscribe">, key: string) {
++  return (listener: () => void) => {
++    const unsubscribe = store.subscribe(listener);
++    function onStorage(event: StorageEvent) {
++      if (event.key === key || event.key === null) listener();
++    }
++    window.addEventListener("storage", onStorage);
++    return () => {
++      unsubscribe();
++      window.removeEventListener("storage", onStorage);
++    };
 +  };
 +}
++const watchReadKeys = watchStorage(reads, workflowReportReadStorageKey);
++const watchNotes = watchStorage(notes, workflowNotesStorageKey);
 +
 +export function markReportsRead(reports: readonly WorkflowReport[]): void {
 +  reads.mark(reports);
 +}
 +
-+export function useUnreadReports(): readonly WorkflowReport[] {
++export function readNoteState(report: WorkflowReport): WorkflowNoteState {
++  return notes.snapshot()[workflowReportKey(report)] ?? {};
++}
++
++export function setNoteState(report: WorkflowReport, state: WorkflowNoteState): void {
++  notes.set(workflowReportKey(report), state);
++}
++
++export function useNoteStatus(report: WorkflowReport): WorkflowNoteStatus {
++  const state = useSyncExternalStore(watchNotes, notes.snapshot, notes.serverSnapshot)[
++    workflowReportKey(report)
++  ];
++  const clockMs = useSnoozeWakeClock(state ? [state] : []);
++  return workflowNoteStatus(state, clockMs);
++}
++
++function useNotes() {
++  const states = useSyncExternalStore(watchNotes, notes.snapshot, notes.serverSnapshot);
++  return { states, clockMs: useSnoozeWakeClock(workflowNoteDeadlines(states)) };
++}
++
++export function useNoteShelves(reports: readonly WorkflowReport[]): WorkflowNoteShelves {
++  const { states, clockMs } = useNotes();
++  const readKeys = useSyncExternalStore(watchReadKeys, reads.snapshot, reads.serverSnapshot);
++  return workflowNoteShelves(reports, states, readKeys, clockMs);
++}
++
++export function useWorkflowReports(): WorkflowNoteShelves {
 +  const environmentIds = useWorkflowEnvironmentIds();
 +  const feeds = feedsAtom(JSON.stringify([...environmentIds].sort()));
 +  const live = useAtomValue(feeds);
 +  const [reports, setReports] = useState(emptyReports);
-+  const [discovery] = useState(() => createWorkflowReportDiscovery(loadDetail, setReports));
++  const [discovery] = useState(() =>
++    createWorkflowReportDiscovery(loadDetail, (found) => {
++      notes.remember(found);
++      setReports(found);
++    }),
++  );
++  const { states, clockMs } = useNotes();
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the scoped RPC queue when its Sidebar mount ends.
 +  useEffect(() => () => discovery.dispose(), [discovery]);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feed the bounded RPC queue from the environment subscriptions.
 +  useEffect(() => {
++    const kept = workflowNoteRuns(states, clockMs);
 +    discovery.update(
 +      live.flatMap(({ environmentId, generation, result }) =>
-+        result._tag === "Success" ? [{ environmentId, generation, runs: result.value.runs }] : [],
++        result._tag === "Success"
++          ? [
++              {
++                environmentId,
++                generation,
++                runs: result.value.runs,
++                kept: kept.get(environmentId) ?? [],
++              },
++            ]
++          : [],
 +      ),
 +    );
-+  }, [discovery, live]);
-+  const readKeys = useSyncExternalStore(watchReadKeys, reads.snapshot, reads.serverSnapshot);
-+  if (reports.length === 0) return emptyReports;
-+  return reports.filter((report) => !readKeys.has(workflowReportKey(report)));
++  }, [clockMs, discovery, live, states]);
++  return useNoteShelves(reports);
 +}
 diff --git a/apps/web/src/components/workflows/workflowRunView.logic.ts b/apps/web/src/components/workflows/workflowRunView.logic.ts
 new file mode 100644
