@@ -1,0 +1,21 @@
+README.md
+  s_c29bcda66cde59::t_25cf20d410a083 50-57
+personal.patch
+  s_c29bcda66cde59::t_79ebc52e7b25c2 7301-7412,21877-22020,22321-22344,24179-24577
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7829e430d965882030f53258cf152149835703c5",
+  "prompts": {},
+  "sessions": {
+    "s_c29bcda66cde59": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5b0654a0-0732-48e7-9ef8-db9dea9ed296",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}

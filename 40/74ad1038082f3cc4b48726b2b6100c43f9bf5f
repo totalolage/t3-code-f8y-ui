@@ -1,0 +1,29 @@
+README.md
+  s_c29bcda66cde59::t_e48c498082f583 50-53
+personal.patch
+  s_c0ce4cb6b13ba2::t_55082209fa98de 8324-8411,23846-23965,24266-24289,26124-26359
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4074ad1038082f3cc4b48726b2b6100c43f9bf5f",
+  "prompts": {},
+  "sessions": {
+    "s_c0ce4cb6b13ba2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a3a0-7969-7f03-be71-d814b4a10dd5",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    },
+    "s_c29bcda66cde59": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5b0654a0-0732-48e7-9ef8-db9dea9ed296",
+        "model": "unknown"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
