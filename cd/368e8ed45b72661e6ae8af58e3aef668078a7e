@@ -1,0 +1,19 @@
+personal.patch
+  s_6f6ec26ee519d0::t_b93e0f8dd62b0d 16964,16967,17010-17011,17067,17070,17123-17127
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cd368e8ed45b72661e6ae8af58e3aef668078a7e",
+  "prompts": {},
+  "sessions": {
+    "s_6f6ec26ee519d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "732d569e-83f7-4b83-b518-a3318eb050f4",
+        "model": "unknown"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
