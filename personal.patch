@@ -8640,6 +8640,34 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..c6ea227dfcbbe134ceb5c59c303ad955
    );
  });
  
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
+index 16205ef6fd6d173f6968cba2e494f0a227460e50..43ab1143fbe124bf23da9b1a7d0f6fc0c6489c52 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
+@@ -217,15 +217,20 @@ describe("SidebarUpdatePill install", () => {
+ 
+ describe("SidebarChromeFooter at the narrowest sidebar", () => {
+   it.each([
+-    ["one update button", "up-to-date", 6],
+-    ["the manual update notice and Update everything", "manual", 7],
++    ["one update button", "up-to-date", 7],
++    ["the manual update notice and Update everything", "manual", 8],
+   ] as const)("keeps every button inside with %s", async (_, status, count) => {
+     await page.viewport(1280, 800);
+     setup({ ...nightlyUpdate([]), status }, { hasUpdates: true });
+     await using screen = await render(
+       <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
+         <Sidebar>
+-          <SidebarChromeFooter isElectron />
++          <SidebarChromeFooter
++            isElectron
++            workflowsRef={{ current: null }}
++            total={0}
++            incomplete={false}
++          />
+         </Sidebar>
+       </SidebarProvider>,
+     );
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowBadge.tsx b/apps/web/src/components/sidebar/SidebarWorkflowBadge.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec53e274c4
