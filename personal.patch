@@ -10043,10 +10043,10 @@ index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf
 +});
 diff --git a/apps/web/src/components/workflows/ThreadReportsRow.tsx b/apps/web/src/components/workflows/ThreadReportsRow.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..1c4502866e8f29719803b8f9fd33a87072ac4077
+index 0000000000000000000000000000000000000000..b4d9994bf044f710e187454b4dc501a6bb5e262d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ThreadReportsRow.tsx
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,132 @@
 +import { T, useGT } from "gt-react";
 +import { FileTextIcon } from "lucide-react";
 +import { useState } from "react";
@@ -10056,7 +10056,11 @@ index 0000000000000000000000000000000000000000..1c4502866e8f29719803b8f9fd33a870
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import { useOpenWorkflowReport } from "./useOpenWorkflowReport";
 +import { readableName } from "./workflowDisplayName";
-+import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
++import {
++  WorkflowReportLevel,
++  WorkflowReportOver,
++  WorkflowReportText,
++} from "./WorkflowReportContent";
 +import type { WorkflowReport } from "./workflowReports";
 +import { RelativeLabel } from "./WorkflowRunFeed";
 +
@@ -10084,6 +10088,11 @@ index 0000000000000000000000000000000000000000..1c4502866e8f29719803b8f9fd33a870
 +        <span className="min-w-0 truncate" dir="auto">
 +          {report.title}
 +        </span>
++        {report.over ? (
++          <span className="min-w-0 shrink-2 truncate opacity-70" dir="auto">
++            <WorkflowReportOver end={report.over} />
++          </span>
++        ) : null}
 +        <span className="shrink-0 opacity-70">
 +          <RelativeLabel value={report.at} />
 +        </span>
@@ -14413,10 +14422,10 @@ index 0000000000000000000000000000000000000000..4a1e3f693217198d4826e610d08f11d2
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReportActions.tsx b/apps/web/src/components/workflows/WorkflowReportActions.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..eefe3e12562b6cbd5babe5ab9031e67d579d778e
+index 0000000000000000000000000000000000000000..2ad5ef628ed5460fcb0c4d1ab766963650133293
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReportActions.tsx
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,70 @@
 +import { useMessages } from "gt-react";
 +import { AlarmClockOffIcon, CheckIcon, ClockIcon, Undo2Icon } from "lucide-react";
 +import { useState } from "react";
@@ -14425,7 +14434,8 @@ index 0000000000000000000000000000000000000000..eefe3e12562b6cbd5babe5ab9031e67d
 +import { Button } from "../ui/button";
 +import { MenuTrigger } from "../ui/menu";
 +import { ReportSnoozeMenu } from "./ReportSnoozeMenu";
-+import type { WorkflowReport } from "./workflowReports";
++import { useReportEnds, type WorkflowReport } from "./workflowReports";
++import { workflowReportKey } from "./workflowReports.discovery";
 +import { useWorkflowReportActions } from "./useWorkflowReportActions";
 +
 +/** Snooze and Settle as buttons beside an inbox report, or what takes them back. */
@@ -14443,7 +14453,8 @@ index 0000000000000000000000000000000000000000..eefe3e12562b6cbd5babe5ab9031e67d
 +  const { status, settle, restore } = actions;
 +  const labels = workflowReportActionLabels(useMessages());
 +  const [snoozing, setSnoozing] = useState(false);
-+  if (!report.inbox) return null;
++  const over = useReportEnds().has(workflowReportKey(report));
++  if (!report.inbox || over) return null;
 +  if (status === "settled") {
 +    return (
 +      <Button size={size} variant="outline" onClick={restore}>
@@ -14487,10 +14498,10 @@ index 0000000000000000000000000000000000000000..eefe3e12562b6cbd5babe5ab9031e67d
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReportContent.tsx b/apps/web/src/components/workflows/WorkflowReportContent.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd2341d22bdf
+index 0000000000000000000000000000000000000000..e3927667e0528663b37dd5365190fbdc9e2236da
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReportContent.tsx
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,87 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { T, useGT } from "gt-react";
 +import * as Option from "effect/Option";
@@ -14500,6 +14511,7 @@ index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd23
 +
 +import ChatMarkdown from "../ChatMarkdown";
 +import { reportBody } from "./reportText";
++import type { WorkflowReportEnd } from "./workflowReportEnds";
 +import type { WorkflowReport } from "./workflowReports";
 +
 +export function WorkflowReportLevel({ level }: { level: WorkflowReport["level"] }) {
@@ -14512,6 +14524,11 @@ index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd23
 +  };
 +  const [label, color] = levels[level];
 +  return <span className={color}>{label}</span>;
++}
++
++export function WorkflowReportOver({ end }: { end: WorkflowReportEnd }) {
++  const gt = useGT();
++  return end.reason ? gt`Over: ${end.reason}` : <T>Over</T>;
 +}
 +
 +// T3 shortens a step's result, so a workflow saves a long report on its own machine and journals
@@ -14574,10 +14591,10 @@ index 0000000000000000000000000000000000000000..194dcfedcbd18c18ea3c30cf1e78bd23
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..95809691848f86373dfb7c718caae7ef37d792e5
+index 0000000000000000000000000000000000000000..bf088ecd6a2fbd2ba176c2ab3ad1927411d2a84d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,327 @@
 +import "../../index.css";
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { RegistryContext } from "@effect/atom-react";
@@ -14589,10 +14606,22 @@ index 0000000000000000000000000000000000000000..95809691848f86373dfb7c718caae7ef
 +import { act, render } from "../../../test/render";
 +import { undoLatestThreadAction } from "../../hooks/showThreadUndoNotice";
 +import { projectEnvironment } from "../../state/projects";
++import { serverEnvironment } from "../../state/server";
 +import { CustomSnoozeDialogHost } from "../LazyRootDialogs";
 +import { useOpenWorkflowReport, WorkflowReportFallback } from "./useOpenWorkflowReport";
 +import { WorkflowReportText } from "./WorkflowReportContent";
-+import { readNoteState, reportForStep, setNoteState, useNoteShelves } from "./workflowReports";
++import { WorkflowReportActions } from "./WorkflowReportActions";
++import { reportClosersAtom, reportClosersKey } from "./workflowReportClosers";
++import type { WorkflowReportEnds } from "./workflowReportEnds";
++import {
++  readNoteState,
++  reportForStep,
++  setNoteState,
++  useCurrentReports,
++  useNoteShelves,
++  type WorkflowReport,
++} from "./workflowReports";
++import { workflowReportKey } from "./workflowReports.discovery";
 +
 +const environmentId = EnvironmentId.make("owner");
 +const file = `${"a1".repeat(32)}.md`;
@@ -14825,6 +14854,73 @@ index 0000000000000000000000000000000000000000..95809691848f86373dfb7c718caae7ef
 +  await using screen = await render(<WorkflowReportText report={report(`${stub}\n\nMore text`)} />);
 +  await expect.element(screen.getByText("More text")).toBeVisible();
 +  expect(readFile).not.toHaveBeenCalled();
++});
++
++it("takes a closed report out of the inbox for good, also a snoozed one, but not a settled one", async () => {
++  const [open, snoozed, settled] = ["open", "snoozed", "settled"].map((runId) => {
++    const note = report("Finish DEMO-4 yourself", true);
++    return { ...note, run: { ...note.run, runId } };
++  }) as [WorkflowReport, WorkflowReport, WorkflowReport];
++  using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-10T12:00:00Z"));
++  const later = "2026-03-10T13:00:00.000Z";
++  const settledAt = "2026-03-10T11:00:00.000Z";
++  setNoteState(open, {});
++  setNoteState(snoozed, { snoozedUntil: later });
++  setNoteState(settled, { settledAt });
++  const reports = [open, snoozed, settled];
++  const end = { at: settledAt, reason: "The pull request was opened" };
++  const closed = new Map(reports.map((item) => [workflowReportKey(item), end]));
++  function Shelves({ over }: { over: WorkflowReportEnds }) {
++    const shelves = useNoteShelves(useCurrentReports(reports, over));
++    return (
++      <>
++        <output>
++          {[shelves.open, shelves.snoozed, shelves.settled].map(({ length }) => length).join(" ")}
++        </output>
++        <WorkflowReportActions report={open} />
++      </>
++    );
++  }
++  await using screen = await render(<Shelves over={new Map()} />);
++  const shelves = screen.getByRole("status");
++  await expect.element(shelves).toHaveTextContent("1 1 1");
++  await expect.element(screen.getByRole("button", { name: "Settle" })).toBeVisible();
++  await screen.rerender(<Shelves over={closed} />);
++  await expect.element(shelves).toHaveTextContent("0 0 1");
++  await vi.waitFor(() =>
++    expect(readNoteState(snoozed)).toEqual({ settledAt, over: "The pull request was opened" }),
++  );
++  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
++  await screen.rerender(<Shelves over={new Map()} />);
++  await expect.element(shelves).toHaveTextContent("0 0 1");
++});
++
++it("asks again for the runs that can have closed a report when the user comes back", async () => {
++  const note = report("Finish DEMO-5 yourself", true);
++  const subject = { kind: "url", key: "k", address: {}, title: "", url: "https://example.com/5" };
++  const waiting = { ...note, run: { ...note.run, subject } };
++  const run = (runId: string, updatedAt: string) => ({ ...note.run, runId, updatedAt });
++  let runs = [run("before", "2026-03-10T10:30:00Z")];
++  using _about = vi
++    .spyOn(serverEnvironment, "workflowRunsAbout")
++    .mockReturnValue(
++      Atom.make(() => AsyncResult.success({ runs, questions: [] })) as unknown as ReturnType<
++        typeof serverEnvironment.workflowRunsAbout
++      >,
++    );
++  const registry = AtomRegistry.make();
++  const closers = reportClosersAtom(reportClosersKey([waiting]));
++  const unmount = registry.mount(closers);
++  const found = () =>
++    registry
++      .get(closers)
++      .get(environmentId)
++      ?.map(({ runId }) => runId);
++  expect(found()).toEqual([]);
++  runs = [...runs, run("delivery", "2026-03-10T12:00:00Z")];
++  window.dispatchEvent(new Event("focus"));
++  await vi.waitFor(() => expect(found()).toEqual(["delivery"]));
++  unmount();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..1c0fe51bbd5cd5ba2a007c03020bcd306da943a5 100644
@@ -15418,10 +15514,10 @@ index a2f10cd5869ef4b8b9f8522bed1db9d53cd74eb7..1c0fe51bbd5cd5ba2a007c03020bcd30
 -}
 diff --git a/apps/web/src/components/workflows/WorkflowRunPanel.tsx b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1a74bc371a5d8ebc6867ec52adb44a2803fd4e5
+index 0000000000000000000000000000000000000000..eb17bc02f73a223c45b991bb98160473ae9c4e2b
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
-@@ -0,0 +1,623 @@
+@@ -0,0 +1,639 @@
 +import {
 +  workflowReferenceIssue,
 +  workflowReferencePullRequest,
@@ -15476,8 +15572,18 @@ index 0000000000000000000000000000000000000000..d1a74bc371a5d8ebc6867ec52adb44a2
 +import { useWorkflowAttention } from "./workflowAttention";
 +import { WorkflowQuestionSurface } from "./WorkflowQuestionSurface";
 +import { WorkflowReportActions } from "./WorkflowReportActions";
-+import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
-+import { markReportsRead, reportForStep, type WorkflowReport } from "./workflowReports";
++import {
++  WorkflowReportLevel,
++  WorkflowReportOver,
++  WorkflowReportText,
++} from "./WorkflowReportContent";
++import {
++  markReportsRead,
++  reportForStep,
++  useReportEnds,
++  type WorkflowReport,
++} from "./workflowReports";
++import { workflowReportKey } from "./workflowReports.discovery";
 +import { WORKFLOW_VIEW_TEXT, workflowHaltReason, workflowRunView } from "./workflowRunView.logic";
 +import {
 +  workflowSituations,
@@ -15947,6 +16053,7 @@ index 0000000000000000000000000000000000000000..d1a74bc371a5d8ebc6867ec52adb44a2
 +
 +function ReportEntry({ report, reveal }: { report: WorkflowReport; reveal: boolean }) {
 +  const gt = useGT();
++  const over = useReportEnds().get(workflowReportKey(report));
 +  const summary = useRef<HTMLElement>(null);
 +  const [expanded, setExpanded] = useState(reveal);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveal the exact note after the panel lays out
@@ -15974,6 +16081,11 @@ index 0000000000000000000000000000000000000000..d1a74bc371a5d8ebc6867ec52adb44a2
 +          <Time at={report.at} />
 +          <span className="min-w-0" dir="auto">
 +            {report.text ? report.title : gt`Unavailable`}{" "}
++            {over ? (
++              <span className="text-muted-foreground">
++                · <WorkflowReportOver end={over} />{" "}
++              </span>
++            ) : null}
 +            <ChevronRightIcon
 +              aria-hidden
 +              className="inline size-3 align-[-1px] text-muted-foreground group-open/note:rotate-90"
@@ -16840,10 +16952,10 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +}
 diff --git a/apps/web/src/components/workflows/threadReports.test.ts b/apps/web/src/components/workflows/threadReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4c710d3b94ad5c4a9372ad4ea5b2bf645a7ff6f
+index 0000000000000000000000000000000000000000..2bf98af1c4a2fe6610d69365fb48cc863a3dc527
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.test.ts
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,150 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -16951,6 +17063,17 @@ index 0000000000000000000000000000000000000000..e4c710d3b94ad5c4a9372ad4ea5b2bf6
 +    ]);
 +  });
 +
++  it("makes a report small again once its workflow closed it", () => {
++    const yours = report("yours", minute(43), true);
++    const closed = { ...yours, over: { at: minute(50), reason: "Done elsewhere" } };
++    const standsOut = (item: typeof yours) =>
++      withReportRows(rows, [item], false).some(
++        (entry) => entry.kind === "workflow-reports" && entry.forUser,
++      );
++    expect([standsOut(yours), standsOut(closed)]).toEqual([true, false]);
++    expect(sameReports([yours], [closed])).toBe(false);
++  });
++
 +  it("keeps messages sent together in one block", () => {
 +    const together = [
 +      user("first", minute(10)),
@@ -16985,10 +17108,10 @@ index 0000000000000000000000000000000000000000..e4c710d3b94ad5c4a9372ad4ea5b2bf6
 +});
 diff --git a/apps/web/src/components/workflows/threadReports.ts b/apps/web/src/components/workflows/threadReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..36d0948cc275c88f80f87da5c42f6de6adcf9fcc
+index 0000000000000000000000000000000000000000..a464c2c940c6f3778ec25b94c0f89661c288ded3
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.ts
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,114 @@
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
 +import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
 +
@@ -17000,7 +17123,7 @@ index 0000000000000000000000000000000000000000..36d0948cc275c88f80f87da5c42f6de6
 +/**
 + * Whether a report asks something of the user. One can do so without being in the inbox, when its
 + * workflow already put the thread there: a `your-turn/…` note, until the same run writes its
-+ * `…/over` or ends.
++ * `…/over` or ends. A report that its workflow closed asks nothing any more.
 + */
 +function reportsForUser(reports: readonly WorkflowReport[]) {
 +  const ended = new Set(
@@ -17010,12 +17133,13 @@ index 0000000000000000000000000000000000000000..36d0948cc275c88f80f87da5c42f6de6
 +        : [],
 +    ),
 +  );
-+  return ({ inbox, run, step }: WorkflowReport) =>
-+    inbox ||
-+    (step.name.startsWith(yourTurn) &&
-+      !step.name.endsWith(over) &&
-+      run.endedAt === null &&
-+      !ended.has(JSON.stringify([run.runId, step.name])));
++  return ({ inbox, over: closed, run, step }: WorkflowReport) =>
++    closed === undefined &&
++    (inbox ||
++      (step.name.startsWith(yourTurn) &&
++        !step.name.endsWith(over) &&
++        run.endedAt === null &&
++        !ended.has(JSON.stringify([run.runId, step.name]))));
 +}
 +
 +/** Reports next to each other share a row, except one for the user, which has its own. */
@@ -17098,6 +17222,7 @@ index 0000000000000000000000000000000000000000..36d0948cc275c88f80f87da5c42f6de6
 +      report.inbox === other.inbox &&
 +      report.at === other.at &&
 +      report.owner === other.owner &&
++      report.over?.at === other.over?.at &&
 +      report.run.title === other.run.title
 +    );
 +  });
@@ -17231,10 +17356,10 @@ index 0000000000000000000000000000000000000000..b6ff03eb620985002bb2a73c71334c16
 +}
 diff --git a/apps/web/src/components/workflows/useThreadReports.ts b/apps/web/src/components/workflows/useThreadReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..acb7dc5985a933257dbd8956eab4790bb6153cb8
+index 0000000000000000000000000000000000000000..764bdc50633db6c8a2203ac088b844535605463e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/useThreadReports.ts
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,113 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import {
 +  workflowRunsAboutIssue,
@@ -17255,9 +17380,10 @@ index 0000000000000000000000000000000000000000..acb7dc5985a933257dbd8956eab4790b
 +import { environmentCatalog } from "../../connection/catalog";
 +import { serverEnvironment } from "../../state/server";
 +import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
-+import { loadWorkflowRunDetail } from "./workflowReports";
++import { addReportEnds, loadWorkflowRunDetail, useReportEnds } from "./workflowReports";
 +import {
 +  createWorkflowReportDiscovery,
++  workflowReportKey,
 +  workflowRunOwner,
 +  type WorkflowReport,
 +} from "./workflowReports.discovery";
@@ -17329,7 +17455,9 @@ index 0000000000000000000000000000000000000000..acb7dc5985a933257dbd8956eab4790b
 +      : noRunsAtom,
 +  );
 +  const [reports, setReports] = useState(noReports);
-+  const [discovery] = useState(() => createWorkflowReportDiscovery(load, setReports));
++  const [discovery] = useState(() =>
++    createWorkflowReportDiscovery(load, setReports, addReportEnds),
++  );
 +  const environmentId = thread?.environmentId;
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the scoped RPC queue when the timeline unmounts.
 +  useEffect(() => () => discovery.dispose(), [discovery]);
@@ -17337,9 +17465,12 @@ index 0000000000000000000000000000000000000000..acb7dc5985a933257dbd8956eab4790b
 +  useEffect(() => {
 +    discovery.update(environmentId && owned ? [{ environmentId, ...owned }] : []);
 +  }, [discovery, environmentId, owned]);
-+  const shown = reports.filter(
-+    (report) => report.environmentId === environmentId && report.owner === thread?.threadId,
-+  );
++  const ends = useReportEnds();
++  const shown = reports.flatMap((report) => {
++    if (report.environmentId !== environmentId || report.owner !== thread?.threadId) return [];
++    const over = ends.get(workflowReportKey(report));
++    return [over === undefined ? report : { ...report, over }];
++  });
 +  return shown.length === 0 ? noReports : shown;
 +}
 diff --git a/apps/web/src/components/workflows/useWorkflowReportActions.ts b/apps/web/src/components/workflows/useWorkflowReportActions.ts
@@ -18949,15 +19080,16 @@ index aa98a1993be92846b49523a9e30ea9f17389311b..ff280f049b412cdc4caf0d42c29c983e
 +}
 diff --git a/apps/web/src/components/workflows/workflowNotes.test.ts b/apps/web/src/components/workflows/workflowNotes.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d57bd4fcbccb05111894467ad94af20d456110d6
+index 0000000000000000000000000000000000000000..5b0e893be2daecb8b557d4b4247e8d8e127381a3
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowNotes.test.ts
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,116 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { describe, expect, it, vi } from "vite-plus/test";
 +
 +import {
 +  createWorkflowNotes,
++  workflowNoteDeadlines,
 +  workflowNoteRuns,
 +  workflowNoteShelves,
 +  workflowNotesStorageKey,
@@ -19022,6 +19154,22 @@ index 0000000000000000000000000000000000000000..d57bd4fcbccb05111894467ad94af20d
 +});
 +
 +describe("workflow notes", () => {
++  it("keeps a report its workflow closed off every shelf, also after a reload", () => {
++    const storage = memory();
++    const key = workflowReportKey(report("a"));
++    createWorkflowNotes(() => storage).set(key, { settledAt: iso(now), over: "Merged" });
++    const notes = createWorkflowNotes(() => storage).snapshot();
++    expect(notes).toEqual({ [key]: { settledAt: iso(now), over: "Merged" } });
++    expect(workflowNoteShelves([report("a")], notes, new Set(), now)).toEqual({
++      open: [],
++      snoozed: [],
++      settled: [],
++    });
++    expect(workflowNoteRuns(notes, now).size).toBe(0);
++    const farOff = { settledAt: "+275760-09-13T00:00:00.000Z", over: "" };
++    expect(workflowNoteDeadlines({ ...notes, [`${key} `]: farOff })).toEqual([]);
++  });
++
 +  it("remembers inbox notes across reloads and keeps what another window did", () => {
 +    const storage = memory();
 +    const notes = createWorkflowNotes(() => storage);
@@ -19054,10 +19202,10 @@ index 0000000000000000000000000000000000000000..d57bd4fcbccb05111894467ad94af20d
 +});
 diff --git a/apps/web/src/components/workflows/workflowNotes.ts b/apps/web/src/components/workflows/workflowNotes.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e84c9e120
+index 0000000000000000000000000000000000000000..d271c4c83d9a579715d08d4a5f8431868e75fd98
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowNotes.ts
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,187 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
 +
 +import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
@@ -19070,6 +19218,8 @@ index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e
 +export interface WorkflowNoteState {
 +  readonly snoozedUntil?: string;
 +  readonly settledAt?: string;
++  /** Its workflow closed it, for this reason or an empty one. It is on no shelf then. */
++  readonly over?: string;
 +}
 +type Notes = Readonly<Record<string, WorkflowNoteState>>;
 +
@@ -19094,17 +19244,23 @@ index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e
 +    : "open";
 +}
 +
-+const onSettledShelf = ({ settledAt }: WorkflowNoteState, nowMs: number) =>
-+  settledAt === undefined || Date.parse(settledAt) > nowMs - settledShelfMs;
++const onSettledShelf = ({ settledAt, over }: WorkflowNoteState, nowMs: number) =>
++  over === undefined && (settledAt === undefined || Date.parse(settledAt) > nowMs - settledShelfMs);
 +
 +/** When each note next changes shelves by itself, for the wake clock. */
 +export const workflowNoteDeadlines = (notes: Notes) =>
-+  Object.values(notes).map(({ snoozedUntil, settledAt }) => ({
-+    snoozedUntil:
-+      settledAt === undefined
-+        ? snoozedUntil
-+        : new Date(Date.parse(settledAt) + settledShelfMs).toISOString(),
-+  }));
++  Object.values(notes).flatMap(({ snoozedUntil, settledAt, over }) =>
++    over !== undefined
++      ? []
++      : [
++          {
++            snoozedUntil:
++              settledAt === undefined
++                ? snoozedUntil
++                : new Date(Date.parse(settledAt) + settledShelfMs).toISOString(),
++          },
++        ],
++  );
 +
 +/** Reading decides about routine reports only. An inbox note waits for the user to act on it. */
 +export function workflowNoteShelves(
@@ -19123,6 +19279,7 @@ index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e
 +      continue;
 +    }
 +    const state = notes[key] ?? {};
++    if (state.over !== undefined) continue;
 +    const status = workflowNoteStatus(state, nowMs);
 +    if (status === "open") {
 +      open.push(state.snoozedUntil ? { ...report, returnedAt: state.snoozedUntil } : report);
@@ -19174,7 +19331,8 @@ index 0000000000000000000000000000000000000000..c3bfffb0a1c8d853622a1801a5ab057e
 +        const at: unknown = (state as Record<string, unknown>)[name];
 +        return typeof at === "string" && !Number.isNaN(Date.parse(at)) ? { [name]: at } : {};
 +      };
-+      return [[key, { ...time("snoozedUntil"), ...time("settledAt") }]];
++      const over = "over" in state && typeof state.over === "string" ? { over: state.over } : {};
++      return [[key, { ...time("snoozedUntil"), ...time("settledAt"), ...over }]];
 +    }),
 +  );
 +}
@@ -19368,12 +19526,166 @@ index 0000000000000000000000000000000000000000..526a8153acb584af14ed7a7a9fcc5095
 +    },
 +  };
 +}
+diff --git a/apps/web/src/components/workflows/workflowReportClosers.ts b/apps/web/src/components/workflows/workflowReportClosers.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..48225ff31b58debfc279faed0310a17b7b740102
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowReportClosers.ts
+@@ -0,0 +1,66 @@
++import {
++  workflowReferenceIssue,
++  workflowReferencePullRequest,
++} from "@t3tools/client-runtime/workflows";
++import type { EnvironmentId, WorkflowRun, WorkflowRunsAboutInput } from "@t3tools/contracts";
++import { AsyncResult, Atom } from "effect/reactivity";
++
++import { serverEnvironment } from "../../state/server";
++import type { WorkflowReport } from "./workflowReports.discovery";
++
++type Lookup = readonly [EnvironmentId, WorkflowRunsAboutInput, since: string];
++
++/** What to ask for the runs that can have closed these reports: those about the same thing. */
++export function reportClosersKey(reports: readonly WorkflowReport[]): string {
++  const lookups = new Map<string, Lookup>();
++  for (const { at, environmentId, run } of reports) {
++    if (!run.subject) continue;
++    const issue = workflowReferenceIssue(run.subject);
++    const pullRequest = workflowReferencePullRequest(run.subject);
++    const input = {
++      subject: run.subject.url ?? run.subject.key,
++      ...(issue === null ? {} : { issue }),
++      ...(pullRequest === null ? {} : { pullRequest }),
++    };
++    const key = JSON.stringify([environmentId, input]);
++    const since = lookups.get(key)?.[2];
++    if (since === undefined || Date.parse(at) < Date.parse(since))
++      lookups.set(key, [environmentId, input, at]);
++  }
++  return JSON.stringify(
++    [...lookups].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, found]) => found),
++  );
++}
++
++/** The server does not say when an unlisted run changes, so coming back to the window asks again. */
++const returnedAtom = Atom.make((get) => {
++  let returns = 0;
++  const onFocus = () => get.setSelf(++returns);
++  window.addEventListener("focus", onFocus);
++  get.addFinalizer(() => window.removeEventListener("focus", onFocus));
++  return returns;
++});
++
++/**
++ * The runs that can have closed a report, by server. The live list holds the newest runs by when
++ * they started, and one that started long ago can close a report today.
++ */
++export const reportClosersAtom = Atom.family((key: string) => {
++  const lookups = JSON.parse(key) as readonly Lookup[];
++  const sources = lookups.map(([environmentId, input, since]) => ({
++    environmentId,
++    since: Date.parse(since),
++    about: Atom.makeRefreshOnSignal(returnedAtom)(
++      serverEnvironment.workflowRunsAbout({ environmentId, input }),
++    ),
++  }));
++  return Atom.make((get): ReadonlyMap<EnvironmentId, readonly WorkflowRun[]> => {
++    const closers = new Map<EnvironmentId, WorkflowRun[]>();
++    for (const { environmentId, since, about } of sources) {
++      const runs = AsyncResult.getOrElse(get(about), () => null)?.runs ?? [];
++      const changed = runs.filter((run) => Date.parse(run.updatedAt) >= since);
++      closers.set(environmentId, [...(closers.get(environmentId) ?? []), ...changed]);
++    }
++    return closers;
++  });
++});
+diff --git a/apps/web/src/components/workflows/workflowReportEnds.ts b/apps/web/src/components/workflows/workflowReportEnds.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5de439b5b1437700c33245dd9af69347fdac794
+--- /dev/null
++++ b/apps/web/src/components/workflows/workflowReportEnds.ts
+@@ -0,0 +1,76 @@
++import type { EnvironmentId, WorkflowStep } from "@t3tools/contracts";
++
++/** What a workflow wrote when the matter of a report was over. */
++export interface WorkflowReportEnd {
++  readonly at: string;
++  /** One line on why, or empty. */
++  readonly reason: string;
++}
++/** By report; see `workflowReportKey`. */
++export type WorkflowReportEnds = ReadonlyMap<string, WorkflowReportEnd>;
++
++const closing = "note-closed/";
++
++export const isUnreadClosingStep = (step: WorkflowStep) =>
++  step.name.startsWith(closing) && step.status === "completed" && step.result === null;
++
++/**
++ * The reports a `note-closed/…` step closes: of its own run or another on the same server. Only
++ * notes can be closed, so an open question stays whatever a step names.
++ */
++export function reportsClosedBy(
++  environmentId: EnvironmentId,
++  step: WorkflowStep,
++): readonly (readonly [string, WorkflowReportEnd])[] {
++  const { result } = step;
++  if (
++    !step.name.startsWith(closing) ||
++    step.kind !== "step" ||
++    step.status !== "completed" ||
++    result === null ||
++    typeof result !== "object" ||
++    !("schema" in result) ||
++    result.schema !== "t3wf/note-closed" ||
++    result.v !== 1 ||
++    typeof result.at !== "string" ||
++    Number.isNaN(Date.parse(result.at)) ||
++    !Array.isArray(result.closes)
++  )
++    return [];
++  const end = {
++    at: result.at,
++    reason: typeof result.reason === "string" ? result.reason.trim() : "",
++  };
++  return result.closes.flatMap((closed: unknown) =>
++    closed !== null &&
++    typeof closed === "object" &&
++    "run" in closed &&
++    typeof closed.run === "string" &&
++    "step" in closed &&
++    typeof closed.step === "string" &&
++    closed.step.startsWith("note/")
++      ? [[JSON.stringify([environmentId, closed.run, closed.step]), end] as const]
++      : [],
++  );
++}
++
++/** Every report found closed since the app opened. Closing is final, so none is taken out. */
++export function createWorkflowReportEnds() {
++  let ends: WorkflowReportEnds = new Map();
++  const listeners = new Set<() => void>();
++  return {
++    snapshot: () => ends,
++    subscribe(listener: () => void) {
++      listeners.add(listener);
++      return () => {
++        listeners.delete(listener);
++      };
++    },
++    add(found: readonly (readonly [string, WorkflowReportEnd])[]) {
++      const added = found.filter(([key]) => !ends.has(key));
++      if (added.length === 0) return;
++      ends = new Map([...ends, ...added]);
++      for (const listener of listeners) listener();
++    },
++  };
++}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2d955a6bf
+index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83ae29a0249
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,294 @@
 +import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 +import {
 +  ThreadId,
@@ -19384,6 +19696,7 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +} from "@t3tools/contracts";
 +
 +import { reportTitle } from "./reportText";
++import { isUnreadClosingStep, reportsClosedBy, type WorkflowReportEnd } from "./workflowReportEnds";
 +
 +export interface WorkflowReport {
 +  environmentId: EnvironmentId;
@@ -19398,6 +19711,8 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +  at: string;
 +  /** When the snooze of an open note ended. */
 +  returnedAt?: string;
++  /** Set where a list shows closed reports too: the matter is over. */
++  over?: WorkflowReportEnd;
 +}
 +
 +const noteSlug = (name: string) => (name.startsWith("note/") ? name.slice("note/".length) : "");
@@ -19485,6 +19800,10 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +  reports: readonly WorkflowReport[];
 +  canRetry: boolean;
 +  failedRead?: boolean;
++  /** Read only for the reports it closes. */
++  closesOnly: boolean;
++  /** A closing step arrived before its result. */
++  unreadClosing?: boolean;
 +}
 +
 +const runRevision = (run: WorkflowRun, generation: number) =>
@@ -19502,7 +19821,8 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +
 +/**
 + * The live list omits step values. Walk the listed window once, then reread changed runs. `kept`
-+ * names runs to read even when the server no longer lists them.
++ * names runs to read even when the server no longer lists them, and `closers` unlisted runs that
++ * can have closed a report. Those show no reports of their own.
 + */
 +export function createWorkflowReportDiscovery(
 +  load: (
@@ -19511,6 +19831,7 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +    signal: AbortSignal,
 +  ) => Promise<WorkflowRunDetail>,
 +  publish: (reports: readonly WorkflowReport[]) => void,
++  onClosed: (ends: readonly (readonly [string, WorkflowReportEnd])[]) => void = () => {},
 +) {
 +  const scans = new Map<string, RunScan>();
 +  const pending = new Map<string, RunScan>();
@@ -19535,6 +19856,9 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +            const current = scans.get(key);
 +            if (controller.signal.aborted || current === undefined) return;
 +            const previous = current.reports;
++            current.unreadClosing = detail.steps.some(isUnreadClosingStep);
++            onClosed(detail.steps.flatMap((step) => reportsClosedBy(scan.environmentId, step)));
++            if (current.closesOnly) return;
 +            current.reports = detail.steps.flatMap((step) => {
 +              const report = reportForStep(scan.environmentId, detail.run, step);
 +              return report === null ? [] : [report];
@@ -19559,28 +19883,47 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +        generation: number;
 +        runs: readonly WorkflowRun[];
 +        kept?: readonly string[];
++        closers?: readonly WorkflowRun[];
 +      }[],
 +    ) {
 +      const remaining = new Set(scans.keys());
++      let removedReports = false;
 +      const nextLists = new Map<EnvironmentId, readonly WorkflowRun[]>();
-+      for (const { environmentId, generation, runs, kept = [] } of sources) {
++      for (const { environmentId, generation, runs, kept = [], closers = [] } of sources) {
 +        const newFrame = lastLists.get(environmentId) !== runs;
 +        nextLists.set(environmentId, runs);
 +        const listed = new Set(runs.map(({ runId }) => runId));
++        const others = new Set([...listed, ...kept]);
 +        const wanted = [
-+          ...runs.map((run) => ({ runId: run.runId, run })),
-+          ...kept.flatMap((runId) => (listed.has(runId) ? [] : [{ runId, run: null }])),
++          ...runs.map((run) => ({ runId: run.runId, run, closesOnly: false })),
++          // Without a summary its changes are not seen, so one found another way is used here too.
++          ...kept.flatMap((runId) =>
++            listed.has(runId)
++              ? []
++              : [
++                  {
++                    runId,
++                    run: closers.find((closer) => closer.runId === runId) ?? null,
++                    closesOnly: false,
++                  },
++                ],
++          ),
++          ...closers.flatMap((run) =>
++            others.has(run.runId) ? [] : [{ runId: run.runId, run, closesOnly: true }],
++          ),
 +        ];
-+        for (const { runId, run } of wanted) {
++        for (const { runId, run, closesOnly } of wanted) {
 +          const key = JSON.stringify([environmentId, runId]);
 +          remaining.delete(key);
 +          const previous = scans.get(key);
 +          const revision =
-+            previous?.run === run && previous.generation === generation
++            previous?.run === run &&
++            previous.generation === generation &&
++            previous.closesOnly === closesOnly
 +              ? previous.revision
 +              : run === null
 +                ? JSON.stringify([generation, "kept"])
-+                : runRevision(run, generation);
++                : runRevision(run, generation) + (closesOnly ? " closes" : "");
 +          if (previous?.revision === revision) {
 +            previous.run = run;
 +            // A completed step can reach the list just before its result is written. One later
@@ -19590,6 +19933,7 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +              previous.canRetry &&
 +              !active.has(key) &&
 +              (previous.failedRead ||
++                previous.unreadClosing ||
 +                previous.reports.some(
 +                  ({ step }) => step.status === "completed" && step.result === null,
 +                ))
@@ -19605,9 +19949,11 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +            run,
 +            generation,
 +            revision,
-+            reports: previous?.reports ?? [],
++            reports: closesOnly ? [] : (previous?.reports ?? []),
 +            canRetry: true,
++            closesOnly,
 +          };
++          removedReports ||= closesOnly && (previous?.reports.length ?? 0) > 0;
 +          scans.set(key, scan);
 +          pending.delete(key);
 +          // If the summary accounts for every step and none has finished, it has no report yet.
@@ -19615,7 +19961,6 @@ index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2
 +          pending.set(key, scan);
 +        }
 +      }
-+      let removedReports = false;
 +      for (const key of remaining) {
 +        removedReports ||= (scans.get(key)?.reports.length ?? 0) > 0;
 +        scans.delete(key);
@@ -19695,10 +20040,10 @@ index 0000000000000000000000000000000000000000..942192dce4a54afa39c5e8ffaccbf65a
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.test.ts b/apps/web/src/components/workflows/workflowReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..166e59b2b2d781d4446b3592b477eb6b3c8ba6b2
+index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90a29e220a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.test.ts
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,367 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -19714,6 +20059,8 @@ index 0000000000000000000000000000000000000000..166e59b2b2d781d4446b3592b477eb6b
 +  workflowReportKey,
 +} from "./workflowReports.discovery";
 +
++import { reportClosersKey } from "./workflowReportClosers";
++import { reportsClosedBy } from "./workflowReportEnds";
 +import { createWorkflowReportReads } from "./workflowReports.read";
 +
 +const a = EnvironmentId.make("a");
@@ -19968,12 +20315,108 @@ index 0000000000000000000000000000000000000000..166e59b2b2d781d4446b3592b477eb6b
 +    expect(reads.snapshot().has(workflowReportKey(report))).toBe(true);
 +  });
 +});
++
++describe("closed reports", () => {
++  const closing = (closes: unknown, fields: object = {}): WorkflowStep => ({
++    ...step,
++    name: "note-closed/ready",
++    result: {
++      schema: "t3wf/note-closed",
++      v: 1,
++      closes,
++      reason: " Merged ",
++      at,
++      ...fields,
++    } as WorkflowStep["result"],
++  });
++  const key = (runId: string, name = "note/first") => JSON.stringify([a, runId, name]);
++
++  it("closes notes of any run on its server, and nothing else", () => {
++    const closes = [
++      { run: "run", step: "note/first" },
++      { run: "older", step: "note/first" },
++      { run: "run", step: "execute" },
++      { run: 1, step: "note/first" },
++      null,
++    ];
++    const end = { at, reason: "Merged" };
++    expect(reportsClosedBy(a, closing(closes))).toEqual([
++      [key("run"), end],
++      [key("older"), end],
++    ]);
++    expect(reportsClosedBy(a, closing(closes, { v: 2 }))).toEqual([]);
++    expect(reportsClosedBy(a, closing("run"))).toEqual([]);
++    expect(reportsClosedBy(a, closing(closes, { at: "soon" }))).toEqual([]);
++    expect(reportsClosedBy(a, closing(closes, { at: undefined }))).toEqual([]);
++    expect(reportsClosedBy(a, { ...closing(closes), status: "failed" })).toEqual([]);
++    expect(reportsClosedBy(a, { ...closing(closes), name: "note/ready" })).toEqual([]);
++  });
++
++  it("reads an unlisted run for what it closes and shows none of its reports", async () => {
++    const old = { ...run, runId: "old" };
++    const load = vi.fn(async (_: EnvironmentId, runId: string) =>
++      runId === "old"
++        ? detail(old, [step, closing([{ run: "run", step: "note/first" }])])
++        : detail(run, [step]),
++    );
++    const publish = vi.fn();
++    const onClosed = vi.fn();
++    const discovery = createWorkflowReportDiscovery(load, publish, onClosed);
++    discovery.update([{ ...frame([run]), closers: [old, run] }]);
++    await vi.waitFor(() =>
++      expect(onClosed).toHaveBeenCalledWith([[key("run"), { at, reason: "Merged" }]]),
++    );
++    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
++    expect(load).toHaveBeenCalledTimes(2);
++    expect(
++      publish.mock.lastCall![0].map((report: { run: WorkflowRun }) => report.run.runId),
++    ).toEqual(["run"]);
++    discovery.update([{ ...frame([run]), closers: [old] }]);
++    expect(load).toHaveBeenCalledTimes(2);
++  });
++
++  it("rereads a remembered run that closes its own report after it left the list", async () => {
++    const steps = [step];
++    const load = vi.fn(async () => detail(run, [...steps]));
++    const publish = vi.fn();
++    const onClosed = vi.fn();
++    const discovery = createWorkflowReportDiscovery(load, publish, onClosed);
++    discovery.update([{ ...frame([]), kept: ["run"], closers: [run] }]);
++    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
++    expect(publish.mock.lastCall![0]).toHaveLength(1);
++    steps.push(closing([{ run: "run", step: "note/first" }]));
++    const changed = { ...run, updatedAt: "2026-12-22T00:00:00Z" };
++    discovery.update([{ ...frame([]), kept: ["run"], closers: [changed] }]);
++    await vi.waitFor(() =>
++      expect(onClosed).toHaveBeenCalledWith([[key("run"), { at, reason: "Merged" }]]),
++    );
++    expect(publish.mock.lastCall![0]).toHaveLength(1);
++  });
++
++  it("asks once per subject, from the oldest report that waits there", () => {
++    const about = (runId: string, reportedAt: string) =>
++      reportForStep(
++        a,
++        {
++          ...run,
++          runId,
++          subject: { kind: "url", key: "k", address: {}, title: "", url: "https://example.com/1" },
++        },
++        { ...step, result: { ...note, at: reportedAt } },
++      )!;
++    const later = "2026-12-22T00:00:00Z";
++    expect(JSON.parse(reportClosersKey([about("one", later), about("two", at)]))).toEqual([
++      [a, { subject: "https://example.com/1" }, at],
++    ]);
++    expect(reportClosersKey([reportForStep(a, run, step)!])).toBe("[]");
++  });
++});
 diff --git a/apps/web/src/components/workflows/workflowReports.ts b/apps/web/src/components/workflows/workflowReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75ccd36658
+index 0000000000000000000000000000000000000000..7671e9872dee71fa1b65ffedb0125eef7beacd67
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.ts
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,194 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 +import { request } from "@t3tools/client-runtime/rpc";
@@ -19986,8 +20429,10 @@ index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75
 +import { connectionAtomRuntime } from "../../connection/runtime";
 +import { appAtomRegistry } from "../../rpc/atomRegistry";
 +import { serverEnvironment } from "../../state/server";
++import { createWorkflowReportEnds, type WorkflowReportEnds } from "./workflowReportEnds";
 +import { createWorkflowReportReads, workflowReportReadStorageKey } from "./workflowReports.read";
 +import { useSnoozeWakeClock } from "../Sidebar.logic";
++import { reportClosersAtom, reportClosersKey } from "./workflowReportClosers";
 +import {
 +  createWorkflowNotes,
 +  workflowNoteDeadlines,
@@ -20037,6 +20482,9 @@ index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75
 +const reads = createWorkflowReportReads(() => window.localStorage);
 +const notes = createWorkflowNotes(() => window.localStorage);
 +
++const ends = createWorkflowReportEnds();
++export const addReportEnds = ends.add;
++
 +function watchStorage(store: Pick<typeof reads, "subscribe">, key: string) {
 +  return (listener: () => void) => {
 +    const unsubscribe = store.subscribe(listener);
@@ -20078,6 +20526,40 @@ index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75
 +  return { states, clockMs: useSnoozeWakeClock(workflowNoteDeadlines(states)) };
 +}
 +
++/** The reports that are over, from what this session read and what this browser remembers. */
++export function useReportEnds(): WorkflowReportEnds {
++  const { states } = useNotes();
++  const found = useSyncExternalStore(ends.subscribe, ends.snapshot, ends.snapshot);
++  const remembered = Object.entries(states).flatMap(([key, { settledAt, over }]) =>
++    over === undefined || settledAt === undefined || found.has(key)
++      ? []
++      : [[key, { at: settledAt, reason: over }] as const],
++  );
++  return remembered.length === 0 ? found : new Map([...found, ...remembered]);
++}
++
++/** Leaves out the reports that are over, except one the user settled first. */
++export function useCurrentReports(
++  reports: readonly WorkflowReport[],
++  over: WorkflowReportEnds,
++): readonly WorkflowReport[] {
++  const { states } = useNotes();
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Remember it, so the report stays away once the run that closed it has left the server's list.
++  useEffect(() => {
++    for (const report of reports) {
++      const key = workflowReportKey(report);
++      const end = over.get(key);
++      if (end !== undefined && report.inbox && states[key]?.settledAt === undefined) {
++        notes.set(key, { settledAt: end.at, over: end.reason });
++      }
++    }
++  }, [over, reports, states]);
++  return reports.filter((report) => {
++    const key = workflowReportKey(report);
++    return !over.has(key) || (report.inbox && states[key]?.settledAt !== undefined);
++  });
++}
++
 +export function useNoteShelves(reports: readonly WorkflowReport[]): WorkflowNoteShelves {
 +  const { states, clockMs } = useNotes();
 +  const readKeys = useSyncExternalStore(watchReadKeys, reads.snapshot, reads.serverSnapshot);
@@ -20090,12 +20572,22 @@ index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75
 +  const live = useAtomValue(feeds);
 +  const [reports, setReports] = useState(emptyReports);
 +  const [discovery] = useState(() =>
-+    createWorkflowReportDiscovery(loadWorkflowRunDetail, (found) => {
-+      notes.remember(found);
-+      setReports(found);
-+    }),
++    createWorkflowReportDiscovery(
++      loadWorkflowRunDetail,
++      (found) => {
++        notes.remember(found);
++        setReports(found);
++      },
++      ends.add,
++    ),
 +  );
++  const over = useReportEnds();
 +  const { states, clockMs } = useNotes();
++  const waiting = reports.filter((report) => {
++    const key = workflowReportKey(report);
++    return report.inbox && !over.has(key) && states[key]?.settledAt === undefined;
++  });
++  const closers = useAtomValue(reportClosersAtom(reportClosersKey(waiting)));
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the scoped RPC queue when its Sidebar mount ends.
 +  useEffect(() => () => discovery.dispose(), [discovery]);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feed the bounded RPC queue from the environment subscriptions.
@@ -20110,13 +20602,14 @@ index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75
 +                generation,
 +                runs: result.value.runs,
 +                kept: kept.get(environmentId) ?? [],
++                closers: closers.get(environmentId) ?? [],
 +              },
 +            ]
 +          : [],
 +      ),
 +    );
-+  }, [clockMs, discovery, live, states]);
-+  return useNoteShelves(reports);
++  }, [clockMs, closers, discovery, live, states]);
++  return useNoteShelves(useCurrentReports(reports, over));
 +}
 diff --git a/apps/web/src/components/workflows/workflowRunView.logic.ts b/apps/web/src/components/workflows/workflowRunView.logic.ts
 new file mode 100644

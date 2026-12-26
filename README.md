@@ -16,6 +16,20 @@ The inbox lists every open workflow question below your pinned threads and above
 
 A thread also shows the reports of the workflows it owns, between its messages. Routine reports are small lines, and several in a row fold behind the newest. A report marked with `"inbox": true` appears in full. So does a note whose slug starts with `your-turn/`, without joining the inbox, until its run writes the same slug with `/over` at the end or ends. They are only shown: nothing is written to the thread and no agent starts. Each sits after the turn it arrived in, including any message that steered it. Reports from before the loaded messages appear once those load. The server lists only its newest runs, so older reports are found through the thread and the pull requests and issues linked to it. Each of those lookups returns at most the 500 newest runs that did something, and the 500 newest skipped ones, so reports from beyond that are missing here too. An older run about anything else, such as a watched conversation, no longer shows.
 
+A workflow can close a report once its matter is over, with a completed step named `note-closed/<slug>`:
+
+```json
+{
+  "schema": "t3wf/note-closed",
+  "v": 1,
+  "closes": [{ "run": "<run id>", "step": "note/<slug>" }],
+  "reason": "The pull request was opened for review",
+  "at": "2026-03-10T10:00:00Z"
+}
+```
+
+It can name reports of its own run or of any other run on the same server. `reason` is optional. A step without a valid `at` closes nothing. A closed report leaves the inbox and the Snoozed shelf on every device, turns into a small line in its thread, and stays in its run, marked as over with the reason. One you settled yourself stays on the Settled shelf. Only `note/…` steps can be closed, so an open question stays. Closing is final: a new problem needs a new report. The closing run must be among the runs the server lists, or have the item the closed run is about among its issues and pull requests. In the second case the report can stay until you next come back to the window.
+
 A workflow describes itself. It journals a step named `status/<slug>` whenever its situation changes, and the latest one in journal order is current:
 
 ```json
