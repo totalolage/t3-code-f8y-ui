@@ -16961,10 +16961,10 @@ index 0000000000000000000000000000000000000000..43cfc938d4716b2095c094df74f4cfc2
 +}
 diff --git a/apps/web/src/components/workflows/reportText.test.ts b/apps/web/src/components/workflows/reportText.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..02ca27983294d873908391a555badbf6b5da31a3
+index 0000000000000000000000000000000000000000..3ddb42c268dfbfb8426bd9bd5136a3c934f095db
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.test.ts
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,97 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { reportBody, reportSummary, reportTitle } from "./reportText";
@@ -17007,6 +17007,8 @@ index 0000000000000000000000000000000000000000..02ca27983294d873908391a555badbf6
 +    ],
 +    ["nothing when there are only links", "Verdict\n\nhttps://example.com/pull/12", ""],
 +    ["nothing when the title is all", "Verdict", ""],
++    ["the outcome below a heading that was cut", `Verdict for ${"a".repeat(80)}\n\nPASS`, "PASS"],
++    ["nothing of a single line that was cut", "word ".repeat(40), ""],
 +  ])("takes %s", (_, text, summary) => {
 +    expect(reportSummary(text, reportTitle(text))).toBe(summary);
 +  });
@@ -17062,10 +17064,10 @@ index 0000000000000000000000000000000000000000..02ca27983294d873908391a555badbf6
 +});
 diff --git a/apps/web/src/components/workflows/reportText.ts b/apps/web/src/components/workflows/reportText.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8e6870d3be164086d9155d50fad03c043361712
+index 0000000000000000000000000000000000000000..a6626c26f2184be3f5b8d320b057ff958b28c108
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,84 @@
 +const TITLE_MAX = 80;
 +const PARAGRAPH_MAX = 320;
 +const PARAGRAPH_MIN = 120;
@@ -17118,7 +17120,11 @@ index 0000000000000000000000000000000000000000..b8e6870d3be164086d9155d50fad03c0
 +
 +/** The first thing a report says below its heading, as plain text. Lines of links say nothing. */
 +export function reportSummary(text: string, title: string): string {
-+  for (const line of belowTitle(text, title).split(/\r?\n/)) {
++  // A title that was cut ends in "…", which the text does not have there; its whole line is skipped.
++  const below = text.trimStart().startsWith(title)
++    ? belowTitle(text, title)
++    : text.trimStart().replace(/^.*\r?\n?/, "");
++  for (const line of below.split(/\r?\n/)) {
 +    const said = line
 +      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
 +      .replace(/<?https?:\/\/\S+/g, "")
