@@ -1,0 +1,29 @@
+README.md
+  s_8eaae12809caa1::t_528ffd09360efe 17-18
+personal.patch
+  s_2ed9ff38812ef4::t_45bfb5d8602272 194,205-215,2521-2560,2562,2573-2590,2599-2608,2616-2633,2659-2681,7011-7057,7625-7661,9809-10134,16803-17039,17168-17251,19280,19314,19370,19880,19928,19996
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7ebd0f878da9851631ea1f3bc8ebca02ec8ace6",
+  "prompts": {},
+  "sessions": {
+    "s_2ed9ff38812ef4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2aab318b-fe9c-43b0-9efb-309293fed619",
+        "model": "unknown"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    },
+    "s_8eaae12809caa1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b255-aa66-75d3-8dce-4878224789d9",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
