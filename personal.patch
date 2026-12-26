@@ -9920,10 +9920,10 @@ index 0000000000000000000000000000000000000000..a69fe09a74e9ba131f8988a0601fd5b9
 +}
 diff --git a/apps/web/src/components/workflows/ThreadReports.browser.test.tsx b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf4b76145e
+index 0000000000000000000000000000000000000000..9a294bd025e4916f4c47a9263ded75175dec66ef
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,211 @@
 +import "../../index.css";
 +import { RegistryContext } from "@effect/atom-react";
 +import type { LegendListRef } from "@legendapp/list/react";
@@ -10030,14 +10030,16 @@ index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf
 +  const reports = [
 +    note("Review requested", 20),
 +    note("Checks passed", 21),
-+    note("Reply posted", 22),
++    note("reply", 22, false, "Reply posted\n\nhttps://example.com/pull/1\n\nIt has 2 parts."),
 +    note("decide", 40, true, "Pick a name\n\nBoth names are free."),
 +  ].map((step) => reportForStep(environmentId, run("one"), step)!);
 +  await using screen = await render(<Timeline reports={reports} />);
 +
 +  await expect.element(screen.getByText("Both names are free.")).toBeVisible();
 +  await expect.element(screen.getByRole("region", { name: "Pick a name" })).toBeVisible();
-+  await expect.element(screen.getByText("Reply posted")).toBeVisible();
++  await expect
++    .element(screen.getByRole("button", { name: /^Reply posted · It has 2 parts\./ }))
++    .toBeVisible();
 +  expect(screen.container.textContent).not.toContain("Review requested");
 +  const text = screen.container.textContent ?? "";
 +  expect(text.indexOf("First answer")).toBeLessThan(text.indexOf("Reply posted"));
@@ -10135,10 +10137,10 @@ index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf
 +});
 diff --git a/apps/web/src/components/workflows/ThreadReportsRow.tsx b/apps/web/src/components/workflows/ThreadReportsRow.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f3435c27c66cf7f90922b0d63aa788a626548dfe
+index 0000000000000000000000000000000000000000..3cf8384524eb579201d8c37643326850dca9a1bf
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ThreadReportsRow.tsx
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,154 @@
 +import { T, useGT } from "gt-react";
 +import { FileTextIcon } from "lucide-react";
 +import { useState } from "react";
@@ -10148,6 +10150,7 @@ index 0000000000000000000000000000000000000000..f3435c27c66cf7f90922b0d63aa788a6
 +import { Button } from "../ui/button";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import { reportPullRequest } from "./reportPullRequest";
++import { reportSummary } from "./reportText";
 +import { useOpenWorkflowReport } from "./useOpenWorkflowReport";
 +import { readableName } from "./workflowDisplayName";
 +import {
@@ -10167,6 +10170,7 @@ index 0000000000000000000000000000000000000000..f3435c27c66cf7f90922b0d63aa788a6
 +
 +function RoutineReport({ report }: { report: WorkflowReport }) {
 +  const open = useOpenWorkflowReport();
++  const summary = reportSummary(report.text, report.title);
 +  return (
 +    <Tooltip>
 +      <TooltipTrigger
@@ -10181,6 +10185,7 @@ index 0000000000000000000000000000000000000000..f3435c27c66cf7f90922b0d63aa788a6
 +        <FileTextIcon aria-hidden className={cn("size-3 shrink-0", quietLevels[report.level])} />
 +        <span className="min-w-0 truncate" dir="auto">
 +          {report.title}
++          {summary ? <span className="opacity-70"> · {summary}</span> : null}
 +        </span>
 +        {report.over ? (
 +          <span className="min-w-0 shrink-2 truncate opacity-70" dir="auto">
@@ -16928,10 +16933,10 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +}
 diff --git a/apps/web/src/components/workflows/reportPullRequest.ts b/apps/web/src/components/workflows/reportPullRequest.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f4fae9928bd40c4ad17d3e467defa1058062853
+index 0000000000000000000000000000000000000000..43cfc938d4716b2095c094df74f4cfc20c3a921a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportPullRequest.ts
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,22 @@
 +import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 +
 +import { isYourTurn } from "./threadReports";
@@ -16939,12 +16944,15 @@ index 0000000000000000000000000000000000000000..9f4fae9928bd40c4ad17d3e467defa10
 +
 +const parse = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?.link;
 +
++/** The address of the pull request itself, without the page of it that was linked. */
++const root = /^https?:\/\/.+?\/(?:pulls?|merge_requests|pull-?requests?)\/\d+(?=\/|$)/;
++
 +/** The pull request a `your-turn/…` note asks the user to look at, by the address of its code. */
 +export function reportPullRequest({ step, text }: WorkflowReport) {
 +  if (!isYourTurn(step.name)) return null;
 +  for (const [written] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) {
-+    const url = written.replace(/[?#].*$|[.,;:!]+$/, "").replace(/\/(?:files|changes)?\/?$/, "");
-+    const link = parse(url);
++    const url = root.exec(written.replace(/[?#].*$|[.,;:!]+$/, ""))?.[0];
++    const link = url && parse(url);
 +    if (!link) continue;
 +    const files = `${url}/files`;
 +    return { number: link.number, url: parse(files) ? files : url };
@@ -16953,13 +16961,13 @@ index 0000000000000000000000000000000000000000..9f4fae9928bd40c4ad17d3e467defa10
 +}
 diff --git a/apps/web/src/components/workflows/reportText.test.ts b/apps/web/src/components/workflows/reportText.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..66b38b25633dc25a5463f6976ab4e1ece1888a0b
+index 0000000000000000000000000000000000000000..02ca27983294d873908391a555badbf6b5da31a3
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.test.ts
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,95 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
-+import { reportBody, reportTitle } from "./reportText";
++import { reportBody, reportSummary, reportTitle } from "./reportText";
 +
 +const wall =
 +  "Pull request opened: Opened PR #12 (not merged). Failures were logged without a reason because the sanitizer dropped it, including the cause that the driver gave. They now log the operation, the state and the server message for infrastructure errors, redacted and capped. Socket errors log their code. Other causes are still dropped because they can hold private values.";
@@ -16982,6 +16990,29 @@ index 0000000000000000000000000000000000000000..66b38b25633dc25a5463f6976ab4e1ec
 +    ["nothing", "", ""],
 +  ])("takes %s", (_, text, title) => {
 +    expect(reportTitle(text)).toBe(title);
++  });
++});
++
++describe("report summary", () => {
++  it.each([
++    [
++      "the first line that says something",
++      "Verdict: PR #12\n\nhttps://example.com/pull/12\n\nposted (0 findings).\nhttps://example.com/run/3",
++      "posted (0 findings).",
++    ],
++    [
++      "the words around a link",
++      "Verdict\n\n- See [the **run**](https://a.b/c) `x`",
++      "See the run x",
++    ],
++    ["nothing when there are only links", "Verdict\n\nhttps://example.com/pull/12", ""],
++    ["nothing when the title is all", "Verdict", ""],
++  ])("takes %s", (_, text, summary) => {
++    expect(reportSummary(text, reportTitle(text))).toBe(summary);
++  });
++
++  it("goes on after a title cut from one long line", () => {
++    expect(reportSummary(wall, reportTitle(wall))).toMatch(/^Failures were logged/);
 +  });
 +});
 +
@@ -17031,10 +17062,10 @@ index 0000000000000000000000000000000000000000..66b38b25633dc25a5463f6976ab4e1ec
 +});
 diff --git a/apps/web/src/components/workflows/reportText.ts b/apps/web/src/components/workflows/reportText.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5c1157fa6
+index 0000000000000000000000000000000000000000..b8e6870d3be164086d9155d50fad03c043361712
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportText.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,80 @@
 +const TITLE_MAX = 80;
 +const PARAGRAPH_MAX = 320;
 +const PARAGRAPH_MIN = 120;
@@ -17078,14 +17109,31 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +  return paragraphs.join("\n\n");
 +}
 +
-+/** What a report says below its heading, as Markdown. */
-+export function reportBody(text: string, title: string): string {
++function belowTitle(text: string, title: string): string {
 +  const source = text.trimStart();
-+  const body = source.startsWith(title)
++  return source.startsWith(title)
 +    ? source.slice(title.length).replace(/^(?:[ \t]*\r?\n)+|^[ \t]+/, "")
 +    : source;
++}
++
++/** The first thing a report says below its heading, as plain text. Lines of links say nothing. */
++export function reportSummary(text: string, title: string): string {
++  for (const line of belowTitle(text, title).split(/\r?\n/)) {
++    const said = line
++      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
++      .replace(/<?https?:\/\/\S+/g, "")
++      .replace(/^\s*(?:[-*+>]|#+)\s+|\*\*|`/g, "")
++      .replace(/\s+/g, " ")
++      .trim();
++    if (/\p{L}/u.test(said)) return said;
++  }
++  return "";
++}
++
++/** What a report says below its heading, as Markdown. */
++export function reportBody(text: string, title: string): string {
 +  let fence = "";
-+  return body
++  return belowTitle(text, title)
 +    .split(/\r?\n/)
 +    .map((line) => {
 +      const mark = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
@@ -17100,11 +17148,12 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +}
 diff --git a/apps/web/src/components/workflows/threadReports.test.ts b/apps/web/src/components/workflows/threadReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ba35b844a147b5a8e72f4ef81aa6507c15bafb6
+index 0000000000000000000000000000000000000000..7e18410b82f44d2657782ef4d578e1f07611a615
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.test.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,201 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
++import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
@@ -17231,12 +17280,39 @@ index 0000000000000000000000000000000000000000..4ba35b844a147b5a8e72f4ef81aa6507
 +    expect(last).toMatchObject({ kind: "workflow-reports", forUser: false, reports: [turn] });
 +  });
 +
++  it("shows a report that later runs wrote again once, where it came first", () => {
++    const again = (item: ReturnType<typeof report>, runId: string, at: string) => ({
++      ...item,
++      at,
++      run: { ...item.run, runId },
++    });
++    const first = report("verdict", minute(15));
++    const asks = report("decide", minute(41), true);
++    const reports = [
++      again(first, "second", minute(42)),
++      again(asks, "second", minute(43)),
++      { ...first, at: minute(44), level: "warn" as const },
++      first,
++      asks,
++    ];
++    const times = (hasMore: boolean, from = rows) =>
++      withReportRows(from, reports, hasMore).flatMap((entry) =>
++        entry.kind === "workflow-reports" ? entry.reports.map(({ at }) => at) : [],
++      );
++    expect(times(false)).toEqual([15, 41, 43, 44].map(minute));
++    // The first copy waits for older messages, and a later one does not take its place.
++    expect(times(true, rows.slice(3))).toEqual([41, 43, 44].map(minute));
++  });
++
 +  it("offers the pull request of a turn of the user, and of no other report", () => {
 +    const about = (name: string, text: string) =>
 +      reportPullRequest({ ...report(name, minute(1)), text });
 +    const url = "https://github.com/acme/app/pull/12";
 +    const code = { number: 12, url: `${url}/files` };
 +    expect(about("your-turn/drive/1", `Your turn: mark #12 ready\n${url}\n\nDone.`)).toEqual(code);
++    expect(parsePullRequestAnchor(code.url)).toEqual({ kind: "code" });
++    for (const page of ["/", "/checks", "/commits", "/commits/abc12", "/files#diff-1", "/changes"])
++      expect(about("your-turn/drive/1", `Your turn: ${url}${page}`)).toEqual(code);
 +    expect(about("your-turn/drive/1", `See [the code](${url}/files) and ${url}/3.`)).toEqual(code);
 +    expect(
 +      about("your-turn/drive/1", "Your turn: https://github.com/acme/app/issues/12"),
@@ -17279,10 +17355,10 @@ index 0000000000000000000000000000000000000000..4ba35b844a147b5a8e72f4ef81aa6507
 +});
 diff --git a/apps/web/src/components/workflows/threadReports.ts b/apps/web/src/components/workflows/threadReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f50e123a899f297142c1cca231bcb6796aa7d36
+index 0000000000000000000000000000000000000000..28fde9e7e9e6c2fceb44996915eedda7c3f69307
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.ts
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,131 @@
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
 +import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
 +
@@ -17347,6 +17423,21 @@ index 0000000000000000000000000000000000000000..7f50e123a899f297142c1cca231bcb67
 +  row.message.inputIntent !== "promoted_queued_to_steer" &&
 +  !row.groupedWithPrevious;
 +
++/** Replacement runs write an old routine report again. Only its first copy is news. */
++function withoutRepeats(
++  reports: readonly WorkflowReport[],
++  forUser: (report: WorkflowReport) => boolean,
++) {
++  const seen = new Set<string>();
++  return reports.filter((report) => {
++    if (forUser(report) || report.text === "") return true;
++    const key = JSON.stringify([report.environmentId, report.level, report.text]);
++    if (seen.has(key)) return false;
++    seen.add(key);
++    return true;
++  });
++}
++
 +/**
 + * The timeline with the reports of the workflows this thread owns. A turn is folded, regrouped and
 + * streamed as a whole, so a report never splits one: it shows before the next turn sent after it.
@@ -17361,13 +17452,14 @@ index 0000000000000000000000000000000000000000..7f50e123a899f297142c1cca231bcb67
 +  const loadedFrom = hasMoreHistory
 +    ? time(rows.find((row) => !Number.isNaN(time(row.createdAt)))?.createdAt)
 +    : Number.NEGATIVE_INFINITY;
-+  const waiting = reports
++  const forUser = reportsForUser(reports);
++  const waiting = withoutRepeats(
 +    // One that was also sent is already there as a message.
-+    .filter((report) => !report.sent && time(report.at) >= loadedFrom)
-+    .sort((a, b) => time(a.at) - time(b.at));
++    reports.filter(({ sent }) => !sent).sort((a, b) => time(a.at) - time(b.at)),
++    forUser,
++  ).filter(({ at }) => time(at) >= loadedFrom);
 +  if (waiting.length === 0) return rows;
 +
-+  const forUser = reportsForUser(reports);
 +  const result: MessagesTimelineRow[] = [];
 +  let next = 0;
 +  for (const row of rows) {
@@ -24699,7 +24791,7 @@ index a186393fcb0f24a2d04ee47221bed8ce8bee2161..081bc5b8cc02a355cc65d6da60ac8bf9
      --success-foreground: var(--color-emerald-400);
      --warning-foreground: var(--color-amber-400);
 diff --git a/apps/web/src/lib/openPullRequestLink.browser.test.tsx b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
-index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..61dc37ec9077ff1e3c6ec04032025f18aff80bab 100644
+index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..55ecd8ca19cb10536f67a8162f88f6420092c0d8 100644
 --- a/apps/web/src/lib/openPullRequestLink.browser.test.tsx
 +++ b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
 @@ -1,5 +1,11 @@
@@ -24818,7 +24910,7 @@ index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..61dc37ec9077ff1e3c6ec04032025f18
 +  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
 +    isOpen: true,
 +    maximized: true,
-+    surfaces: [{ kind: "pull-request", number: 86 }],
++    surfaces: [{ kind: "pull-request", number: 86, revealUrl: `${pullRequestUrl}/files` }],
 +  });
 +});
 +
