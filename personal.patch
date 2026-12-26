@@ -190,6 +190,62 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..bcde42748476ba530102227328581496
 +    </ReportInbox>
 +  );
 +}
+diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+index f8f3b28e2e56fe94de1c987dc66c66ddd42b9d24..8a5bce5a9c1231710dc78aae28b67cf486cc4998 100644
+--- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
++++ b/apps/web/src/components/ChatMarkdown.browser.test.tsx
+@@ -270,6 +270,20 @@ it("paints the block and the repeated word being read aloud, and clears them on
+   expect(painted("t3-read-aloud-block")).toEqual([]);
+ });
+ 
++it("keeps an app link to a thread's pull request as a link inside the app", async () => {
++  const query = "pullRequest=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F7%2Ffiles&panel=full";
++  await using screen = await render(
++    <ChatMarkdown
++      cwd="/tmp/project"
++      text={`[Review](t3code://threads/local/thread?${query}) [Other](t3code://settings)`}
++    />,
++  );
++  await expect
++    .element(screen.getByRole("link", { name: "Review" }))
++    .toHaveAttribute("href", `/local/thread?${query}`);
++  expect(screen.getByText("Other").element().getAttribute("href") ?? "").toBe("");
++});
++
+ it("reads from a clicked block or a selected point only while that reply is read", async () => {
+   const markdown =
+     "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
+diff --git a/apps/web/src/components/ChatMarkdown.tsx b/apps/web/src/components/ChatMarkdown.tsx
+index 145c5d81c7cb275f2519c7acc6b1a317ecaff320..af4d95690fcc21363de6b2300babe8c159c543d7 100644
+--- a/apps/web/src/components/ChatMarkdown.tsx
++++ b/apps/web/src/components/ChatMarkdown.tsx
+@@ -95,6 +95,8 @@ import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
+ import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
+ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+ import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
++import { parseThreadPullRequestHref } from "../lib/openThreadPullRequest";
++import { ThreadPullRequestLink } from "./chat/ThreadPullRequestLink";
+ import { Link } from "@tanstack/react-router";
+ import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
+ import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
+@@ -465,6 +467,7 @@ function markdownUrlTransform(href: string) {
+   if (parseAssistantCitationHref(href)) return href;
+   if (parseComposerContextHref(href)) return href;
+   if (parseThreadLinkHref(href)) return href;
++  if (parseThreadPullRequestHref(href)) return href;
+   if (isWindowsDrivePathHref(href)) return href;
+   if (isLocalEditorFileHref(href)) return href;
+   if (parseMarkdownSandboxFileLink(href)) return href;
+@@ -1463,6 +1466,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
+     if (citation) {
+       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+     }
++    const threadPullRequest = href ? parseThreadPullRequestHref(href) : null;
++    if (threadPullRequest)
++      return <ThreadPullRequestLink link={threadPullRequest}>{children}</ThreadPullRequestLink>;
+     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
+     if (threadLink) {
+       const written = hastPlainTextDeep(node);
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
 index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..d2f5b43936901698f379ebfe5b3ad8a9c6eabedf 100644
 --- a/apps/web/src/components/ChatView.tsx
@@ -4401,6 +4457,42 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
            ))}
            {phases.length === 0 && group.unphasedMembers.length === 0 ? (
              <li className="px-2.5 py-1.5 text-2xs text-muted-foreground/70">
+diff --git a/apps/web/src/components/chat/ThreadPullRequestLink.tsx b/apps/web/src/components/chat/ThreadPullRequestLink.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..32d59cd4bcdb42840cd80a15d06fa5b5e892ddb4
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadPullRequestLink.tsx
+@@ -0,0 +1,30 @@
++import type { ReactNode } from "react";
++
++import {
++  type parseThreadPullRequestHref,
++  threadPullRequestPath,
++  useOpenThreadPullRequest,
++} from "../../lib/openThreadPullRequest";
++
++/** A link in a message or report that opens a thread's pull request in this window. */
++export function ThreadPullRequestLink({
++  link: { threadRef, pullRequest },
++  children,
++}: {
++  link: NonNullable<ReturnType<typeof parseThreadPullRequestHref>>;
++  children: ReactNode;
++}) {
++  const open = useOpenThreadPullRequest();
++  return (
++    <a
++      href={threadPullRequestPath(threadRef, pullRequest)}
++      onClick={(event) => {
++        event.preventDefault();
++        event.stopPropagation();
++        open(threadRef, pullRequest);
++      }}
++    >
++      {children}
++    </a>
++  );
++}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 index 895828dab5961e9e4e3b2ccce806a41459b3525f..cbb78c99c1bb638fcd743540800aa4a77e51c730 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
@@ -10043,17 +10135,19 @@ index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf
 +});
 diff --git a/apps/web/src/components/workflows/ThreadReportsRow.tsx b/apps/web/src/components/workflows/ThreadReportsRow.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b4d9994bf044f710e187454b4dc501a6bb5e262d
+index 0000000000000000000000000000000000000000..f3435c27c66cf7f90922b0d63aa788a626548dfe
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ThreadReportsRow.tsx
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,151 @@
 +import { T, useGT } from "gt-react";
 +import { FileTextIcon } from "lucide-react";
 +import { useState } from "react";
 +
++import { useOpenThreadPullRequest } from "../../lib/openThreadPullRequest";
 +import { cn } from "../../lib/utils";
 +import { Button } from "../ui/button";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { reportPullRequest } from "./reportPullRequest";
 +import { useOpenWorkflowReport } from "./useOpenWorkflowReport";
 +import { readableName } from "./workflowDisplayName";
 +import {
@@ -10140,6 +10234,9 @@ index 0000000000000000000000000000000000000000..b4d9994bf044f710e187454b4dc501a6
 +}
 +
 +function ReportForUser({ report }: { report: WorkflowReport }) {
++  const gt = useGT();
++  const openPullRequest = useOpenThreadPullRequest();
++  const pullRequest = reportPullRequest(report);
 +  const open = useOpenWorkflowReport();
 +  return (
 +    <section
@@ -10156,6 +10253,20 @@ index 0000000000000000000000000000000000000000..b4d9994bf044f710e187454b4dc501a6
 +        <Button type="button" size="xs" variant="ghost" onClick={() => open(report)}>
 +          <T>Open report</T>
 +        </Button>
++        {pullRequest && report.owner ? (
++          <Button
++            type="button"
++            size="xs"
++            onClick={() =>
++              openPullRequest(
++                { environmentId: report.environmentId, threadId: report.owner! },
++                { url: pullRequest.url, maximized: true },
++              )
++            }
++          >
++            {gt`Review #${{ number: pullRequest.number }}`}
++          </Button>
++        ) : null}
 +      </div>
 +      <p className="mt-1 text-sm font-medium wrap-anywhere" dir="auto">
 +        {report.title}
@@ -14591,10 +14702,10 @@ index 0000000000000000000000000000000000000000..e3927667e0528663b37dd5365190fbdc
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..bf088ecd6a2fbd2ba176c2ab3ad1927411d2a84d
+index 0000000000000000000000000000000000000000..e573b90831282f1eb1af815939691fca529563a9
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowReports.browser.test.tsx
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,338 @@
 +import "../../index.css";
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { RegistryContext } from "@effect/atom-react";
@@ -14899,7 +15010,12 @@ index 0000000000000000000000000000000000000000..bf088ecd6a2fbd2ba176c2ab3ad19274
 +  const note = report("Finish DEMO-5 yourself", true);
 +  const subject = { kind: "url", key: "k", address: {}, title: "", url: "https://example.com/5" };
 +  const waiting = { ...note, run: { ...note.run, subject } };
-+  const run = (runId: string, updatedAt: string) => ({ ...note.run, runId, updatedAt });
++  const run = (runId: string, updatedAt: string, endedAt: string | null = updatedAt) => ({
++    ...note.run,
++    runId,
++    updatedAt,
++    endedAt,
++  });
 +  let runs = [run("before", "2026-03-10T10:30:00Z")];
 +  using _about = vi
 +    .spyOn(serverEnvironment, "workflowRunsAbout")
@@ -14914,12 +15030,18 @@ index 0000000000000000000000000000000000000000..bf088ecd6a2fbd2ba176c2ab3ad19274
 +  const found = () =>
 +    registry
 +      .get(closers)
-+      .get(environmentId)
++      .runs.get(environmentId)
 +      ?.map(({ runId }) => runId);
 +  expect(found()).toEqual([]);
-+  runs = [...runs, run("delivery", "2026-03-10T12:00:00Z")];
++  const { round } = registry.get(closers);
++  runs = [
++    ...runs,
++    run("delivery", "2026-03-10T12:00:00Z"),
++    run("waiting", "2026-03-10T10:30:00Z", null),
++  ];
 +  window.dispatchEvent(new Event("focus"));
-+  await vi.waitFor(() => expect(found()).toEqual(["delivery"]));
++  await vi.waitFor(() => expect(found()).toEqual(["delivery", "waiting"]));
++  expect(registry.get(closers).round).toBeGreaterThan(round);
 +  unmount();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
@@ -16706,10 +16828,10 @@ index bd8c201a3db18a0ec978698295062c57dcdb394b..dbe5ca2ced5e9d0af172c2c971410798
        </div>
 diff --git a/apps/web/src/components/workflows/reportGroups.test.ts b/apps/web/src/components/workflows/reportGroups.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..11be29b42582c8503d81814d39f4b42d0fac4c2e
+index 0000000000000000000000000000000000000000..aa6c20796c458cb1e7d49dfdb2c018d604c11424
 --- /dev/null
 +++ b/apps/web/src/components/workflows/reportGroups.test.ts
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,69 @@
 +import { EnvironmentId, ThreadId, type WorkflowStep } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
 +import { reportGroups } from "./reportGroups";
@@ -16748,6 +16870,7 @@ index 0000000000000000000000000000000000000000..11be29b42582c8503d81814d39f4b42d
 +    title: id,
 +    text: id,
 +    inbox: false,
++    sent: false,
 +    run: {
 +      runId: id,
 +      workflow: "check",
@@ -16802,6 +16925,31 @@ index 0000000000000000000000000000000000000000..02a575d763a9424439c684857217c4a5
 +    runs.set(report.run.runId, items);
 +  }
 +  return groups;
++}
+diff --git a/apps/web/src/components/workflows/reportPullRequest.ts b/apps/web/src/components/workflows/reportPullRequest.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9f4fae9928bd40c4ad17d3e467defa1058062853
+--- /dev/null
++++ b/apps/web/src/components/workflows/reportPullRequest.ts
+@@ -0,0 +1,19 @@
++import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
++
++import { isYourTurn } from "./threadReports";
++import type { WorkflowReport } from "./workflowReports.discovery";
++
++const parse = (url: string) => sourceControlClients.parseChangeRequestUrl(url)?.link;
++
++/** The pull request a `your-turn/…` note asks the user to look at, by the address of its code. */
++export function reportPullRequest({ step, text }: WorkflowReport) {
++  if (!isYourTurn(step.name)) return null;
++  for (const [written] of text.matchAll(/https?:\/\/[^\s<>()[\]"'`]+/g)) {
++    const url = written.replace(/[?#].*$|[.,;:!]+$/, "").replace(/\/(?:files|changes)?\/?$/, "");
++    const link = parse(url);
++    if (!link) continue;
++    const files = `${url}/files`;
++    return { number: link.number, url: parse(files) ? files : url };
++  }
++  return null;
 +}
 diff --git a/apps/web/src/components/workflows/reportText.test.ts b/apps/web/src/components/workflows/reportText.test.ts
 new file mode 100644
@@ -16952,14 +17100,15 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +}
 diff --git a/apps/web/src/components/workflows/threadReports.test.ts b/apps/web/src/components/workflows/threadReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2bf98af1c4a2fe6610d69365fb48cc863a3dc527
+index 0000000000000000000000000000000000000000..4ba35b844a147b5a8e72f4ef81aa6507c15bafb6
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.test.ts
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,173 @@
 +import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
++import { reportPullRequest } from "./reportPullRequest";
 +import { sameReports, withReportRows } from "./threadReports";
 +import { reportForStep } from "./workflowReports.discovery";
 +
@@ -17074,6 +17223,28 @@ index 0000000000000000000000000000000000000000..2bf98af1c4a2fe6610d69365fb48cc86
 +    expect(sameReports([yours], [closed])).toBe(false);
 +  });
 +
++  it("leaves out a report that is already a message, which can still end a turn", () => {
++    const sent = (item: ReturnType<typeof report>) => ({ ...item, sent: true });
++    const turn = report("your-turn/drive/1", minute(41));
++    const over = sent(report("your-turn/drive/1/over", minute(43)));
++    const last = withReportRows(rows, [turn, over, sent(report("a", minute(44)))], false).at(-1);
++    expect(last).toMatchObject({ kind: "workflow-reports", forUser: false, reports: [turn] });
++  });
++
++  it("offers the pull request of a turn of the user, and of no other report", () => {
++    const about = (name: string, text: string) =>
++      reportPullRequest({ ...report(name, minute(1)), text });
++    const url = "https://github.com/acme/app/pull/12";
++    const code = { number: 12, url: `${url}/files` };
++    expect(about("your-turn/drive/1", `Your turn: mark #12 ready\n${url}\n\nDone.`)).toEqual(code);
++    expect(about("your-turn/drive/1", `See [the code](${url}/files) and ${url}/3.`)).toEqual(code);
++    expect(
++      about("your-turn/drive/1", "Your turn: https://github.com/acme/app/issues/12"),
++    ).toBeNull();
++    expect(about("your-turn/drive/1/over", url)).toBeNull();
++    expect(about("ready", url)).toBeNull();
++  });
++
 +  it("keeps messages sent together in one block", () => {
 +    const together = [
 +      user("first", minute(10)),
@@ -17108,10 +17279,10 @@ index 0000000000000000000000000000000000000000..2bf98af1c4a2fe6610d69365fb48cc86
 +});
 diff --git a/apps/web/src/components/workflows/threadReports.ts b/apps/web/src/components/workflows/threadReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a464c2c940c6f3778ec25b94c0f89661c288ded3
+index 0000000000000000000000000000000000000000..7f50e123a899f297142c1cca231bcb6796aa7d36
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.ts
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,115 @@
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
 +import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
 +
@@ -17119,6 +17290,7 @@ index 0000000000000000000000000000000000000000..a464c2c940c6f3778ec25b94c0f89661
 +
 +const yourTurn = "note/your-turn/";
 +const over = "/over";
++export const isYourTurn = (step: string) => step.startsWith(yourTurn) && !step.endsWith(over);
 +
 +/**
 + * Whether a report asks something of the user. One can do so without being in the inbox, when its
@@ -17136,8 +17308,7 @@ index 0000000000000000000000000000000000000000..a464c2c940c6f3778ec25b94c0f89661
 +  return ({ inbox, over: closed, run, step }: WorkflowReport) =>
 +    closed === undefined &&
 +    (inbox ||
-+      (step.name.startsWith(yourTurn) &&
-+        !step.name.endsWith(over) &&
++      (isYourTurn(step.name) &&
 +        run.endedAt === null &&
 +        !ended.has(JSON.stringify([run.runId, step.name]))));
 +}
@@ -17191,7 +17362,8 @@ index 0000000000000000000000000000000000000000..a464c2c940c6f3778ec25b94c0f89661
 +    ? time(rows.find((row) => !Number.isNaN(time(row.createdAt)))?.createdAt)
 +    : Number.NEGATIVE_INFINITY;
 +  const waiting = reports
-+    .filter((report) => time(report.at) >= loadedFrom)
++    // One that was also sent is already there as a message.
++    .filter((report) => !report.sent && time(report.at) >= loadedFrom)
 +    .sort((a, b) => time(a.at) - time(b.at));
 +  if (waiting.length === 0) return rows;
 +
@@ -19528,10 +19700,10 @@ index 0000000000000000000000000000000000000000..526a8153acb584af14ed7a7a9fcc5095
 +}
 diff --git a/apps/web/src/components/workflows/workflowReportClosers.ts b/apps/web/src/components/workflows/workflowReportClosers.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..48225ff31b58debfc279faed0310a17b7b740102
+index 0000000000000000000000000000000000000000..a09dbbd2a8aa58470eeb7006d14b0b1311eaa5bf
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReportClosers.ts
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,75 @@
 +import {
 +  workflowReferenceIssue,
 +  workflowReferencePullRequest,
@@ -19566,6 +19738,12 @@ index 0000000000000000000000000000000000000000..48225ff31b58debfc279faed0310a17b
 +  );
 +}
 +
++export interface WorkflowReportClosers {
++  /** Changes each time the user comes back to the window. */
++  readonly round: number;
++  readonly runs: ReadonlyMap<EnvironmentId, readonly WorkflowRun[]>;
++}
++
 +/** The server does not say when an unlisted run changes, so coming back to the window asks again. */
 +const returnedAtom = Atom.make((get) => {
 +  let returns = 0;
@@ -19577,7 +19755,8 @@ index 0000000000000000000000000000000000000000..48225ff31b58debfc279faed0310a17b
 +
 +/**
 + * The runs that can have closed a report, by server. The live list holds the newest runs by when
-+ * they started, and one that started long ago can close a report today.
++ * they started, and one that started long ago can close a report today. A step does not change its
++ * run's summary, so a run that goes on can have closed one whenever it last changed.
 + */
 +export const reportClosersAtom = Atom.family((key: string) => {
 +  const lookups = JSON.parse(key) as readonly Lookup[];
@@ -19588,22 +19767,24 @@ index 0000000000000000000000000000000000000000..48225ff31b58debfc279faed0310a17b
 +      serverEnvironment.workflowRunsAbout({ environmentId, input }),
 +    ),
 +  }));
-+  return Atom.make((get): ReadonlyMap<EnvironmentId, readonly WorkflowRun[]> => {
++  return Atom.make((get): WorkflowReportClosers => {
 +    const closers = new Map<EnvironmentId, WorkflowRun[]>();
 +    for (const { environmentId, since, about } of sources) {
 +      const runs = AsyncResult.getOrElse(get(about), () => null)?.runs ?? [];
-+      const changed = runs.filter((run) => Date.parse(run.updatedAt) >= since);
++      const changed = runs.filter(
++        (run) => run.endedAt === null || Date.parse(run.updatedAt) >= since,
++      );
 +      closers.set(environmentId, [...(closers.get(environmentId) ?? []), ...changed]);
 +    }
-+    return closers;
++    return { round: sources.length === 0 ? 0 : get(returnedAtom), runs: closers };
 +  });
 +});
 diff --git a/apps/web/src/components/workflows/workflowReportEnds.ts b/apps/web/src/components/workflows/workflowReportEnds.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5de439b5b1437700c33245dd9af69347fdac794
+index 0000000000000000000000000000000000000000..d89d8f3248c6be5e4f2ed7c868f52c92ce64613b
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReportEnds.ts
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,89 @@
 +import type { EnvironmentId, WorkflowStep } from "@t3tools/contracts";
 +
 +/** What a workflow wrote when the matter of a report was over. */
@@ -19616,6 +19797,19 @@ index 0000000000000000000000000000000000000000..b5de439b5b1437700c33245dd9af6934
 +export type WorkflowReportEnds = ReadonlyMap<string, WorkflowReportEnd>;
 +
 +const closing = "note-closed/";
++
++const isoTime = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
++/** `Date.parse` alone also takes "0", other notations and 31 February. */
++function isIsoTime(value: string) {
++  const [, year, month, day] = (isoTime.exec(value) ?? []).map(Number);
++  if (year === undefined || month === undefined || day === undefined) return false;
++  const date = new Date(Date.UTC(year, month - 1, day));
++  return (
++    date.getUTCMonth() === month - 1 &&
++    date.getUTCDate() === day &&
++    !Number.isNaN(Date.parse(value))
++  );
++}
 +
 +export const isUnreadClosingStep = (step: WorkflowStep) =>
 +  step.name.startsWith(closing) && step.status === "completed" && step.result === null;
@@ -19639,7 +19833,7 @@ index 0000000000000000000000000000000000000000..b5de439b5b1437700c33245dd9af6934
 +    result.schema !== "t3wf/note-closed" ||
 +    result.v !== 1 ||
 +    typeof result.at !== "string" ||
-+    Number.isNaN(Date.parse(result.at)) ||
++    !isIsoTime(result.at) ||
 +    !Array.isArray(result.closes)
 +  )
 +    return [];
@@ -19682,10 +19876,10 @@ index 0000000000000000000000000000000000000000..b5de439b5b1437700c33245dd9af6934
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83ae29a0249
+index 0000000000000000000000000000000000000000..017923fb1c1416cecfd82562b2bcb8e9a11b5825
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,300 @@
 +import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
 +import {
 +  ThreadId,
@@ -19711,6 +19905,8 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +  at: string;
 +  /** When the snooze of an open note ended. */
 +  returnedAt?: string;
++  /** The workflow also sent it to the owner thread as a message. */
++  sent: boolean;
 +  /** Set where a list shows closed reports too: the matter is over. */
 +  over?: WorkflowReportEnd;
 +}
@@ -19763,6 +19959,7 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +          at: result.at,
 +          owner: result.owner,
 +          inbox: "inbox" in result ? result.inbox : undefined,
++          sent: "sent" in result && result.sent === true,
 +        } as const)
 +      : null;
 +  // The server can store a large result as a cut JSON string, or omit it before the value is stored.
@@ -19783,6 +19980,7 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +      typeof note?.inbox === "boolean"
 +        ? note.inbox
 +        : level === "failed" || step.name === undeclaredSheet,
++    sent: note?.sent ?? false,
 +    at: note?.at || step.endedAt || step.startedAt,
 +  };
 +}
@@ -19802,6 +20000,7 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +  failedRead?: boolean;
 +  /** Read only for the reports it closes. */
 +  closesOnly: boolean;
++  round: number;
 +  /** A closing step arrived before its result. */
 +  unreadClosing?: boolean;
 +}
@@ -19883,47 +20082,47 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +        generation: number;
 +        runs: readonly WorkflowRun[];
 +        kept?: readonly string[];
-+        closers?: readonly WorkflowRun[];
++        /** Those still going are read again each `round`: their summary does not tell a new step. */
++        closers?: { readonly round: number; readonly runs: readonly WorkflowRun[] };
 +      }[],
 +    ) {
 +      const remaining = new Set(scans.keys());
 +      let removedReports = false;
 +      const nextLists = new Map<EnvironmentId, readonly WorkflowRun[]>();
-+      for (const { environmentId, generation, runs, kept = [], closers = [] } of sources) {
++      for (const { environmentId, generation, runs, kept = [], closers } of sources) {
 +        const newFrame = lastLists.get(environmentId) !== runs;
 +        nextLists.set(environmentId, runs);
 +        const listed = new Set(runs.map(({ runId }) => runId));
-+        const others = new Set([...listed, ...kept]);
++        const remembered = new Set(kept);
++        const unlisted = (closers?.runs ?? []).filter(({ runId }) => !listed.has(runId));
++        const found = new Set(unlisted.map(({ runId }) => runId));
 +        const wanted = [
-+          ...runs.map((run) => ({ runId: run.runId, run, closesOnly: false })),
-+          // Without a summary its changes are not seen, so one found another way is used here too.
++          ...runs.map((run) => ({ runId: run.runId, run, closesOnly: false, round: 0 })),
++          ...unlisted.map((run) => ({
++            runId: run.runId,
++            run,
++            closesOnly: !remembered.has(run.runId),
++            round: run.endedAt === null ? (closers?.round ?? 0) : 0,
++          })),
 +          ...kept.flatMap((runId) =>
-+            listed.has(runId)
++            listed.has(runId) || found.has(runId)
 +              ? []
-+              : [
-+                  {
-+                    runId,
-+                    run: closers.find((closer) => closer.runId === runId) ?? null,
-+                    closesOnly: false,
-+                  },
-+                ],
-+          ),
-+          ...closers.flatMap((run) =>
-+            others.has(run.runId) ? [] : [{ runId: run.runId, run, closesOnly: true }],
++              : [{ runId, run: null, closesOnly: false, round: 0 }],
 +          ),
 +        ];
-+        for (const { runId, run, closesOnly } of wanted) {
++        for (const { runId, run, closesOnly, round } of wanted) {
 +          const key = JSON.stringify([environmentId, runId]);
 +          remaining.delete(key);
 +          const previous = scans.get(key);
 +          const revision =
 +            previous?.run === run &&
 +            previous.generation === generation &&
-+            previous.closesOnly === closesOnly
++            previous.closesOnly === closesOnly &&
++            previous.round === round
 +              ? previous.revision
 +              : run === null
 +                ? JSON.stringify([generation, "kept"])
-+                : runRevision(run, generation) + (closesOnly ? " closes" : "");
++                : JSON.stringify([runRevision(run, generation), closesOnly, round]);
 +          if (previous?.revision === revision) {
 +            previous.run = run;
 +            // A completed step can reach the list just before its result is written. One later
@@ -19952,6 +20151,7 @@ index 0000000000000000000000000000000000000000..61a19e2f46fe2cbd35cd7160afb1a83a
 +            reports: closesOnly ? [] : (previous?.reports ?? []),
 +            canRetry: true,
 +            closesOnly,
++            round,
 +          };
 +          removedReports ||= closesOnly && (previous?.reports.length ?? 0) > 0;
 +          scans.set(key, scan);
@@ -20040,10 +20240,10 @@ index 0000000000000000000000000000000000000000..942192dce4a54afa39c5e8ffaccbf65a
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.test.ts b/apps/web/src/components/workflows/workflowReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90a29e220a
+index 0000000000000000000000000000000000000000..58e497661accb8d6e48c17cf61087f5555455e38
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.test.ts
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,384 @@
 +import {
 +  EnvironmentId,
 +  ThreadId,
@@ -20346,7 +20546,11 @@ index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90
 +    ]);
 +    expect(reportsClosedBy(a, closing(closes, { v: 2 }))).toEqual([]);
 +    expect(reportsClosedBy(a, closing("run"))).toEqual([]);
-+    expect(reportsClosedBy(a, closing(closes, { at: "soon" }))).toEqual([]);
++    for (const wrong of ["soon", "0", "12/31/2026", "2026-02-31T00:00:00Z", "2026-03-10T25:00:00Z"])
++      expect(reportsClosedBy(a, closing(closes, { at: wrong }))).toEqual([]);
++    expect(reportsClosedBy(a, closing(closes, { at: "2026-03-10T10:00:00.5+01:00" }))).toHaveLength(
++      2,
++    );
 +    expect(reportsClosedBy(a, closing(closes, { at: undefined }))).toEqual([]);
 +    expect(reportsClosedBy(a, { ...closing(closes), status: "failed" })).toEqual([]);
 +    expect(reportsClosedBy(a, { ...closing(closes), name: "note/ready" })).toEqual([]);
@@ -20362,7 +20566,7 @@ index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90
 +    const publish = vi.fn();
 +    const onClosed = vi.fn();
 +    const discovery = createWorkflowReportDiscovery(load, publish, onClosed);
-+    discovery.update([{ ...frame([run]), closers: [old, run] }]);
++    discovery.update([{ ...frame([run]), closers: { round: 0, runs: [old, run] } }]);
 +    await vi.waitFor(() =>
 +      expect(onClosed).toHaveBeenCalledWith([[key("run"), { at, reason: "Merged" }]]),
 +    );
@@ -20371,26 +20575,39 @@ index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90
 +    expect(
 +      publish.mock.lastCall![0].map((report: { run: WorkflowRun }) => report.run.runId),
 +    ).toEqual(["run"]);
-+    discovery.update([{ ...frame([run]), closers: [old] }]);
++    discovery.update([{ ...frame([run]), closers: { round: 0, runs: [old] } }]);
 +    expect(load).toHaveBeenCalledTimes(2);
 +  });
 +
-+  it("rereads a remembered run that closes its own report after it left the list", async () => {
++  it("reads a run that goes on again each round, whose summary does not tell a new step", async () => {
 +    const steps = [step];
 +    const load = vi.fn(async () => detail(run, [...steps]));
 +    const publish = vi.fn();
 +    const onClosed = vi.fn();
 +    const discovery = createWorkflowReportDiscovery(load, publish, onClosed);
-+    discovery.update([{ ...frame([]), kept: ["run"], closers: [run] }]);
++    const seen = (round: number, summary = run) =>
++      discovery.update([{ ...frame([]), kept: ["run"], closers: { round, runs: [summary] } }]);
++    seen(0);
 +    await vi.waitFor(() => expect(publish).toHaveBeenCalled());
-+    expect(publish.mock.lastCall![0]).toHaveLength(1);
-+    steps.push(closing([{ run: "run", step: "note/first" }]));
-+    const changed = { ...run, updatedAt: "2026-12-22T00:00:00Z" };
-+    discovery.update([{ ...frame([]), kept: ["run"], closers: [changed] }]);
++    // The step arrives first, and its result later.
++    const closed = closing([{ run: "run", step: "note/first" }]);
++    steps.push({ ...closed, result: null });
++    seen(1);
++    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(2));
++    steps[1] = closed;
++    seen(1);
++    expect(load).toHaveBeenCalledTimes(2);
++    seen(2);
 +    await vi.waitFor(() =>
 +      expect(onClosed).toHaveBeenCalledWith([[key("run"), { at, reason: "Merged" }]]),
 +    );
 +    expect(publish.mock.lastCall![0]).toHaveLength(1);
++    // An ended run writes nothing more.
++    const ended = { ...run, endedAt: at };
++    seen(3, ended);
++    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(4));
++    seen(4, ended);
++    expect(load).toHaveBeenCalledTimes(4);
 +  });
 +
 +  it("asks once per subject, from the oldest report that waits there", () => {
@@ -20413,7 +20630,7 @@ index 0000000000000000000000000000000000000000..1ea94ca7cdec71e4ae5f358609a6aa90
 +});
 diff --git a/apps/web/src/components/workflows/workflowReports.ts b/apps/web/src/components/workflows/workflowReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..7671e9872dee71fa1b65ffedb0125eef7beacd67
+index 0000000000000000000000000000000000000000..fc4d1946c3513543664924c9ad2568f67cc2693a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.ts
 @@ -0,0 +1,194 @@
@@ -20602,7 +20819,7 @@ index 0000000000000000000000000000000000000000..7671e9872dee71fa1b65ffedb0125eef
 +                generation,
 +                runs: result.value.runs,
 +                kept: kept.get(environmentId) ?? [],
-+                closers: closers.get(environmentId) ?? [],
++                closers: { round: closers.round, runs: closers.runs.get(environmentId) ?? [] },
 +              },
 +            ]
 +          : [],
@@ -24482,20 +24699,34 @@ index a186393fcb0f24a2d04ee47221bed8ce8bee2161..081bc5b8cc02a355cc65d6da60ac8bf9
      --success-foreground: var(--color-emerald-400);
      --warning-foreground: var(--color-amber-400);
 diff --git a/apps/web/src/lib/openPullRequestLink.browser.test.tsx b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
-index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..a8867ae6b4d8c8c107ddbfa5ee52cdd7ad2b7cda 100644
+index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..61dc37ec9077ff1e3c6ec04032025f18aff80bab 100644
 --- a/apps/web/src/lib/openPullRequestLink.browser.test.tsx
 +++ b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
-@@ -40,7 +40,8 @@ import { __setClientSettingsForTests } from "../hooks/useSettings";
+@@ -1,5 +1,11 @@
+ import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+ import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import {
++  createMemoryHistory,
++  createRootRoute,
++  createRouter,
++  RouterProvider,
++} from "@tanstack/react-router";
+ import { AsyncResult } from "effect/reactivity";
+ import { expect, it, vi } from "vite-plus/test";
+ 
+@@ -40,7 +46,10 @@ import { __setClientSettingsForTests } from "../hooks/useSettings";
  import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
  import { useRightPanelStore } from "../rightPanelStore";
  import { useDiffPanelStore } from "../diffPanelStore";
 -import { useOpenChangeRequestLink } from "./openPullRequestLink";
 +import { readProjects } from "../state/entities";
++import { ThreadPullRequestLink as MarkdownThreadPullRequestLink } from "../components/chat/ThreadPullRequestLink";
 +import { openThreadLinkPullRequest, useOpenChangeRequestLink } from "./openPullRequestLink";
++import { parseThreadPullRequestHref, threadPullRequestPath } from "./openThreadPullRequest";
  
  const environmentId = EnvironmentId.make("local");
  const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
-@@ -137,3 +138,45 @@ it("opens a thread's pull request beside it when its project is a folder with no
+@@ -137,3 +146,115 @@ it("opens a thread's pull request beside it when its project is a folder with no
    });
    expect(state.openLink).not.toHaveBeenCalled();
  });
@@ -24540,6 +24771,76 @@ index 0b94ec9004a937e39e3349dfc8e78d5c7468d320..a8867ae6b4d8c8c107ddbfa5ee52cdd7
 +  expect(openLink(url)).toBe("unmatched");
 +  expect(useRightPanelStore.getState().byThreadKey).toBe(before);
 +  expect(state.openLink).not.toHaveBeenCalled();
++});
++
++const appLink = `t3code://threads/local/thread?${new URLSearchParams({
++  pullRequest: `${pullRequestUrl}/files`,
++  panel: "full",
++})}`;
++
++it("reads only app links that name a thread and its pull request", () => {
++  const link = parseThreadPullRequestHref(appLink)!;
++  expect(link).toEqual({
++    threadRef,
++    pullRequest: { url: `${pullRequestUrl}/files`, maximized: true },
++  });
++  const odd = scopeThreadRef(environmentId, ThreadId.make("mcp:a%2Fb"));
++  const path = threadPullRequestPath(odd, link.pullRequest);
++  expect(parseThreadPullRequestHref(`t3code://threads${path}`)?.threadRef).toEqual(odd);
++  for (const href of [
++    "t3code://threads/local/thread",
++    `t3code://pair?pullRequest=${pullRequestUrl}`,
++    appLink.replace("t3code:", "https:"),
++    "javascript:alert(1)",
++  ])
++    expect(parseThreadPullRequestHref(href)).toBeNull();
++});
++
++it.each([
++  ["the thread that is open", "/local/thread", "/local/thread"],
++  ["another page", "/workflows", "/local/thread"],
++])("opens an app link full screen in this window, from %s", async (_name, from, to) => {
++  setup();
++  const router = createRouter({
++    routeTree: createRootRoute({
++      component: () => (
++        <MarkdownThreadPullRequestLink link={parseThreadPullRequestHref(appLink)!}>
++          Review
++        </MarkdownThreadPullRequestLink>
++      ),
++      notFoundComponent: () => null,
++    }),
++    history: createMemoryHistory({ initialEntries: [from] }),
++  });
++  await using screen = await render(<RouterProvider router={router as never} />);
++  await screen.getByRole("link", { name: "Review" }).click();
++  await vi.waitFor(() => expect(router.state.location.href).toBe(to));
++  expect(useRightPanelStore.getState().byThreadKey[scopedThreadKey(threadRef)]).toMatchObject({
++    isOpen: true,
++    maximized: true,
++    surfaces: [{ kind: "pull-request", number: 86 }],
++  });
++});
++
++it("leaves a pull request it cannot place yet to the thread's page", async () => {
++  setup();
++  state.projects = [{ ...project, repositoryIdentity: null }];
++  const router = createRouter({
++    routeTree: createRootRoute({
++      component: () => (
++        <MarkdownThreadPullRequestLink link={parseThreadPullRequestHref(appLink)!}>
++          Review
++        </MarkdownThreadPullRequestLink>
++      ),
++      notFoundComponent: () => null,
++    }),
++    history: createMemoryHistory({ initialEntries: ["/workflows"] }),
++  });
++  await using screen = await render(<RouterProvider router={router as never} />);
++  await screen.getByRole("link", { name: "Review" }).click();
++  await vi.waitFor(() => expect(router.state.location.pathname).toBe("/local/thread"));
++  expect(router.state.location.href).toContain("panel=full");
++  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
 +});
 diff --git a/apps/web/src/lib/openPullRequestLink.ts b/apps/web/src/lib/openPullRequestLink.ts
 index 6f05767f01eb48ee731154e1bf57b2022ac8060d..ec205babed3bbd8f1f59dc928b1019d45c61efbf 100644
@@ -24625,6 +24926,69 @@ index 6f05767f01eb48ee731154e1bf57b2022ac8060d..ec205babed3bbd8f1f59dc928b1019d4
          // The pull request list keeps its selection in the URL; the Issues page's panel does not.
          if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
            void navigate({
+diff --git a/apps/web/src/lib/openThreadPullRequest.ts b/apps/web/src/lib/openThreadPullRequest.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..30820e7fbb95dc787741dc52c71be80fc5cb6811
+--- /dev/null
++++ b/apps/web/src/lib/openThreadPullRequest.ts
+@@ -0,0 +1,57 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
++import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
++import { useRouter } from "@tanstack/react-router";
++
++import { readThreadLinkPullRequest } from "../components/promptLinks/threadLinkPullRequest.logic";
++import { readProjects } from "../state/entities";
++import { revealThreadPopout } from "../threadPopoutStore";
++import { isThreadRoutePathname } from "../threadRoutes";
++import { openThreadLinkPullRequest } from "./openPullRequestLink";
++
++export interface ThreadPullRequest {
++  readonly url: string;
++  readonly maximized: boolean;
++}
++
++const appLink = /^t3code:\/\/threads\/([^/?#]+\/[^/?#]+)(\?[^#]*)?$/;
++
++/** Reads `t3code://threads/<environment>/<thread>?pullRequest=<url>&panel=full`. */
++export function parseThreadPullRequestHref(
++  href: string,
++): { readonly threadRef: ScopedThreadRef; readonly pullRequest: ThreadPullRequest } | null {
++  const [, path, search = ""] = appLink.exec(href) ?? [];
++  const link = readThreadLinkPullRequest(search);
++  if (path === undefined || link === null) return null;
++  // The path is the one of a hosted link, with the same escapes.
++  const thread = parseThreadLinkHref(`${DEFAULT_HOSTED_APP_URL}/threads/${path}`);
++  if (!thread?.environmentId) return null;
++  return {
++    threadRef: { environmentId: thread.environmentId, threadId: thread.threadId },
++    pullRequest: { url: link.url, maximized: link.maximized },
++  };
++}
++
++export function threadPullRequestPath(
++  { environmentId, threadId }: ScopedThreadRef,
++  { url, maximized }: ThreadPullRequest,
++): string {
++  const search = new URLSearchParams({ pullRequest: url, ...(maximized ? { panel: "full" } : {}) });
++  return `/${encodeURIComponent(environmentId)}/${encodeURIComponent(threadId)}?${search}`;
++}
++
++/** Shows a thread with a pull request beside it or over it, in the window that has the thread. */
++export function useOpenThreadPullRequest() {
++  const router = useRouter();
++  return (threadRef: ScopedThreadRef, pullRequest: ThreadPullRequest) => {
++    const path = threadPullRequestPath(threadRef, pullRequest);
++    // What this client has yet to load is waited for by the thread's page, from its address.
++    if (openThreadLinkPullRequest(threadRef, pullRequest, readProjects()) !== "opened") {
++      void router.navigate({ href: path });
++      return;
++    }
++    if (revealThreadPopout(threadRef)) return;
++    if (isThreadRoutePathname(router.state.location.pathname, threadRef)) return;
++    void router.navigate({ href: path.slice(0, path.indexOf("?")) });
++  };
++}
 diff --git a/apps/web/src/nativeGlass.css b/apps/web/src/nativeGlass.css
 new file mode 100644
 index 0000000000000000000000000000000000000000..7f317fe4675da8a33f419462031f9d33140924ed
@@ -26783,6 +27147,18 @@ index a9a7f3082e2d2feab56d533ce0c57c3d23e16250..a4acc76f68d18fea561dd30a13feff76
  
  - **Agent steps**: Each `agent` step runs in a regular thread (hidden from sidebar lists) that you can open live from the run. Supports custom `workspace`, `runtimeMode`, `interactionMode`, `title`, typed `returns`, and [linked environments](./remote-access.md#link-another-environment).
  - **Retries & pausing**: Failed code steps auto-retry after 5, 20, and 80 minutes (or immediately on **Resume**). Failed or timed-out agent steps pause for manual resume (offline-start failures auto-retry). Cancelling stops active agent turns and child runs permanently.
+diff --git a/packages/shared/src/markdownHast.ts b/packages/shared/src/markdownHast.ts
+index e09ffca1bd5ba3b9bbb4ef4c0985f5f176c4fc6e..cdea0144c8e1fc81a04797f5ed1dac55f3e6794d 100644
+--- a/packages/shared/src/markdownHast.ts
++++ b/packages/shared/src/markdownHast.ts
+@@ -243,6 +243,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
+       "t3-citation",
+       "t3-context",
+       THREAD_LINK_PROTOCOL,
++      "t3code",
+       // Scheme only: the renderer's URL transform checks the rest of the link shape.
+       ...LOCAL_FILE_LINK_SCHEMES,
+     ],
 diff --git a/scripts/scenarios/newer-navigation-replaces-thread-link.e2e.ts b/scripts/scenarios/newer-navigation-replaces-thread-link.e2e.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..cd537b7fbf6104381c7211f962551c180624be76
