@@ -1,0 +1,21 @@
+README.md
+  s_36bd6cade62353::t_e5ef1222a9afe1 17
+personal.patch
+  s_36bd6cade62353::t_7e8608717cd0c2 9923,9926,10033,10040-10042,10140,10143,10153,10173,10188,16936,16939,16947-16949,16954-16955,16964,16967,16970,16996-17018,17065,17068,17112,17114,17117-17134,17136,17151,17154,17156,17283-17306,17313-17315,17358,17361,17426-17440,17455-17456,17458-17460,24794,24913
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "41bee9dd69f35d148dfcd455d2908eda3d4e2ab6",
+  "prompts": {},
+  "sessions": {
+    "s_36bd6cade62353": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "069b4279-ddd0-42cb-81d3-a7dd96cc5871",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
