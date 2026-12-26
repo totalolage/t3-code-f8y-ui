@@ -191,7 +191,7 @@ index bf7f498a42668ecb35efaefac94e5d43d89c3d15..bcde42748476ba530102227328581496
 +  );
 +}
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..b22d074cc6b578e891b87b1e8ea7cf4485bb1e17 100644
+index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..d2f5b43936901698f379ebfe5b3ad8a9c6eabedf 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -2,6 +2,7 @@ import { m } from "../i18n/messages";
@@ -202,7 +202,31 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..b22d074cc6b578e891b87b1e8ea7cf44
  import {
    draftRuntimeModeLimitsInstance,
    draftSupportedRuntimeModes,
-@@ -4286,6 +4287,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -359,6 +360,7 @@ import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
+ import { useCitedHistory } from "./chat/citationProcedure";
+ import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+ import { ThreadTimeline } from "./chat/ThreadTimeline";
++import { reportLinks } from "./workflows/useThreadReports";
+ import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
+ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
+ import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
+@@ -4115,6 +4117,15 @@ export default function ChatView(props: ChatViewProps) {
+                   canOperateThread={canOperateThread}
+                   threadDetailRef={routeThreadDetailRef}
+                   entriesInput={timelineEntriesInput}
++                  reportLinks={
++                    activeThreadProjectId === undefined
++                      ? []
++                      : reportLinks(
++                          activeThreadProjectId,
++                          visiblePullRequests,
++                          activeThreadShell?.issues ?? [],
++                        )
++                  }
+                   draftEntries={isServerThread ? null : draftTimelineEntries}
+                   activeThreadKey={activeThreadKey}
+                   syncing={threadSyncPhase !== null}
+@@ -4286,6 +4297,14 @@ export default function ChatView(props: ChatViewProps) {
                      }
                    >
                      <ChildThreadApprovals threadRef={activeThreadRef} />
@@ -2508,8 +2532,48 @@ index 31cf171b2f78233204c32aa1def6c8e101fb4102..5b18b442730d58d4e3d5074ee2a3ce0e
    readonly surface: LinkedThreadSurface;
    /** Whether the tab is showing. */
    readonly visible: boolean;
+diff --git a/apps/web/src/components/chat/MessagesTimeline.logic.ts b/apps/web/src/components/chat/MessagesTimeline.logic.ts
+index 89852a596cbbae2b383819f0b00f82098272715a..92fa6a9c89b12025e45a84885c4cfa924aa30f5d 100644
+--- a/apps/web/src/components/chat/MessagesTimeline.logic.ts
++++ b/apps/web/src/components/chat/MessagesTimeline.logic.ts
+@@ -58,6 +58,8 @@ import {
+   type WorkLogEntry,
+ } from "../../session-logic";
+ import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
++import { sameReports } from "../workflows/threadReports";
++import type { WorkflowReport } from "../workflows/workflowReports.discovery";
+ import {
+   idleCompactionOf,
+   isCompactionCommandMessage,
+@@ -704,6 +706,14 @@ type MessagesTimelineRowContent =
+       subagents?: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+       resourceSummary?: boolean;
+     }
++  | {
++      kind: "workflow-reports";
++      id: string;
++      createdAt: string;
++      /** The one report in it asks something of the user. */
++      forUser: boolean;
++      reports: readonly WorkflowReport[];
++    }
+   | {
+       kind: "proposed-plan";
+       id: string;
+@@ -3196,6 +3206,11 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
+         Equal.equals(a.subagents, (b as typeof a).subagents)
+       );
+ 
++    case "workflow-reports":
++      return (
++        a.forUser === (b as typeof a).forUser && sameReports(a.reports, (b as typeof a).reports)
++      );
++
+     case "work": {
+       const bw = b as typeof a;
+       return (
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b0490469e 100644
+index d883b2bb38fbc0e82a69e37695410744c3b47c5d..cde8efcae038e00fbdfcb966995c55169e68c9f2 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
 @@ -60,6 +60,7 @@ import {
@@ -2520,7 +2584,24 @@ index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b
    useState,
    type ReactNode,
    type SyntheticEvent,
-@@ -253,6 +254,8 @@ export interface MessagesTimelineHistoryControls {
+@@ -164,6 +165,8 @@ import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
+ import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
+ import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
+ import { useClientSettings } from "../../hooks/useSettings";
++import { ThreadReportsRow } from "../workflows/ThreadReportsRow";
++import type { WorkflowReport } from "../workflows/workflowReports";
+ import { useAtomValue } from "@effect/atom-react";
+ import { serverEnvironment } from "../../state/server";
+ 
+@@ -236,6 +239,7 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
+ } as const satisfies MaintainScrollAtEndOptions;
+ const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
+ const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
++const EMPTY_WORKFLOW_REPORTS: readonly WorkflowReport[] = [];
+ const TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH = {
+   ...TIMELINE_MAINTAIN_SCROLL_AT_END,
+   animated: true,
+@@ -253,6 +257,8 @@ export interface MessagesTimelineHistoryControls {
  }
  
  interface MessagesTimelineProps {
@@ -2529,7 +2610,16 @@ index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b
    pendingApprovals?: ReadonlyArray<PendingApproval>;
    heldApprovalRequestIds?: ReadonlySet<string> | undefined;
    respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
-@@ -395,6 +398,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
+@@ -292,6 +298,8 @@ interface MessagesTimelineProps {
+ 
+   listRef: React.RefObject<LegendListRef | null>;
+   timelineEntries: ReadonlyArray<TimelineEntry>;
++  /** Reports of the workflows this thread owns, shown between its messages. */
++  workflowReports?: readonly WorkflowReport[];
+   latestRun: TimelineLatestRun | null;
+   /** The run the screen reader announcer follows; see announcedRun. */
+   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
+@@ -395,6 +403,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
  }
  
  const ConversationTimeline = memo(function ConversationTimeline({
@@ -2537,7 +2627,24 @@ index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b
    pendingApprovals = EMPTY_PENDING_APPROVALS,
    heldApprovalRequestIds,
    respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
-@@ -1682,6 +1686,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -426,6 +435,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   awaitingRequestId = null,
+   listRef,
+   timelineEntries,
++  workflowReports = EMPTY_WORKFLOW_REPORTS,
+   findOpen = false,
+   findExpanded = false,
+   findQuery = "",
+@@ -750,6 +760,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
+     turnDiffSummaries,
+     supportsConversationRollback,
+     threadStartCheckpointAvailable,
++    workflowReports,
++    hasMoreHistory: historyControls?.hasMoreHistory ?? false,
+     historyGaps: historyControls?.gaps?.length ? historyControls.gaps : undefined,
+     availableRevertTurnCounts,
+     worktreeSetup,
+@@ -1682,6 +1694,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
      if (scrollNode) forwardWheelToTimeline(event, scrollNode);
    };
  
@@ -2563,6 +2670,29 @@ index d883b2bb38fbc0e82a69e37695410744c3b47c5d..f2f82e7813c437e6f3162d0bb440d02b
    if (showsEmptyState) {
      return (
        <>
+@@ -2052,10 +2083,22 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
+       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
+       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
+       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
++      {row.kind === "workflow-reports" ? (
++        <WorkflowReportsTimelineRow key={row.id} row={row} />
++      ) : null}
+     </div>
+   );
+ });
+ 
++function WorkflowReportsTimelineRow({
++  row,
++}: {
++  row: Extract<TimelineRow, { kind: "workflow-reports" }>;
++}) {
++  const { onToggleWorkEntry } = use(TimelineRowCtx);
++  return <ThreadReportsRow row={row} onToggle={() => onToggleWorkEntry(row.id)} />;
++}
++
+ function WorktreeSetupTimelineRow({
+   row,
+ }: {
 diff --git a/apps/web/src/components/chat/QuestionOption.tsx b/apps/web/src/components/chat/QuestionOption.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..448c733b1431a5507e69cac196edf4c5d8dc7c16
@@ -6892,6 +7022,59 @@ index 0000000000000000000000000000000000000000..4e9bb242797f84e8fcb78ff27dbcb45e
 +    </AlertDialog>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/ThreadTimeline.tsx b/apps/web/src/components/chat/ThreadTimeline.tsx
+index 1cdc8f6e295ae8c3417132d9ea5f65ed7c95ac50..e253270836a69fc68e73f8c8407d4ea521b5fdef 100644
+--- a/apps/web/src/components/chat/ThreadTimeline.tsx
++++ b/apps/web/src/components/chat/ThreadTimeline.tsx
+@@ -1,4 +1,4 @@
+-import type { ScopedThreadRef } from "@t3tools/contracts";
++import type { ScopedThreadRef, WorkflowRunsAboutInput } from "@t3tools/contracts";
+ import { type ComponentProps, useLayoutEffect } from "react";
+ import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
+ import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
+@@ -9,6 +9,7 @@ import {
+   resolveThreadSwitchTimeline,
+   timelineHasEphemeralPreviewUrls,
+ } from "../ChatView.logic";
++import { useThreadReports } from "../workflows/useThreadReports";
+ import { MessagesTimeline } from "./MessagesTimeline";
+ 
+ /**
+@@ -24,8 +25,9 @@ export function ThreadTimeline({
+   activeThreadKey,
+   syncing,
+   detailLoading,
++  reportLinks,
+   ...timelineProps
+-}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
++}: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries" | "workflowReports"> & {
+   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
+   threadDetailRef: ScopedThreadRef | null;
+   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
+@@ -34,7 +36,10 @@ export function ThreadTimeline({
+   activeThreadKey: string | null;
+   syncing: boolean;
+   detailLoading: boolean;
++  /** The pull requests and issues linked to the thread; see useThreadReports. */
++  reportLinks: readonly WorkflowRunsAboutInput[];
+ }) {
++  const workflowReports = useThreadReports(threadDetailRef, reportLinks);
+   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+   const serverEntries = useIncrementalTimelineEntries(
+@@ -60,6 +65,11 @@ export function ThreadTimeline({
+     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
+   }, [activeThreadKey, detailLoading, entries]);
+   return (
+-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
++    <MessagesTimeline
++      {...timelineProps}
++      syncing={syncing}
++      timelineEntries={displayedEntries}
++      workflowReports={workflowReports}
++    />
+   );
+ }
 diff --git a/apps/web/src/components/chat/TimelineMinimap.tsx b/apps/web/src/components/chat/TimelineMinimap.tsx
 index 8f57c8380346bb1da80969e9ed3329155260a40c..b197fa2144e30f0bb43725a2eaac5bd93ed1a331 100644
 --- a/apps/web/src/components/chat/TimelineMinimap.tsx
@@ -7459,6 +7642,43 @@ index 0000000000000000000000000000000000000000..2392eab90618db8b2c838dfdff7ba0be
 +  });
 +  return { owner, workflows: byUrgency(workflows), monitors };
 +}
+diff --git a/apps/web/src/components/chat/useTimelineRows.ts b/apps/web/src/components/chat/useTimelineRows.ts
+index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b56264d27 100644
+--- a/apps/web/src/components/chat/useTimelineRows.ts
++++ b/apps/web/src/components/chat/useTimelineRows.ts
+@@ -10,6 +10,8 @@ import {
+   type StableMessagesTimelineRowsState,
+   type MessagesTimelineRow,
+ } from "./MessagesTimeline.logic";
++import { withReportRows } from "../workflows/threadReports";
++import type { WorkflowReport } from "../workflows/workflowReports.discovery";
+ import { type HandoffTimelineRun } from "./V2LifecycleRow";
+ 
+ const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
+@@ -82,13 +84,21 @@ function createRowsProjector() {
+  */
+ export function useIncrementalTimelineRows(
+   identity: string,
+-  input: MessagesTimelineRowsInput,
++  {
++    workflowReports,
++    hasMoreHistory,
++    ...input
++  }: MessagesTimelineRowsInput & {
++    workflowReports: readonly WorkflowReport[];
++    hasMoreHistory: boolean;
++  },
+ ): MessagesTimelineRow[] {
+   // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
+   const locale = useLocale();
+   const resolve = useMessages();
+   const [project] = useState(createRowsProjector);
+-  return project(identity, locale, { ...input, locale }, resolve);
++  const rows = project(identity, locale, { ...input, locale }, resolve);
++  return withReportRows(rows, workflowReports, hasMoreHistory);
+ }
+ 
+ function createStableRowsProjector() {
 diff --git a/apps/web/src/components/files/FileSelectionToolbar.tsx b/apps/web/src/components/files/FileSelectionToolbar.tsx
 index e2a8c2a21d7c4c09b4bdb792330c79d771df6b36..d6570cdd78c62a0bbc2e2d02d20e477ac1f18a65 100644
 --- a/apps/web/src/components/files/FileSelectionToolbar.tsx
@@ -9605,6 +9825,350 @@ index 0000000000000000000000000000000000000000..a69fe09a74e9ba131f8988a0601fd5b9
 +      </MenuPopup>
 +    </Menu>
 +  );
++}
+diff --git a/apps/web/src/components/workflows/ThreadReports.browser.test.tsx b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..49612840cb849cdd4a12fd956f5c99cf4b76145e
+--- /dev/null
++++ b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
+@@ -0,0 +1,209 @@
++import "../../index.css";
++import { RegistryContext } from "@effect/atom-react";
++import type { LegendListRef } from "@legendapp/list/react";
++import {
++  EnvironmentId,
++  IssueTrackerKind,
++  MessageId,
++  ProjectId,
++  ThreadId,
++  type WorkflowRun,
++  type WorkflowRunDetail,
++  type WorkflowRunsAboutInput,
++  type WorkflowStep,
++} from "@t3tools/contracts";
++import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
++import { createRef } from "react";
++import { expect, it, vi } from "vite-plus/test";
++import { act, render } from "../../../test/render";
++import { serverEnvironment } from "../../state/server";
++import { MessagesTimeline } from "../chat/MessagesTimeline";
++import { reportLinks, useOwnedReports } from "./useThreadReports";
++import { reportForStep, type WorkflowReport } from "./workflowReports";
++
++const environmentId = EnvironmentId.make("owner");
++const threadId = ThreadId.make("thread");
++const at = (minute: number) => `2026-03-10T10:${minute}:00Z`;
++
++const run = (runId: string, owner: string = threadId) =>
++  ({
++    runId,
++    workflow: "pull-request",
++    title: `Run ${runId}`,
++    status: "waiting",
++    tags: [`owner:${owner}`],
++    startedAt: at(10),
++    updatedAt: at(10),
++    endedAt: null,
++  }) as unknown as WorkflowRun;
++const note = (name: string, minute: number, inbox = false, text = name) =>
++  ({
++    name: `note/${name}`,
++    kind: "step",
++    status: "completed",
++    startedAt: at(minute),
++    endedAt: at(minute),
++    result: { schema: "t3wf/note", v: 1, text, level: "info", inbox, owner: null, at: at(minute) },
++  }) as unknown as WorkflowStep;
++
++const entry = (id: string, role: "user" | "assistant", minute: number) => ({
++  id: `entry-${id}`,
++  kind: "message" as const,
++  createdAt: at(minute),
++  message: {
++    id: MessageId.make(id),
++    role,
++    text: id,
++    runId: null,
++    createdAt: at(minute),
++    updatedAt: at(minute),
++    streaming: false,
++  },
++});
++
++function Timeline({ reports }: { reports: readonly WorkflowReport[] }) {
++  return (
++    <div style={{ height: 900, width: 800, display: "flex", flexDirection: "column" }}>
++      <MessagesTimeline
++        isWorking={false}
++        listRef={createRef<LegendListRef | null>()}
++        latestRun={null}
++        turnDiffSummaries={[]}
++        runs={[]}
++        routeThreadKey="owner:thread"
++        onOpenThread={() => {}}
++        onForkFromRun={async () => {}}
++        supportsConversationRollback={false}
++        onRevertToTurnCount={() => {}}
++        isRevertingCheckpoint={false}
++        onImageExpand={() => {}}
++        activeThreadEnvironmentId={environmentId}
++        markdownCwd={undefined}
++        resolvedTheme="light"
++        timestampFormat="locale"
++        workspaceRoot={undefined}
++        anchorMessageId={null}
++        onAnchorReady={() => {}}
++        onAnchorSizeChanged={() => {}}
++        contentInsetEndAdjustment={0}
++        emptyPlaceholderInset={0}
++        liveFollowEnabled
++        onIsAtEndChange={() => {}}
++        timelineEntries={[
++          entry("First question", "user", 10),
++          entry("First answer", "assistant", 11),
++          entry("Second question", "user", 30),
++        ]}
++        workflowReports={reports}
++      />
++    </div>
++  );
++}
++
++it("groups routine reports between the messages and shows one for the user in full", async () => {
++  const reports = [
++    note("Review requested", 20),
++    note("Checks passed", 21),
++    note("Reply posted", 22),
++    note("decide", 40, true, "Pick a name\n\nBoth names are free."),
++  ].map((step) => reportForStep(environmentId, run("one"), step)!);
++  await using screen = await render(<Timeline reports={reports} />);
++
++  await expect.element(screen.getByText("Both names are free.")).toBeVisible();
++  await expect.element(screen.getByRole("region", { name: "Pick a name" })).toBeVisible();
++  await expect.element(screen.getByText("Reply posted")).toBeVisible();
++  expect(screen.container.textContent).not.toContain("Review requested");
++  const text = screen.container.textContent ?? "";
++  expect(text.indexOf("First answer")).toBeLessThan(text.indexOf("Reply posted"));
++  expect(text.indexOf("Reply posted")).toBeLessThan(text.indexOf("Second question"));
++  expect(text.indexOf("Second question")).toBeLessThan(text.indexOf("Pick a name"));
++
++  await screen.getByRole("button", { name: "Show earlier updates (2)" }).click();
++  await expect.element(screen.getByText("Review requested")).toBeVisible();
++  await screen.getByRole("button", { name: "Hide earlier updates" }).click();
++  await expect.element(screen.getByText("Review requested")).not.toBeInTheDocument();
++});
++
++it("finds a thread's reports in live runs and in older runs about it and its links", async () => {
++  const projectId = ProjectId.make("project");
++  const host = "example.com";
++  const links = reportLinks(
++    projectId,
++    [{ host, repository: "acme/app", number: 1, url: "https://example.com/acme/app/pull/1/files" }],
++    [
++      {
++        projectId,
++        tracker: IssueTrackerKind.make("jira"),
++        host,
++        scope: "DEMO",
++        key: "DEMO-1",
++        url: "https://example.com/1",
++      },
++    ],
++  );
++  const live = Atom.make([
++    {
++      environmentId,
++      result: AsyncResult.success({
++        workflows: [],
++        questions: [],
++        runs: [run("live"), run("other", "someone-else")],
++      }),
++    },
++  ]).pipe(Atom.keepAlive);
++  using _live = vi.spyOn(serverEnvironment, "workflowsLiveAcross").mockReturnValue(live as never);
++  // The server matches the identities here, as when a run holds another address or none.
++  const older = ({ subject, pullRequest, issue }: WorkflowRunsAboutInput) => {
++    if (pullRequest?.host === host && pullRequest.repository === "acme/app")
++      return [run("old-pull-request"), run("other-owner", "someone-else")];
++    if (issue?.host === host && issue.key === "DEMO-1") return [run("old-issue")];
++    return subject === threadId ? [run("old-thread")] : [];
++  };
++  using _about = vi
++    .spyOn(serverEnvironment, "workflowRunsAbout")
++    .mockImplementation(
++      ({ input }) => Atom.make(AsyncResult.success({ runs: older(input), questions: [] })) as never,
++    );
++  const registry = AtomRegistry.make();
++  const details = new Map<string, WorkflowRunDetail>();
++  for (const id of ["live", "other", "old-pull-request", "old-issue", "other-owner", "old-thread"])
++    details.set(id, {
++      run: run(id, id.startsWith("other") ? "someone-else" : threadId),
++      steps: [note(`From ${id}`, 20)],
++      references: [],
++    });
++  const load = async (_environment: EnvironmentId, runId: string) => details.get(runId)!;
++  function Titles() {
++    const reports = useOwnedReports({ environmentId, threadId }, links, load);
++    return (
++      <output>
++        {reports
++          .map(({ title }) => title)
++          .sort()
++          .join(", ")}
++      </output>
++    );
++  }
++  await using screen = await render(
++    <RegistryContext.Provider value={registry}>
++      <Titles />
++    </RegistryContext.Provider>,
++  );
++  const titles = screen.getByRole("status");
++  await expect
++    .element(titles)
++    .toHaveTextContent("From live, From old-issue, From old-pull-request, From old-thread");
++
++  details.set("new", { run: run("new"), steps: [note("From new", 50)], references: [] });
++  await act(() =>
++    registry.set(live, [
++      {
++        environmentId,
++        result: AsyncResult.success({ workflows: [], questions: [], runs: [run("new")] }),
++      },
++    ]),
++  );
++  await expect
++    .element(titles)
++    .toHaveTextContent("From new, From old-issue, From old-pull-request, From old-thread");
++});
+diff --git a/apps/web/src/components/workflows/ThreadReportsRow.tsx b/apps/web/src/components/workflows/ThreadReportsRow.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c4502866e8f29719803b8f9fd33a87072ac4077
+--- /dev/null
++++ b/apps/web/src/components/workflows/ThreadReportsRow.tsx
+@@ -0,0 +1,123 @@
++import { T, useGT } from "gt-react";
++import { FileTextIcon } from "lucide-react";
++import { useState } from "react";
++
++import { cn } from "../../lib/utils";
++import { Button } from "../ui/button";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { useOpenWorkflowReport } from "./useOpenWorkflowReport";
++import { readableName } from "./workflowDisplayName";
++import { WorkflowReportLevel, WorkflowReportText } from "./WorkflowReportContent";
++import type { WorkflowReport } from "./workflowReports";
++import { RelativeLabel } from "./WorkflowRunFeed";
++
++const quietLevels = {
++  info: "",
++  done: "",
++  warn: "text-warning-foreground",
++  failed: "text-destructive-foreground",
++};
++
++function RoutineReport({ report }: { report: WorkflowReport }) {
++  const open = useOpenWorkflowReport();
++  return (
++    <Tooltip>
++      <TooltipTrigger
++        render={
++          <button
++            type="button"
++            className="flex w-fit max-w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-start hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
++            onClick={() => open(report)}
++          />
++        }
++      >
++        <FileTextIcon aria-hidden className={cn("size-3 shrink-0", quietLevels[report.level])} />
++        <span className="min-w-0 truncate" dir="auto">
++          {report.title}
++        </span>
++        <span className="shrink-0 opacity-70">
++          <RelativeLabel value={report.at} />
++        </span>
++      </TooltipTrigger>
++      <TooltipPopup>{report.run.title || readableName(report.run.workflow)}</TooltipPopup>
++    </Tooltip>
++  );
++}
++
++function RoutineReports({
++  reports,
++  onToggle,
++}: {
++  reports: readonly WorkflowReport[];
++  onToggle: () => void;
++}) {
++  const gt = useGT();
++  const [expanded, setExpanded] = useState(false);
++  const earlier = reports.length - 1;
++  const shown = expanded ? reports : reports.slice(-1);
++  return (
++    <div className="flex flex-col gap-1 text-xs text-muted-foreground">
++      {earlier > 0 ? (
++        <button
++          type="button"
++          aria-expanded={expanded}
++          className="w-fit cursor-pointer rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/70 focus-visible:ring-inset focus-visible:outline-none"
++          onClick={() => {
++            onToggle();
++            setExpanded(!expanded);
++          }}
++        >
++          {expanded ? (
++            <T>Hide earlier updates</T>
++          ) : (
++            gt`Show earlier updates (${{ count: earlier }})`
++          )}
++        </button>
++      ) : null}
++      {shown.map((report) => (
++        <RoutineReport key={report.step.name + report.run.runId} report={report} />
++      ))}
++    </div>
++  );
++}
++
++function ReportForUser({ report }: { report: WorkflowReport }) {
++  const open = useOpenWorkflowReport();
++  return (
++    <section
++      aria-label={report.title}
++      className="rounded-lg border border-border bg-card px-3 py-2.5"
++    >
++      <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
++        <FileTextIcon aria-hidden className="size-3.5 shrink-0" />
++        <span className="min-w-0 flex-1 truncate">
++          <WorkflowReportLevel level={report.level} /> ·{" "}
++          {report.run.title || readableName(report.run.workflow)} ·{" "}
++          <RelativeLabel value={report.at} />
++        </span>
++        <Button type="button" size="xs" variant="ghost" onClick={() => open(report)}>
++          <T>Open report</T>
++        </Button>
++      </div>
++      <p className="mt-1 text-sm font-medium wrap-anywhere" dir="auto">
++        {report.title}
++      </p>
++      <div className="mt-1 max-h-60 overflow-y-auto text-sm">
++        <WorkflowReportText report={report} />
++      </div>
++    </section>
++  );
++}
++
++/** Reports of a workflow the thread owns, between its messages. Only shown: nothing is sent. */
++export function ThreadReportsRow({
++  row: { forUser, reports },
++  onToggle,
++}: {
++  row: { readonly forUser: boolean; readonly reports: readonly WorkflowReport[] };
++  onToggle: () => void;
++}) {
++  const [first] = reports;
++  if (forUser && first) return <ReportForUser report={first} />;
++  return <RoutineReports reports={reports} onToggle={onToggle} />;
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx b/apps/web/src/components/workflows/WorkflowAgentTranscript.browser.test.tsx
 new file mode 100644
@@ -16274,6 +16838,269 @@ index 0000000000000000000000000000000000000000..0d05e0c5f83d894015cd3f248d4d89a5
 +    })
 +    .join("\n");
 +}
+diff --git a/apps/web/src/components/workflows/threadReports.test.ts b/apps/web/src/components/workflows/threadReports.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4c710d3b94ad5c4a9372ad4ea5b2bf645a7ff6f
+--- /dev/null
++++ b/apps/web/src/components/workflows/threadReports.test.ts
+@@ -0,0 +1,139 @@
++import { EnvironmentId, type WorkflowRun, type WorkflowStep } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
++import { sameReports, withReportRows } from "./threadReports";
++import { reportForStep } from "./workflowReports.discovery";
++
++const minute = (value: number) => `2026-03-10T10:${String(value).padStart(2, "0")}:00Z`;
++const report = (name: string, at: string, inbox = false, endedAt: string | null = null) =>
++  reportForStep(
++    EnvironmentId.make("owner"),
++    { runId: "run", workflow: "example", title: "Run", endedAt } as WorkflowRun,
++    {
++      name: `note/${name}`,
++      kind: "step",
++      status: "completed",
++      result: { schema: "t3wf/note", v: 1, text: name, level: "info", inbox, owner: null, at },
++    } as unknown as WorkflowStep,
++  )!;
++const row = (id: string, at: string | null, fields: object) =>
++  ({ id, createdAt: at, ...fields }) as unknown as MessagesTimelineRow;
++const user = (id: string, at: string, fields = {}) =>
++  row(id, at, { kind: "message", message: { role: "user" }, ...fields });
++const answer = (id: string, at: string) =>
++  row(id, at, { kind: "message", message: { role: "assistant" } });
++const shown = (rows: readonly MessagesTimelineRow[]) =>
++  rows.map((entry) =>
++    entry.kind === "workflow-reports" ? entry.reports.map(({ title }) => title) : entry.id,
++  );
++
++describe("reports between a thread's messages", () => {
++  const rows = [
++    user("ask", minute(10)),
++    row("working", minute(10), { kind: "working" }),
++    answer("answer", minute(20)),
++    user("next", minute(30)),
++    answer("last", minute(40)),
++  ];
++
++  it("shows each report after the turn it arrived in, in order, and never inside one", () => {
++    const reports = [
++      report("late", minute(50)),
++      report("during", minute(15)),
++      report("before", minute(5)),
++      report("between", minute(25)),
++    ];
++    expect(shown(withReportRows(rows, reports, false))).toEqual([
++      ["before"],
++      "ask",
++      "working",
++      "answer",
++      ["during", "between"],
++      "next",
++      "last",
++      ["late"],
++    ]);
++  });
++
++  it("gives a report for the user its own row between the routine ones", () => {
++    const reports = [
++      report("one", minute(41)),
++      report("two", minute(42)),
++      report("yours", minute(43), true),
++      report("three", minute(44)),
++    ];
++    expect(shown(withReportRows(rows, reports, false)).slice(-3)).toEqual([
++      ["one", "two"],
++      ["yours"],
++      ["three"],
++    ]);
++  });
++
++  it("lets a turn of the user stand out until it is over or its run ends", () => {
++    const turn = (endedAt: string | null = null) =>
++      report("your-turn/drive/1", minute(41), false, endedAt);
++    const next = report("your-turn/drive/2", minute(44));
++    const over = report("your-turn/drive/1/over", minute(43));
++    const forUser = (reports: ReturnType<typeof report>[]) =>
++      withReportRows(rows, reports, false).flatMap((entry) =>
++        entry.kind === "workflow-reports" && entry.forUser
++          ? entry.reports.map(({ title }) => title)
++          : [],
++      );
++    expect(forUser([turn(), report("routine", minute(42))])).toEqual(["your-turn/drive/1"]);
++    expect(forUser([turn(), over])).toEqual([]);
++    expect(forUser([turn(), over, next])).toEqual(["your-turn/drive/2"]);
++    expect(forUser([turn(minute(45))])).toEqual([]);
++  });
++
++  it.each(["steer", "promoted_queued_to_steer"])("waits for a turn that a %s split", (intent) => {
++    const steered = [
++      user("ask", minute(10)),
++      answer("first part", minute(12)),
++      user("steer", minute(20), { message: { role: "user", inputIntent: intent } }),
++      answer("final", minute(25)),
++      user("next", minute(30)),
++    ];
++    expect(shown(withReportRows(steered, [report("a", minute(15))], false))).toEqual([
++      "ask",
++      "first part",
++      "steer",
++      "final",
++      ["a"],
++      "next",
++    ]);
++  });
++
++  it("keeps messages sent together in one block", () => {
++    const together = [
++      user("first", minute(10)),
++      user("second", minute(12), { groupedWithPrevious: true }),
++    ];
++    expect(shown(withReportRows(together, [report("a", minute(11))], false))).toEqual([
++      "first",
++      "second",
++      ["a"],
++    ]);
++  });
++
++  it("holds reports older than the loaded messages back until those load", () => {
++    const reports = [report("old", minute(5)), report("new", minute(45))];
++    expect(shown(withReportRows(rows, reports, true))).toEqual([
++      ...rows.map(({ id }) => id),
++      ["new"],
++    ]);
++    expect(withReportRows(rows, [reports[0]!], true)).toBe(rows);
++    expect(withReportRows([], reports, false)).toEqual([]);
++  });
++
++  it("keeps a row's identity when a report joins it, and sees a changed report", () => {
++    const one = report("one", minute(45));
++    const id = (reports: ReturnType<typeof report>[]) =>
++      withReportRows(rows, reports, false).at(-1)!.id;
++    expect(id([one, report("two", minute(46))])).toBe(id([one]));
++    expect(sameReports([one], [report("one", minute(45))])).toBe(true);
++    expect(sameReports([one], [report("one", minute(45), true)])).toBe(false);
++    expect(sameReports([one], [])).toBe(false);
++  });
++});
+diff --git a/apps/web/src/components/workflows/threadReports.ts b/apps/web/src/components/workflows/threadReports.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..36d0948cc275c88f80f87da5c42f6de6adcf9fcc
+--- /dev/null
++++ b/apps/web/src/components/workflows/threadReports.ts
+@@ -0,0 +1,112 @@
++import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
++import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
++
++const time = (at: string | null | undefined) => (at ? Date.parse(at) : Number.NaN);
++
++const yourTurn = "note/your-turn/";
++const over = "/over";
++
++/**
++ * Whether a report asks something of the user. One can do so without being in the inbox, when its
++ * workflow already put the thread there: a `your-turn/…` note, until the same run writes its
++ * `…/over` or ends.
++ */
++function reportsForUser(reports: readonly WorkflowReport[]) {
++  const ended = new Set(
++    reports.flatMap(({ run, step }) =>
++      step.name.startsWith(yourTurn) && step.name.endsWith(over)
++        ? [JSON.stringify([run.runId, step.name.slice(0, -over.length)])]
++        : [],
++    ),
++  );
++  return ({ inbox, run, step }: WorkflowReport) =>
++    inbox ||
++    (step.name.startsWith(yourTurn) &&
++      !step.name.endsWith(over) &&
++      run.endedAt === null &&
++      !ended.has(JSON.stringify([run.runId, step.name])));
++}
++
++/** Reports next to each other share a row, except one for the user, which has its own. */
++function reportRows(
++  reports: readonly WorkflowReport[],
++  forUser: (report: WorkflowReport) => boolean,
++) {
++  const rows: Extract<MessagesTimelineRow, { kind: "workflow-reports" }>[] = [];
++  let routine: WorkflowReport[] | null = null;
++  for (const report of reports) {
++    const own = forUser(report);
++    if (routine && !own) {
++      routine.push(report);
++      continue;
++    }
++    const group = [report];
++    routine = own ? null : group;
++    rows.push({
++      kind: "workflow-reports",
++      id: `workflow-reports:${workflowReportKey(report)}`,
++      createdAt: report.at,
++      forUser: own,
++      reports: group,
++    });
++  }
++  return rows;
++}
++
++/** Whether a row opens a new turn. A message that steers belongs to the turn it steered. */
++const startsTurn = (row: MessagesTimelineRow) =>
++  row.kind === "message" &&
++  row.message.role === "user" &&
++  row.message.inputIntent !== "steer" &&
++  row.message.inputIntent !== "promoted_queued_to_steer" &&
++  !row.groupedWithPrevious;
++
++/**
++ * The timeline with the reports of the workflows this thread owns. A turn is folded, regrouped and
++ * streamed as a whole, so a report never splits one: it shows before the next turn sent after it.
++ * With older messages still to load, the reports from before the loaded ones wait for them.
++ */
++export function withReportRows(
++  rows: MessagesTimelineRow[],
++  reports: readonly WorkflowReport[],
++  hasMoreHistory: boolean,
++): MessagesTimelineRow[] {
++  if (rows.length === 0 || reports.length === 0) return rows;
++  const loadedFrom = hasMoreHistory
++    ? time(rows.find((row) => !Number.isNaN(time(row.createdAt)))?.createdAt)
++    : Number.NEGATIVE_INFINITY;
++  const waiting = reports
++    .filter((report) => time(report.at) >= loadedFrom)
++    .sort((a, b) => time(a.at) - time(b.at));
++  if (waiting.length === 0) return rows;
++
++  const forUser = reportsForUser(reports);
++  const result: MessagesTimelineRow[] = [];
++  let next = 0;
++  for (const row of rows) {
++    if (startsTurn(row)) {
++      const sentAt = time(row.createdAt);
++      const from = next;
++      while (next < waiting.length && time(waiting[next]!.at) < sentAt) next += 1;
++      result.push(...reportRows(waiting.slice(from, next), forUser));
++    }
++    result.push(row);
++  }
++  result.push(...reportRows(waiting.slice(next), forUser));
++  return result;
++}
++
++export const sameReports = (a: readonly WorkflowReport[], b: readonly WorkflowReport[]) =>
++  a.length === b.length &&
++  a.every((report, index) => {
++    const other = b[index]!;
++    return (
++      workflowReportKey(report) === workflowReportKey(other) &&
++      report.text === other.text &&
++      report.level === other.level &&
++      report.inbox === other.inbox &&
++      report.at === other.at &&
++      report.owner === other.owner &&
++      report.run.title === other.run.title
++    );
++  });
 diff --git a/apps/web/src/components/workflows/useOpenWorkflowReport.tsx b/apps/web/src/components/workflows/useOpenWorkflowReport.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6ff03eb620985002bb2a73c71334c165ad9915e
@@ -16401,6 +17228,119 @@ index 0000000000000000000000000000000000000000..b6ff03eb620985002bb2a73c71334c16
 +      )}
 +    </Dialog>
 +  );
++}
+diff --git a/apps/web/src/components/workflows/useThreadReports.ts b/apps/web/src/components/workflows/useThreadReports.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..acb7dc5985a933257dbd8956eab4790bb6153cb8
+--- /dev/null
++++ b/apps/web/src/components/workflows/useThreadReports.ts
+@@ -0,0 +1,107 @@
++import { useAtomValue } from "@effect/atom-react";
++import {
++  workflowRunsAboutIssue,
++  workflowRunsAboutPullRequest,
++} from "@t3tools/client-runtime/workflows";
++import type {
++  EnvironmentId,
++  ProjectId,
++  ScopedThreadRef,
++  ThreadIssueLink,
++  ThreadPullRequestLink,
++  WorkflowRun,
++  WorkflowRunsAboutInput,
++} from "@t3tools/contracts";
++import { AsyncResult, Atom } from "effect/reactivity";
++import { useEffect, useState } from "react";
++
++import { environmentCatalog } from "../../connection/catalog";
++import { serverEnvironment } from "../../state/server";
++import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
++import { loadWorkflowRunDetail } from "./workflowReports";
++import {
++  createWorkflowReportDiscovery,
++  workflowRunOwner,
++  type WorkflowReport,
++} from "./workflowReports.discovery";
++
++const noReports: readonly WorkflowReport[] = [];
++const noRunsAtom = Atom.make<{ generation: number; runs: readonly WorkflowRun[] } | null>(null);
++
++/**
++ * What to ask for the runs about a thread's pull requests and issues. Each goes by its identity as
++ * well, because a run can hold another address of it, or none.
++ */
++export const reportLinks = (
++  projectId: ProjectId,
++  pullRequests: readonly Pick<ThreadPullRequestLink, "host" | "repository" | "number" | "url">[],
++  issues: readonly Pick<
++    ThreadIssueLink,
++    "projectId" | "tracker" | "host" | "scope" | "key" | "url"
++  >[],
++): readonly WorkflowRunsAboutInput[] => [
++  ...pullRequests.map((link) => workflowRunsAboutPullRequest({ ...link, projectId }, link.url)),
++  ...issues.map((link) => workflowRunsAboutIssue(link, link)),
++];
++
++/**
++ * The runs a thread owns. The live list holds a server's newest runs only, so the older ones come
++ * from asking for the runs about the thread itself and about each pull request and issue linked to it.
++ */
++const ownedRunsAtom = Atom.family((key: string) => {
++  const [environmentId, threadId, ...links]: [EnvironmentId, string, ...WorkflowRunsAboutInput[]] =
++    JSON.parse(key);
++  return Atom.make((get) => {
++    const live = get(serverEnvironment.workflowsLiveAcross(JSON.stringify([environmentId])))[0];
++    if (live?.result._tag !== "Success") return null;
++    const runs = new Map<string, WorkflowRun>();
++    for (const input of [{ subject: threadId }, ...links]) {
++      const about = get(serverEnvironment.workflowRunsAbout({ environmentId, input }));
++      for (const run of AsyncResult.getOrElse(about, () => null)?.runs ?? [])
++        runs.set(run.runId, run);
++    }
++    for (const run of live.result.value.runs) runs.set(run.runId, run);
++    return {
++      generation: get(environmentCatalog.sessionGenerationAtom(environmentId)),
++      runs: [...runs.values()].filter((run) => workflowRunOwner(run) === threadId),
++    };
++  });
++});
++
++/** The reports of the workflows a thread owns, to show between its messages. */
++export function useThreadReports(
++  thread: ScopedThreadRef | null,
++  links: readonly WorkflowRunsAboutInput[],
++): readonly WorkflowReport[] {
++  const enabled = useWorkflowEnvironmentIds();
++  return useOwnedReports(
++    thread !== null && enabled.includes(thread.environmentId) ? thread : null,
++    links,
++    loadWorkflowRunDetail,
++  );
++}
++
++export function useOwnedReports(
++  thread: ScopedThreadRef | null,
++  links: readonly WorkflowRunsAboutInput[],
++  load: Parameters<typeof createWorkflowReportDiscovery>[0],
++): readonly WorkflowReport[] {
++  const owned = useAtomValue(
++    thread !== null
++      ? ownedRunsAtom(JSON.stringify([thread.environmentId, thread.threadId, ...links]))
++      : noRunsAtom,
++  );
++  const [reports, setReports] = useState(noReports);
++  const [discovery] = useState(() => createWorkflowReportDiscovery(load, setReports));
++  const environmentId = thread?.environmentId;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the scoped RPC queue when the timeline unmounts.
++  useEffect(() => () => discovery.dispose(), [discovery]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Feed the bounded RPC queue from the environment subscription.
++  useEffect(() => {
++    discovery.update(environmentId && owned ? [{ environmentId, ...owned }] : []);
++  }, [discovery, environmentId, owned]);
++  const shown = reports.filter(
++    (report) => report.environmentId === environmentId && report.owner === thread?.threadId,
++  );
++  return shown.length === 0 ? noReports : shown;
 +}
 diff --git a/apps/web/src/components/workflows/useWorkflowReportActions.ts b/apps/web/src/components/workflows/useWorkflowReportActions.ts
 new file mode 100644
@@ -18430,7 +19370,7 @@ index 0000000000000000000000000000000000000000..526a8153acb584af14ed7a7a9fcc5095
 +}
 diff --git a/apps/web/src/components/workflows/workflowReports.discovery.ts b/apps/web/src/components/workflows/workflowReports.discovery.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..705c49f2feb2455528e3abed317c98e40f37953a
+index 0000000000000000000000000000000000000000..f72358e9d355b31962e42565eb93e1c2d955a6bf
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.discovery.ts
 @@ -0,0 +1,261 @@
@@ -18464,7 +19404,7 @@ index 0000000000000000000000000000000000000000..705c49f2feb2455528e3abed317c98e4
 +const thread = (value: unknown) =>
 +  typeof value === "string" && value.trim() !== "" ? ThreadId.make(value.trim()) : null;
 +
-+function runOwner(run: WorkflowRun): ThreadId | null {
++export function workflowRunOwner(run: WorkflowRun): ThreadId | null {
 +  for (const tag of run.tags ?? []) {
 +    if (!tag.startsWith("owner:")) continue;
 +    const owner = thread(tag.slice("owner:".length));
@@ -18520,7 +19460,7 @@ index 0000000000000000000000000000000000000000..705c49f2feb2455528e3abed317c98e4
 +    environmentId,
 +    run,
 +    step,
-+    owner: thread(note?.owner) ?? runOwner(run),
++    owner: thread(note?.owner) ?? workflowRunOwner(run),
 +    title: reportTitle(text) || step.name,
 +    text,
 +    level,
@@ -19030,10 +19970,10 @@ index 0000000000000000000000000000000000000000..166e59b2b2d781d4446b3592b477eb6b
 +});
 diff --git a/apps/web/src/components/workflows/workflowReports.ts b/apps/web/src/components/workflows/workflowReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..682989764531699cd951b18917a912d6786aef21
+index 0000000000000000000000000000000000000000..e5d0e6c2630c2e61577d7ff992b75e75ccd36658
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowReports.ts
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,144 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 +import { request } from "@t3tools/client-runtime/rpc";
@@ -19078,7 +20018,11 @@ index 0000000000000000000000000000000000000000..682989764531699cd951b18917a912d6
 +  ),
 +);
 +
-+function loadDetail(environmentId: EnvironmentId, runId: string, signal: AbortSignal) {
++export function loadWorkflowRunDetail(
++  environmentId: EnvironmentId,
++  runId: string,
++  signal: AbortSignal,
++) {
 +  const query = connectionAtomRuntime
 +    .atom(
 +      EnvironmentRegistry.EnvironmentRegistry.use((registry) =>
@@ -19146,7 +20090,7 @@ index 0000000000000000000000000000000000000000..682989764531699cd951b18917a912d6
 +  const live = useAtomValue(feeds);
 +  const [reports, setReports] = useState(emptyReports);
 +  const [discovery] = useState(() =>
-+    createWorkflowReportDiscovery(loadDetail, (found) => {
++    createWorkflowReportDiscovery(loadWorkflowRunDetail, (found) => {
 +      notes.remember(found);
 +      setReports(found);
 +    }),
