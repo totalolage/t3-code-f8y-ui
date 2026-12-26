@@ -8683,7 +8683,7 @@ index 0000000000000000000000000000000000000000..8cafabc75f717ea3a56c97305ff398ec
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ec2b335ff45ec774f6029478d89da9a4310a26da
+index 0000000000000000000000000000000000000000..f4cb87f07125e978cfadfb136762c455f4a6b58f
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarWorkflowNavigation.tsx
 @@ -0,0 +1,437 @@
@@ -9118,7 +9118,7 @@ index 0000000000000000000000000000000000000000..ec2b335ff45ec774f6029478d89da9a4
 +          >
 +            <T>Open workflow run</T>
 +          </Link>
-+          <WorkflowQuestionSurface owner={item.owner} question={item} />
++          <WorkflowQuestionSurface owner={item.owner} question={item} onOpenSession={onClose} />
 +        </DialogPanel>
 +      </DialogPopup>
 +    </Dialog>
@@ -12856,10 +12856,10 @@ index cf6a6e62b28e5b98b29cbeb9de82ec6f902d42bc..a887d042bd649037cf1d12e836986448
      </footer>
 diff --git a/apps/web/src/components/workflows/WorkflowQuestionSurface.tsx b/apps/web/src/components/workflows/WorkflowQuestionSurface.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..590ce1eda1c1873340289f05a8d8f39b2a463116
+index 0000000000000000000000000000000000000000..dc7977f37fcbb668e4b6c3aaf4aa51c5c3faa9cc
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowQuestionSurface.tsx
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,125 @@
 +import { useAtomSet } from "@effect/atom-react";
 +import {
 +  type EnvironmentId,
@@ -12880,14 +12880,23 @@ index 0000000000000000000000000000000000000000..590ce1eda1c1873340289f05a8d8f39b
 +  type AttentionItem,
 +} from "./workflowAttention";
 +
-+export function SessionLink({ item }: { item: AttentionItem }) {
++export function SessionLink({
++  item,
++  onOpen,
++}: {
++  item: AttentionItem;
++  onOpen?: (() => void) | undefined;
++}) {
 +  const select = useAtomSet(selectedWorkflowQuestionAtom);
 +  return item.thread ? (
 +    <Link
 +      className="text-sm text-primary underline-offset-2 hover:underline"
 +      to="/$environmentId/$threadId"
 +      params={item.thread}
-+      onClick={() => select(item.key)}
++      onClick={() => {
++        select(item.key);
++        onOpen?.();
++      }}
 +    >
 +      <T>Open session</T>
 +    </Link>
@@ -12899,11 +12908,13 @@ index 0000000000000000000000000000000000000000..590ce1eda1c1873340289f05a8d8f39b
 +  question,
 +  thread,
 +  provenance = true,
++  onOpenSession,
 +}: {
 +  owner: EnvironmentId;
 +  /** The thread this shows beside, which needs no link to itself. */
 +  thread?: ScopedThreadRef;
 +  provenance?: boolean;
++  onOpenSession?: (() => void) | undefined;
 +  question: Pick<WorkflowQuestion, "runId" | "name">;
 +}) {
 +  const { owners, items } = useWorkflowAttention();
@@ -12969,17 +12980,19 @@ index 0000000000000000000000000000000000000000..590ce1eda1c1873340289f05a8d8f39b
 +      {thread &&
 +      item.thread?.environmentId === thread.environmentId &&
 +      item.thread.threadId === thread.threadId ? null : (
-+        <SessionLink item={item} />
++        <SessionLink item={item} onOpen={onOpenSession} />
 +      )}
 +    </>
 +  );
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx b/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..44b303c35edb9986930c5ad05faca4ddf5df4a40
+index 0000000000000000000000000000000000000000..170084cf6523b2e7718ce26c6a38d48ab729a3bd
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx
-@@ -0,0 +1,450 @@
+@@ -0,0 +1,477 @@
++import "../../index.css";
++
 +import {
 +  createMemoryHistory,
 +  createRootRoute,
@@ -12991,14 +13004,14 @@ index 0000000000000000000000000000000000000000..44b303c35edb9986930c5ad05faca4dd
 +import * as Option from "effect/Option";
 +import { page, userEvent } from "vite-plus/test/browser";
 +import { RegistryContext, useAtomValue } from "@effect/atom-react";
-+import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
++import { EnvironmentId, ThreadId, type WorkflowQuestion } from "@t3tools/contracts";
 +import * as Cause from "effect/Cause";
 +import * as Effect from "effect/Effect";
 +import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 +import { expect, it, vi } from "vite-plus/test";
 +import { act, render } from "../../../test/render";
 +import { serverEnvironment } from "../../state/server";
-+import { SidebarWorkflowRow } from "../sidebar/SidebarWorkflowNavigation";
++import { InboxQuestionDialog, SidebarWorkflowRow } from "../sidebar/SidebarWorkflowNavigation";
 +import { WorkflowDecision } from "./WorkflowDecision";
 +import { WorkflowQueue, WorkflowQueueView } from "./WorkflowQueue";
 +import { workflowAttentionAtom, questionItem, questionThread } from "./workflowAttention";
@@ -13048,6 +13061,31 @@ index 0000000000000000000000000000000000000000..44b303c35edb9986930c5ad05faca4dd
 +    "a live decision with an exact key must never be shown as closed",
 +  ).not.toContain("No longer pending");
 +  await expect.element(screen.getByRole("heading", { name: "human-approval" })).toBeVisible();
++});
++
++it("closes the inbox dialog when its session is opened", async () => {
++  const linked = {
++    ...item(),
++    thread: { environmentId: owner, threadId: ThreadId.make("session") },
++  };
++  const state = attention([linked]);
++  const registry = AtomRegistry.make();
++  const get = registry.get.bind(registry);
++  using _projection = vi
++    .spyOn(registry, "get")
++    .mockImplementation((atom) => (atom === workflowAttentionAtom ? (state as never) : get(atom)));
++  const onClose = vi.fn();
++  await using _screen = await render(
++    <RegistryContext.Provider value={registry}>
++      <InboxQuestionDialog
++        item={{ owner, runId: linked.question.runId, name: linked.question.name }}
++        workflowsRef={{ current: null }}
++        onClose={onClose}
++      />
++    </RegistryContext.Provider>,
++  );
++  await page.getByRole("link", { name: "Open session" }).click();
++  expect(onClose).toHaveBeenCalledOnce();
 +});
 +
 +it("renders safe body links and leaves unsafe links inert", async () => {
