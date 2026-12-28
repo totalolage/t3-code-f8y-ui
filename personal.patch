@@ -8015,10 +8015,10 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
  function createStableRowsProjector() {
 diff --git a/apps/web/src/components/feedback/Feedback.browser.test.tsx b/apps/web/src/components/feedback/Feedback.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..464f793698238dace95fa5f3aa09f0426d409a91
+index 0000000000000000000000000000000000000000..f1850b75a2d81a5f1c9c619ae00b7c4130328fdc
 --- /dev/null
 +++ b/apps/web/src/components/feedback/Feedback.browser.test.tsx
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,363 @@
 +import "~/index.css";
 +import { createRef } from "react";
 +import { expect, it, vi } from "vite-plus/test";
@@ -8266,15 +8266,21 @@ index 0000000000000000000000000000000000000000..464f793698238dace95fa5f3aa09f042
 +  expect(green).toBeLessThan(12);
 +  const draft = {
 +    id: "test",
-+    comment: "好".repeat(2000),
++    comment: "好".repeat(5000),
 +    page: pageInfo("en"),
-+    attachments: Array.from({ length: 8 }, (_, i) => ({ key: String(i), screenshot })),
++    attachments: Array.from({ length: 12 }, (_, i) => ({ key: String(i), screenshot })),
 +  };
 +  expect(JSON.stringify(draft).length).toBeGreaterThan(1024 * 1024);
 +  const body = await encodeRequest(draft, null);
 +  expect(body).toBeTruthy();
 +  expect(new TextEncoder().encode(body!).length).toBeLessThan(1024 * 1024);
-+  expect(JSON.parse(body!).attachments).toHaveLength(8);
++  expect(JSON.parse(body!).attachments).toHaveLength(12);
++  const long = { ...draft, attachments: [{ key: "0", screenshot }] };
++  const room = 1024 * 1024 - screenshot.dataBase64.length;
++  const squeezed = await encodeRequest({ ...long, comment: "a".repeat(room) }, null);
++  const { width } = JSON.parse(squeezed!).attachments[0].screenshot;
++  expect(width).toBeGreaterThanOrEqual(screenshot.width / 4);
++  expect(await encodeRequest({ ...long, comment: "a".repeat(1024 * 1024) }, null)).toBeNull();
 +});
 +
 +it("leaves private content out of screenshots and labels without moving the page", async () => {
@@ -8378,10 +8384,10 @@ index 0000000000000000000000000000000000000000..464f793698238dace95fa5f3aa09f042
 +});
 diff --git a/apps/web/src/components/feedback/Feedback.tsx b/apps/web/src/components/feedback/Feedback.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e088410b878b5d3864db1c9025016464221a6bd7
+index 0000000000000000000000000000000000000000..e6bf7b3b6e2c33bb7a67433a70d7a39b3eb5edd1
 --- /dev/null
 +++ b/apps/web/src/components/feedback/Feedback.tsx
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,331 @@
 +import { useGT, useLocale } from "gt-react";
 +import { ArrowUpIcon, CameraIcon, MapPinPlusIcon, ScanLineIcon, XIcon } from "lucide-react";
 +import { useLayoutEffect, useRef, useState } from "react";
@@ -8673,7 +8679,6 @@ index 0000000000000000000000000000000000000000..e088410b878b5d3864db1c9025016464
 +              aria-label={gt`Comment`}
 +              placeholder={gt`What should change?`}
 +              readOnly={busy}
-+              maxLength={2000}
 +              value={current.comment}
 +              onChange={(event) => change({ ...current, comment: event.currentTarget.value })}
 +              onKeyDown={(event) => {
@@ -8692,7 +8697,7 @@ index 0000000000000000000000000000000000000000..e088410b878b5d3864db1c9025016464
 +              <Button
 +                size="sm"
 +                variant="outline"
-+                disabled={busy || current.attachments.length >= 8}
++                disabled={busy}
 +                onClick={() => switchMode("append")}
 +              >
 +                <CameraIcon />
@@ -9321,10 +9326,10 @@ index 0000000000000000000000000000000000000000..5a7525496178c6335908da32cc458c81
 +}
 diff --git a/apps/web/src/components/feedback/submit.ts b/apps/web/src/components/feedback/submit.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5bf7323a9a3eb29c4a0bfc94f8c6b421c8ec4dda
+index 0000000000000000000000000000000000000000..3e8be6bf710a7bd31d1b960f0f8df3b0313c3158
 --- /dev/null
 +++ b/apps/web/src/components/feedback/submit.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,107 @@
 +import { network, readIdentity, verifiedOrigin } from "../../fork";
 +import type { inspectElement } from "./capture";
 +import { encode, preview, type Screenshot } from "./screenshot";
@@ -9380,15 +9385,16 @@ index 0000000000000000000000000000000000000000..5bf7323a9a3eb29c4a0bfc94f8c6b421
 +  const limit = 1024 * 1024;
 +  const originals = draft.attachments.map(({ screenshot, element }) => ({ screenshot, element }));
 +  let attachments = originals;
-+  for (const scale of [1, 0.8, 0.6, 0.4, 0.25, 0.125, 0]) {
++  // Below a quarter of its size a screenshot is unreadable, so the last try fails instead.
++  for (const scale of [1, 0.8, 0.6, 0.4, 0.25, 0]) {
 +    const body = JSON.stringify({ schema: 1, ...draft, app, attachments });
 +    if (new TextEncoder().encode(body).length < limit) return body;
 +    if (!scale) break;
 +    attachments = await Promise.all(
-+      originals.map(async (entry) => {
-+        if (entry.screenshot.dataBase64.length < limit / attachments.length / 2) return entry;
-+        return { ...entry, screenshot: await shrink(entry.screenshot, scale) };
-+      }),
++      originals.map(async (entry) => ({
++        ...entry,
++        screenshot: await shrink(entry.screenshot, scale),
++      })),
 +    );
 +  }
 +  return null;
