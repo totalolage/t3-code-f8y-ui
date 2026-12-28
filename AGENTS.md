@@ -28,7 +28,6 @@ src/components/sidebar
 src/components/desktop
 src/components/chat/ThreadActivitySections.browser.test.tsx
 src/components/chat/ThreadSubscriptions.browser.test.tsx
-src/components/chat/threadActivityLabels.browser.test.tsx
 src/components/chat/MessagesTimeline.browser.test.tsx
 src/components/chat/ThreadDetailsPanel.browser.test.tsx
 src/components/chat/ThreadDetailsCard.browser.test.tsx
