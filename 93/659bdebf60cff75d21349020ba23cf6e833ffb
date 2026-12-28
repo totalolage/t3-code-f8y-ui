@@ -1,0 +1,55 @@
+AGENTS.md
+  s_fec72eb4e61140::t_7d8d3f887b3c2d 1-39
+README.md
+  s_fec72eb4e61140::t_07eafe6313580a 7
+LAYERS.md
+  s_89cc8aef360dde::t_3a1d6eae7c792e 5-6,9,11,16-18,25-26,28,47-113,122,129-132
+PRIVATE.md
+  s_89cc8aef360dde::t_a46bd4258636cd 11,20
+author.py
+  s_89cc8aef360dde::t_b5ff9f5f78ee90 4,9,15,78,85-93,117,147,172-174,176-188,195,229-237,253-254,256-269
+ci_release.py
+  s_89cc8aef360dde::t_ba4b9dada3c45e 122-128,130,194-197,200,207,216
+distribution.py
+  s_89cc8aef360dde::t_d119fadb8eeeaf 69,84-85,212,222,255,265,524-528,531,533,537,593-598
+frontend.lock
+  s_89cc8aef360dde::t_871583f46d2ec2 1
+frontend.test.mjs
+  s_89cc8aef360dde::t_8a235e6c321e27 235,697-698,709-710,720,736,923,929,957-958,987,991,1045,1047,1056-1057,1277,1281
+release.py
+  s_89cc8aef360dde::t_f9114b11f86431 1-270
+starter.py
+  s_89cc8aef360dde::t_945eea09da3022 127,891-895
+test_distribution.py
+  s_89cc8aef360dde::t_8909de876129e0 92-100,181-182,239-252,316
+test_layers.py
+  s_89cc8aef360dde::t_198fbf459bea67 7,12,118-181
+test_release.py
+  s_89cc8aef360dde::t_c376bdd8674969 1-238
+toolkit.txt
+  s_89cc8aef360dde::t_0e61669736db88 2,16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "93659bdebf60cff75d21349020ba23cf6e833ffb",
+  "prompts": {},
+  "sessions": {
+    "s_89cc8aef360dde": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f4b7f6d-824a-4b8b-ab61-ebf99efc8e6b",
+        "model": "unknown"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    },
+    "s_fec72eb4e61140": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bc67-fc8a-7b32-b247-3adedddb5dd8",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
