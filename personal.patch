@@ -3087,11 +3087,12 @@ index f4b8a1f37be99f0b2fcf8819a3c8fde4f4fde35f..3be0ef8e68d32b866db699794bd167b2
      useEnvironmentShellStatus(parentRef.environmentId),
 diff --git a/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7c1449b11
+index 0000000000000000000000000000000000000000..9a19dc0106627c21e57de47cbbe0ec7d1ad3240d
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadActivitySections.browser.test.tsx
-@@ -0,0 +1,527 @@
+@@ -0,0 +1,579 @@
 +import { RegistryProvider } from "@effect/atom-react";
++import { secondTick } from "@t3tools/client-runtime/clock";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type { WorkflowRun, WorkflowRunDetail, WorkflowStep } from "@t3tools/contracts/workflow";
 +import * as Effect from "effect/Effect";
@@ -3234,7 +3235,7 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +    selectActiveRightPanelSurface(state.byThreadKey, thread),
 +  );
 +  return surface?.kind === "workflow-run" ? (
-+    <div className="h-120 w-86">
++    <div className="h-120 w-80">
 +      <WorkflowRunPanel
 +        threadRef={thread}
 +        surface={surface}
@@ -3259,7 +3260,10 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +  using _data = workflows([
 +    { run: run("w1"), steps: [status("a", "ITEM-1", "Waiting for a review")] },
 +    { run: run("w2"), steps: [status("a", "ITEM-2", "Fixing it", { state: "working" })] },
-+    { run: run("w3"), steps: [step("raw-step-name")] },
++    {
++      run: run("w3"),
++      steps: [step("raw-step-name"), note("first", "First note"), note("second", "Last note")],
++    },
 +    { run: run("w4", { status: "paused" }), steps: [status("a", "ITEM-4", "Fixing it")] },
 +    { run: run("w5"), steps: [status("a", "ITEM-5", "Idle")] },
 +    { run: run("w6"), steps: [status("a", "ITEM-6", "Idle too")] },
@@ -3282,6 +3286,11 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +  expect(screen.router?.state.location.pathname).toBe("/");
 +  await expect.element(page.getByRole("region", { name: "ITEM-5" })).toBeVisible();
 +  await pressed("ITEM-5, switch workflow").click();
++  await page.getByRole("menuitemradio", { name: /Run w3/ }).click();
++  const notes = page.getByRole("region", { name: "Run w3" }).getByRole("listitem");
++  await expect.element(notes.first().getByText("Last note")).toBeVisible();
++  await expect.element(notes.last().getByText("First note")).toBeVisible();
++  await pressed("Run w3, switch workflow").click();
 +  await page.getByRole("menuitemradio", { name: /ITEM-2/ }).click();
 +  await expect.element(page.getByRole("region", { name: "ITEM-2" })).toBeVisible();
 +  expect(useRightPanelStore.getState().byThreadKey["local:sample"]?.surfaces).toHaveLength(1);
@@ -3319,6 +3328,7 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +  const body = page.getByRole("region", { name: "Run p1" });
 +  await expect.element(body.getByText("Timed out")).toBeVisible();
 +  expect(body.element().textContent).not.toContain("raw");
++  expect(body.getByText("What happened").query()).toBeNull();
 +  await pressed("Workflow run actions").click();
 +  await page.getByRole("menuitem", { name: "Resume run" }).click();
 +  await vi.waitFor(() => expect(resume).toHaveBeenCalledOnce());
@@ -3338,6 +3348,7 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +});
 +
 +it("answers a question in the panel and keeps raw steps in the closed log", async () => {
++  using _now = vi.spyOn(secondTick, "getSnapshot").mockReturnValue(Date.parse(at) + 77_000);
 +  const question = {
 +    runId: "q1",
 +    name: "ask-merge",
@@ -3360,7 +3371,7 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +          note("found", "Review found one thing\n\nThe whole finding"),
 +          note("other", "For someone else", "other-thread"),
 +          step("note/cut", '{"schema":"t3wf/no'),
-+          status("b", "ITEM-1", "Ready to merge", { facts, watch }),
++          status("b", "ITEM-1", "Ready to merge", { facts, watch, at: "2030-01-01T00:01:00Z" }),
 +        ],
 +      },
 +    ],
@@ -3375,25 +3386,63 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +  await using screen = await render(app);
 +  await screen.getByText("Asks: Merge the change?").click();
 +  const body = page.getByRole("region", { name: "ITEM-1", exact: true });
-+  await expect.element(body.getByText("Ready to merge")).toBeVisible();
++  await expect.element(body.getByRole("list").getByText("Ready to merge")).toBeVisible();
 +  await expect.element(body.getByRole("heading", { name: "Merge the change?" })).toBeVisible();
 +  await body.getByRole("button", { name: /^Not yet/ }).click();
 +  await body.getByRole("button", { name: "Submit answer" }).click();
 +  await vi.waitFor(() => expect(answer).toHaveBeenCalledOnce());
 +  expect(JSON.stringify(answer.mock.calls[0])).toContain("Not yet");
 +  const history = body.getByRole("listitem").elements();
-+  expect(history.map((row) => row.textContent).join("|")).toMatch(
-+    /Review found one thing.*\|.*Started$/,
-+  );
++  expect(history.map((row) => row.textContent)).toEqual([
++    "Started1m 0s",
++    expect.stringContaining("Review found one thing"),
++    expect.stringContaining("Unavailable"),
++    "Ready to merge17s",
++  ]);
++  expect(history.at(-1)?.querySelector('[aria-current="step"] .stroke-warning')).toBeTruthy();
++  expect(history[0]?.querySelector("button, [tabindex]")).toBeNull();
++  expect(history[0]?.querySelector("time")?.dateTime).toBe(at);
 +  expect(body.element().textContent).not.toContain("For someone else");
 +  expect(body.element().textContent).not.toContain("internal-start");
 +  expect(body.element().textContent).not.toContain("note/cut");
-+  await body.getByText("Review found one thing").click();
++  history[1]?.querySelector("summary")?.focus();
++  await userEvent.keyboard("{Enter}");
 +  await expect.element(body.getByText("The whole finding")).toBeVisible();
 +  await body.getByText("Technical log").click();
 +  await expect.element(body.getByText("internal-start")).toBeVisible();
 +  await pressed("Workflow run actions").click();
 +  await expect.element(page.getByRole("menuitem", { name: "Cancel run" })).toBeVisible();
++});
++
++it.each([
++  ["working", "running", "stroke-info"],
++  ["waiting", "waiting", "fill-muted-foreground/60"],
++  ["blocked", "waiting", "stroke-warning"],
++  ["working", "paused", "stroke-destructive"],
++  ["working", "stopped", "stroke-destructive"],
++  ["done", "completed", "stroke-muted-foreground/45"],
++] as const)("shows the last %s status of a %s run", async (state, runStatus, mark) => {
++  const endedAt =
++    runStatus === "stopped" || runStatus === "completed" ? "2030-01-01T00:00:29Z" : null;
++  const example = run("demo", { status: runStatus, endedAt });
++  using _data = workflows([
++    { run: example, steps: [status("last", "DEMO-1", "Checking the release", { state })] },
++  ]);
++  useRightPanelStore.getState().openWorkflowRun(thread, {
++    environmentId: thread.environmentId,
++    runId: example.runId,
++    title: example.title,
++  });
++  await using screen = await render(
++    <RegistryProvider>
++      <Panel />
++    </RegistryProvider>,
++  );
++  const row = screen.getByRole("listitem");
++  await expect.element(row.getByText("Checking the release")).toBeVisible();
++  expect(row.element().getElementsByClassName(mark).length).toBeGreaterThan(0);
++  expect(Boolean(row.element().querySelector('[aria-current="step"]'))).toBe(!endedAt);
++  if (endedAt) expect(row.element().querySelector("time")?.textContent).toBe("29s");
 +});
 +
 +it("lists a run that only watches under Subscriptions, with its trouble on that row", async () => {
@@ -3559,8 +3608,11 @@ index 0000000000000000000000000000000000000000..58a561890045abbd4231ec695723d7d7
 +      AsyncResult.success<WorkflowRunDetail>({
 +        run: ended,
 +        steps: [
++          ...Array.from({ length: 30 }, (_, index) =>
++            status(`earlier-${index}`, ended.title, `Earlier ${index}`),
++          ),
 +          reportStep,
-+          ...Array.from({ length: 30 }, (_, index) => note(`later-${index}`, `Later ${index}`)),
++          status("last", ended.title, "Closing"),
 +        ],
 +        references: [],
 +      }),
@@ -15640,7 +15692,7 @@ index 0000000000000000000000000000000000000000..476f250f5ccc691df5166e91e25b1517
 +  unmount();
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowRunFeed.tsx b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
-index f00693f2ce63029ec297bdfc835a9254390037a1..f5fb17c352b796d10d170c9de5a42eab136e45a8 100644
+index f00693f2ce63029ec297bdfc835a9254390037a1..af21671acb11945741e18215b36def18e933ef9e 100644
 --- a/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 +++ b/apps/web/src/components/workflows/WorkflowRunFeed.tsx
 @@ -1,3 +1,4 @@
@@ -15698,6 +15750,24 @@ index f00693f2ce63029ec297bdfc835a9254390037a1..f5fb17c352b796d10d170c9de5a42eab
  } from "@t3tools/client-runtime/workflows";
  import type { WorkflowPaneTab } from "./workflowPane.logic";
  import { WorkflowReferenceChip } from "./WorkflowReferences";
+@@ -129,7 +120,7 @@ function useNowMs(): number {
+ }
+ 
+ // A time still counting is told to the second: its tenths would only flicker.
+-const wholeSeconds = (ms: number) => Math.max(1000, Math.round(ms / 1000) * 1000);
++export const wholeSeconds = (ms: number) => Math.max(1000, Math.round(ms / 1000) * 1000);
+ const elapsedOf = (beat: WorkflowBeat) =>
+   beat.status === "running" ? wholeSeconds(beat.endMs - beat.startMs) : beat.endMs - beat.startMs;
+ 
+@@ -137,7 +128,7 @@ const never = () => () => {};
+ const noTick = () => 0;
+ 
+ /** The clock a run is told by: to the second while it is under way, to the minute after. */
+-function useRunNowMs(live: boolean): number {
++export function useRunNowMs(live: boolean): number {
+   const minute = useNowMs();
+   const clock = visibleClock(secondTick, useOwnerWindow());
+   const second = useSyncExternalStore(
 @@ -232,22 +223,15 @@ const queuedText = (beat: WorkflowBeat, resolve: MessageResolver) =>
          )}`,
        );
@@ -16047,7 +16117,162 @@ index f00693f2ce63029ec297bdfc835a9254390037a1..f5fb17c352b796d10d170c9de5a42eab
    );
  }
  
-@@ -1959,183 +1994,3 @@ function WorkflowPauseCard({
+@@ -818,10 +853,10 @@ function StepMark({
+ }
+ 
+ /** One line of the run: its mark on the rail, name, what it is doing, a word on how it went, its time. */
+-function TimelineRow({
++export function TimelineRow({
+   tone,
+-  enters,
+-  draw,
++  enters = false,
++  draw = false,
+   lead,
+   name,
+   note,
+@@ -830,54 +865,58 @@ function TimelineRow({
+   aside,
+   asideTone,
+   duration,
+-  selected,
++  selected = false,
+   current = false,
+   onPick,
+   sub = false,
+ }: {
+   readonly tone: StepTone;
+   /** It started while the run was open here, so it arrives instead of just being there. */
+-  readonly enters: boolean;
++  readonly enters?: boolean;
+   /** It ended while the run was open here. */
+-  readonly draw: boolean;
++  readonly draw?: boolean;
+   /** A small mark before the name, such as the agent's provider. */
+   readonly lead?: ReactNode;
+-  readonly name: string;
++  readonly name: ReactNode;
+   /** A quieter word after the name, such as the agent's model. */
+   readonly note?: string | null;
+   readonly verb?: string | null;
+   readonly verbTone?: keyof typeof VERB_TONE;
+   readonly aside?: string | null;
+   readonly asideTone?: "failed";
+-  readonly duration?: string | null;
+-  readonly selected: boolean;
++  readonly duration?: ReactNode;
++  readonly selected?: boolean;
+   /** The pane beside the timeline shows it. */
+   readonly current?: boolean;
+-  readonly onPick: () => void;
++  readonly onPick?: () => void;
+   /** A step of a fork, hanging off the branch rather than the rail. */
+   readonly sub?: boolean;
+ }) {
+   const live = tone === "working" || tone === "input";
++  // In the narrow run panel the row is content, sometimes inside a note's summary.
++  const Row = onPick ? "button" : "span";
+   return (
+-    <button
+-      type="button"
+-      aria-current={selected}
++    <Row
++      type={onPick ? "button" : undefined}
++      aria-current={onPick ? selected : current ? "step" : undefined}
+       className={cn(
+-        "group/row relative flex w-full min-w-0 cursor-pointer items-center gap-2.5 pe-2 text-left",
+-        sub ? "py-1 ps-1" : "py-1.5",
++        "relative flex w-full min-w-0 gap-2.5",
++        onPick ? "group/row cursor-pointer items-center pe-2 text-left" : "items-start",
++        sub && onPick ? "py-1 ps-1" : "py-1.5",
+         enters ? "motion-safe:animate-step-in" : null,
+       )}
+       onClick={onPick}
+     >
+       {/* The highlight starts past the mark, so the rail and the branch stay whole. */}
+-      <span
+-        aria-hidden
+-        className={cn(
+-          "pointer-events-none absolute inset-y-0 end-0 rounded-lg",
+-          "start-6",
+-          selected ? "bg-accent" : "group-hover/row:bg-accent/60",
+-        )}
+-      />
++      {onPick && (
++        <span
++          aria-hidden
++          className={cn(
++            "pointer-events-none absolute inset-y-0 end-0 start-6 rounded-lg",
++            selected ? "bg-accent" : "group-hover/row:bg-accent/60",
++          )}
++        />
++      )}
+       {sub ? (
+         <span aria-hidden className="relative z-10 grid size-5 shrink-0 place-items-center">
+           <span
+@@ -900,12 +939,15 @@ function TimelineRow({
+       )}
+       {/* Read left to right: the step, then what came of it. The name keeps its room. */}
+       <span className="relative flex min-w-0 flex-1 items-baseline gap-2">
+-        <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
++        <span
++          className={cn("flex min-w-0 items-baseline gap-1.5", onPick && "max-w-[60%] shrink-0")}
++        >
+           {lead === undefined ? null : <span className="self-center">{lead}</span>}
+           <span
+             dir="auto"
+             className={cn(
+-              "min-w-0 truncate text-sm",
++              "min-w-0 text-sm",
++              onPick && "truncate",
+               live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
+             )}
+           >
+@@ -929,23 +971,33 @@ function TimelineRow({
+           {verb}
+         </span>
+       ) : null}
+-      <span className="relative min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
++      <span
++        className={cn(
++          "relative min-w-12 shrink-0 text-right text-xs text-muted-foreground tabular-nums",
++          !onPick && "leading-5",
++        )}
++      >
+         {duration ?? ""}
+       </span>
+       {/* Points at the pane beside the timeline; no background moves on its own. */}
+-      <span aria-hidden className="relative hidden w-3 shrink-0 place-items-center @2xl/feed:grid">
+-        {selected || current ? (
+-          <ChevronRightIcon
+-            className={cn("size-3", selected ? "text-foreground" : "text-muted-foreground")}
+-          />
+-        ) : null}
+-      </span>
+-    </button>
++      {onPick && (
++        <span
++          aria-hidden
++          className="relative hidden w-3 shrink-0 place-items-center @2xl/feed:grid"
++        >
++          {selected || current ? (
++            <ChevronRightIcon
++              className={cn("size-3", selected ? "text-foreground" : "text-muted-foreground")}
++            />
++          ) : null}
++        </span>
++      )}
++    </Row>
+   );
+ }
+ 
+ /** The rail beside a row: from the row above to this mark, and on to the next unless it is last. */
+-function Rail({ first, last }: { readonly first: boolean; readonly last: boolean }) {
++export function Rail({ first, last }: { readonly first: boolean; readonly last: boolean }) {
+   return (
+     <span
+       aria-hidden
+@@ -1959,183 +2011,3 @@ function WorkflowPauseCard({
      </FeedCard>
    );
  }
@@ -16233,13 +16458,14 @@ index f00693f2ce63029ec297bdfc835a9254390037a1..f5fb17c352b796d10d170c9de5a42eab
 -}
 diff --git a/apps/web/src/components/workflows/WorkflowRunPanel.tsx b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6e5a94e8e
+index 0000000000000000000000000000000000000000..24d699ebb820fff09beb33902ff9875ecef4194a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowRunPanel.tsx
-@@ -0,0 +1,639 @@
+@@ -0,0 +1,703 @@
 +import {
 +  workflowReferenceIssue,
 +  workflowReferencePullRequest,
++  workflowStepTime,
 +  type WorkflowRunNode,
 +} from "@t3tools/client-runtime/workflows";
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -16267,12 +16493,17 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +
 +import { useNowMinute } from "../../hooks/useNowMinute";
 +import { useClientSettings } from "../../hooks/useSettings";
++import { useFormattingLocale } from "../../i18n/I18nProvider";
 +import { cn } from "../../lib/utils";
 +import { type RightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 +import { useThreadShell } from "../../state/entities";
 +import { useEnvironmentQuery } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
-+import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
++import {
++  formatChatTimestampTooltip,
++  formatDayAwareTimestamp,
++  formatFullTimestamp,
++} from "../../timestampFormat";
 +import { useThreadWorkflows, type ThreadWorkflow } from "../chat/useThreadWorkflows";
 +import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 +import { Button } from "../ui/button";
@@ -16303,6 +16534,7 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +  type WorkflowReport,
 +} from "./workflowReports";
 +import { workflowReportKey } from "./workflowReports.discovery";
++import { Rail, TimelineRow, useRunNowMs, wholeSeconds } from "./WorkflowRunFeed";
 +import { WORKFLOW_VIEW_TEXT, workflowHaltReason, workflowRunView } from "./workflowRunView.logic";
 +import {
 +  workflowSituations,
@@ -16421,10 +16653,8 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +              environmentId={environmentId}
 +              run={node.run}
 +              steps={steps}
-+              // What the heading already says is not history yet.
-+              earlier={situations.filter(
-+                ({ status }) => status !== current?.status || status.now !== view.heading,
-+              )}
++              situations={situations}
++              needsYou={view.tone === "input"}
 +              reveal={reveal}
 +              loaded={detail !== null}
 +            />
@@ -16706,12 +16936,38 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +  );
 +}
 +
++function currentTone(run: WorkflowRun, state: WorkflowStatus["state"], needsYou: boolean) {
++  // The run view marks a pause this way too.
++  if (run.status === "stopped" || run.status === "paused") return "failed";
++  if (run.status === "completed") return "done";
++  if (run.endedAt !== null) return "ended";
++  if (needsYou || state === "blocked") return "input";
++  return state === "waiting" ? "quiet" : state;
++}
++
++function StatusDuration({ since, until }: { since: string; until: string | null }) {
++  const format = useClientSettings((settings) => settings.timestampFormat);
++  const m = useMessages();
++  const locale = useFormattingLocale();
++  const now = useRunNowMs(until === null);
++  const elapsed = (until === null ? now : Date.parse(until)) - Date.parse(since);
++  return (
++    <Tooltip>
++      <TooltipTrigger render={<time dateTime={since} />}>
++        {workflowStepTime(until === null ? wholeSeconds(elapsed) : Math.max(0, elapsed), m, locale)}
++      </TooltipTrigger>
++      <TooltipPopup>{formatFullTimestamp(since, format)}</TooltipPopup>
++    </Tooltip>
++  );
++}
++
 +function History({
 +  threadRef,
 +  environmentId,
 +  run,
 +  steps,
-+  earlier,
++  situations,
++  needsYou,
 +  reveal,
 +  loaded,
 +}: {
@@ -16719,32 +16975,39 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +  readonly environmentId: EnvironmentId;
 +  readonly run: WorkflowRun;
 +  readonly steps: ReadonlyArray<WorkflowStep>;
-+  readonly earlier: ReadonlyArray<WorkflowSituation>;
++  readonly situations: ReadonlyArray<WorkflowSituation>;
++  readonly needsYou: boolean;
 +  readonly reveal: ReturnType<typeof usePanelReport>;
 +  readonly loaded: boolean;
 +}) {
-+  const rows: ReactNode[] = [];
++  const graph = situations.length > 0;
++  const rows: Array<{ key: string; body: ReactNode }> = [];
 +  const noteRow = (report: WorkflowReport) => {
 +    const request = reveal?.report.step.name === report.step.name ? reveal.requestId : undefined;
-+    return (
-+      <ReportEntry
-+        // A new request, or the history arriving around the note, reveals it again.
-+        key={JSON.stringify([report.step.name, request, request !== undefined && loaded])}
-+        report={report}
-+        reveal={request !== undefined}
-+      />
-+    );
++    return {
++      // A new request, or the history arriving around the note, reveals it again.
++      key: JSON.stringify([report.step.name, request, request !== undefined && loaded]),
++      body: <ReportEntry report={report} reveal={request !== undefined} graph={graph} />,
++    };
 +  };
 +  let revealed = false;
++  let index = 0;
 +  for (const step of steps) {
-+    const situation = earlier.find((entry) => entry.step === step.name);
-+    if (situation) {
-+      rows.push(
-+        <li key={step.name} className="flex gap-3 py-1">
-+          <Time at={situation.since} />
-+          <span dir="auto">{situation.status.now}</span>
-+        </li>,
-+      );
++    const situation = situations[index];
++    if (situation?.step === step.name) {
++      index++;
++      const next = situations[index];
++      rows.push({
++        key: step.name,
++        body: (
++          <TimelineRow
++            name={situation.status.now}
++            tone={next ? "done" : currentTone(run, situation.status.state, needsYou)}
++            current={!next && run.endedAt === null}
++            duration={<StatusDuration since={situation.since} until={next?.since ?? run.endedAt} />}
++          />
++        ),
++      });
 +      continue;
 +    }
 +    const report = reportForStep(environmentId, run, step);
@@ -16760,17 +17023,33 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +  }
 +  if (reveal && !revealed) rows.push(noteRow(reveal.report));
 +  if (rows.length === 0) return null;
++  if (!graph) rows.reverse();
 +  return (
 +    <section>
 +      <h3 className="mt-4 mb-1.5 font-medium">
 +        <T>What happened</T>
 +      </h3>
-+      <ol>{rows.reverse()}</ol>
++      <ol>
++        {rows.map(({ key, body }, i) => (
++          <li key={key} className="relative">
++            {graph && <Rail first={i === 0} last={i === rows.length - 1} />}
++            {body}
++          </li>
++        ))}
++      </ol>
 +    </section>
 +  );
 +}
 +
-+function ReportEntry({ report, reveal }: { report: WorkflowReport; reveal: boolean }) {
++function ReportEntry({
++  report,
++  reveal,
++  graph,
++}: {
++  report: WorkflowReport;
++  reveal: boolean;
++  graph: boolean;
++}) {
 +  const gt = useGT();
 +  const over = useReportEnds().get(workflowReportKey(report));
 +  const summary = useRef<HTMLElement>(null);
@@ -16783,51 +17062,61 @@ index 0000000000000000000000000000000000000000..b1baeef557d8704f8f562ef6b80106b6
 +    const frame = view.requestAnimationFrame(() => node.scrollIntoView({ block: "center" }));
 +    return () => view.cancelAnimationFrame(frame);
 +  }, [reveal]);
++  const label = (
++    <span className="min-w-0" dir="auto">
++      {report.text ? report.title : gt`Unavailable`}{" "}
++      {over ? (
++        <span className="text-muted-foreground">
++          · <WorkflowReportOver end={over} />{" "}
++        </span>
++      ) : null}
++      <ChevronRightIcon
++        aria-hidden
++        className="inline size-3 align-[-1px] text-muted-foreground group-open/note:rotate-90"
++      />
++    </span>
++  );
 +  return (
-+    <li>
-+      <details
-+        open={expanded}
-+        className="group/note"
-+        onToggle={(event) => {
-+          setExpanded(event.currentTarget.open);
-+          if (event.currentTarget.open) markReportsRead([report]);
-+        }}
-+      >
-+        <summary
-+          ref={summary}
-+          className="flex cursor-pointer list-none gap-3 rounded-sm py-1 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-+        >
-+          <Time at={report.at} />
-+          <span className="min-w-0" dir="auto">
-+            {report.text ? report.title : gt`Unavailable`}{" "}
-+            {over ? (
-+              <span className="text-muted-foreground">
-+                · <WorkflowReportOver end={over} />{" "}
-+              </span>
-+            ) : null}
-+            <ChevronRightIcon
-+              aria-hidden
-+              className="inline size-3 align-[-1px] text-muted-foreground group-open/note:rotate-90"
-+            />
-+          </span>
-+        </summary>
-+        {expanded && (
-+          <div className="border-s border-border/60 py-1 ps-3">
-+            {report.level === "info" ? null : (
-+              <p className="text-xs">
-+                <WorkflowReportLevel level={report.level} />
-+              </p>
-+            )}
-+            <WorkflowReportText report={report} />
-+            {report.inbox ? (
-+              <div className="flex flex-wrap gap-2 pt-2">
-+                <WorkflowReportActions report={report} />
-+              </div>
-+            ) : null}
-+          </div>
++    <details
++      open={expanded}
++      className="group/note"
++      onToggle={(event) => {
++        setExpanded(event.currentTarget.open);
++        if (event.currentTarget.open) markReportsRead([report]);
++      }}
++    >
++      <summary
++        ref={summary}
++        className={cn(
++          "flex cursor-pointer list-none gap-3 rounded-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
++          !graph && "py-1",
 +        )}
-+      </details>
-+    </li>
++      >
++        {graph ? (
++          <TimelineRow sub tone="done" name={label} duration={<Time at={report.at} />} />
++        ) : (
++          <>
++            <Time at={report.at} />
++            {label}
++          </>
++        )}
++      </summary>
++      {expanded && (
++        <div className={graph ? "pb-2 ps-7.5" : "border-s border-border/60 py-1 ps-3"}>
++          {report.level === "info" ? null : (
++            <p className="text-xs">
++              <WorkflowReportLevel level={report.level} />
++            </p>
++          )}
++          <WorkflowReportText report={report} />
++          {report.inbox ? (
++            <div className="flex flex-wrap gap-2 pt-2">
++              <WorkflowReportActions report={report} />
++            </div>
++          ) : null}
++        </div>
++      )}
++    </details>
 +  );
 +}
 +
