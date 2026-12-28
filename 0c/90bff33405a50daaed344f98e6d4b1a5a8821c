@@ -1,0 +1,19 @@
+frontend.validation.json
+  s_6f258feafbc5c7::t_ec43e8f7829416 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0c90bff33405a50daaed344f98e6d4b1a5a8821c",
+  "prompts": {},
+  "sessions": {
+    "s_6f258feafbc5c7": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bcb9-a1bd-7d90-9895-3ce33d4598d6",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Filip Kalný <filip@kalny.net>"
+    }
+  }
+}
