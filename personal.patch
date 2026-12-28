@@ -7234,16 +7234,19 @@ index 0000000000000000000000000000000000000000..402a1f1e66c96bd5a29ef5dd08fe4d55
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadTimeline.tsx b/apps/web/src/components/chat/ThreadTimeline.tsx
-index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..061b8e1d7734ef5f69f246fe3b8b2d7d00ef2a09 100644
+index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..5d17dafa4c7841f1ce5e9e36d5b420b71b664fa1 100644
 --- a/apps/web/src/components/chat/ThreadTimeline.tsx
 +++ b/apps/web/src/components/chat/ThreadTimeline.tsx
-@@ -1,4 +1,5 @@
+@@ -1,6 +1,8 @@
  import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 +import type { WorkflowRunsAboutInput } from "@t3tools/contracts/workflow";
  import { type ComponentProps, useLayoutEffect } from "react";
  import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
++import { jiraPreviewsTimelineKey, useHideJiraPreviews } from "../../jiraPreviews";
  import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
-@@ -11,6 +12,7 @@ import {
+ import { useThreadNodes, useTimelineVisibleTurnItems } from "../../state/entities";
+ import {
+@@ -11,6 +13,7 @@ import {
  } from "../ChatView.logic";
  import { FileLinkOpenerContext } from "../files/fileLinkOpener";
  import { openFileLinkFromChat } from "../files/FilePreviewDialog";
@@ -7251,7 +7254,7 @@ index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..061b8e1d7734ef5f69f246fe3b8b2d7d
  import { MessagesTimeline } from "./MessagesTimeline";
  
  /**
-@@ -26,8 +28,9 @@ export function ThreadTimeline({
+@@ -26,8 +29,9 @@ export function ThreadTimeline({
    activeThreadKey,
    syncing,
    detailLoading,
@@ -7262,7 +7265,7 @@ index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..061b8e1d7734ef5f69f246fe3b8b2d7d
    /** Null until the thread's detail may load; see resolveThreadDetailRef. */
    threadDetailRef: ScopedThreadRef | null;
    /** Without the nodes: every tool call replaces them, so the timeline reads them itself. */
-@@ -37,7 +40,10 @@ export function ThreadTimeline({
+@@ -37,10 +41,15 @@ export function ThreadTimeline({
    activeThreadKey: string | null;
    syncing: boolean;
    detailLoading: boolean;
@@ -7272,9 +7275,30 @@ index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..061b8e1d7734ef5f69f246fe3b8b2d7d
 +  const workflowReports = useThreadReports(threadDetailRef, reportLinks);
    const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
    const nodes = useThreadNodes(threadDetailRef);
-   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
-@@ -66,7 +72,12 @@ export function ThreadTimeline({
-   }, [activeThreadKey, detailLoading, entries]);
+-  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
++  const [hideJiraPreviews] = useHideJiraPreviews();
++  const rememberedKey = jiraPreviewsTimelineKey(activeThreadKey, hideJiraPreviews);
++  const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(rememberedKey);
+   const serverEntries = useIncrementalTimelineEntries(
+     activeThreadKey,
+     {
+@@ -53,7 +62,7 @@ export function ThreadTimeline({
+   const entries = draftEntries ?? serverEntries;
+   const displayedEntries = resolveThreadSwitchTimeline({
+     loading: entries.length === 0 && syncing,
+-    activeThreadKey,
++    activeThreadKey: rememberedKey,
+     nextEntries: entries,
+     rememberedForActive: remembered,
+   });
+@@ -62,11 +71,16 @@ export function ThreadTimeline({
+     if (detailLoading || entries.length === 0 || timelineHasEphemeralPreviewUrls(entries)) {
+       return;
+     }
+-    rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
+-  }, [activeThreadKey, detailLoading, entries]);
++    rememberReadyThreadTimeline({ threadKey: rememberedKey, entries });
++  }, [rememberedKey, detailLoading, entries]);
    return (
      <FileLinkOpenerContext value={openFileLinkFromChat}>
 -      <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
@@ -26725,12 +26749,43 @@ index 318598b51652cd465d9bee1590bbf90203c74a4e..5b3c8910650fdbd2e0585e89df350b30
      --guest-foreground: var(--color-fuchsia-300);
      --success-foreground: var(--color-emerald-400);
      --warning-foreground: var(--color-amber-400);
+diff --git a/apps/web/src/jiraPreviews.test.ts b/apps/web/src/jiraPreviews.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..773c279b10cf337b84ace2f7d12ab2285c520aee
+--- /dev/null
++++ b/apps/web/src/jiraPreviews.test.ts
+@@ -0,0 +1,25 @@
++import { expect, it } from "vite-plus/test";
++
++import {
++  rememberReadyThreadTimeline,
++  resetHeldThreadTimeline,
++  resolveThreadSwitchTimeline,
++} from "./components/ChatView.logic";
++import { jiraPreviewsTimelineKey } from "./jiraPreviews";
++
++it("does not repaint a remembered timeline after the preference changed", () => {
++  resetHeldThreadTimeline();
++  const reopen = (hidden: boolean) =>
++    resolveThreadSwitchTimeline<readonly string[]>({
++      loading: true,
++      activeThreadKey: jiraPreviewsTimelineKey("env:thread", hidden),
++      nextEntries: [],
++    });
++  rememberReadyThreadTimeline({
++    threadKey: jiraPreviewsTimelineKey("env:thread", false),
++    entries: ["work", "mcp-app"],
++  });
++  expect(reopen(true)).toEqual([]);
++  expect(reopen(false)).toEqual(["work", "mcp-app"]);
++  resetHeldThreadTimeline();
++});
 diff --git a/apps/web/src/jiraPreviews.ts b/apps/web/src/jiraPreviews.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d18b925783b93adefae3b50569548bd0282a9df4
+index 0000000000000000000000000000000000000000..a01d01a067727bd9c8274879e86c84468d920b1d
 --- /dev/null
 +++ b/apps/web/src/jiraPreviews.ts
-@@ -0,0 +1,13 @@
+@@ -0,0 +1,17 @@
 +import * as Schema from "effect/Schema";
 +import type { McpAppReference } from "@t3tools/shared/mcpApp";
 +
@@ -26744,6 +26799,10 @@ index 0000000000000000000000000000000000000000..d18b925783b93adefae3b50569548bd0
 +/** Claude and Codex name the Atlassian server differently but load the same widget. */
 +export const isJiraPreview = (app: McpAppReference) =>
 +  app.resourceUri === "ui://widget/jira-widget.html";
++
++/** Keeps a timeline remembered with previews from painting while they are hidden, and back. */
++export const jiraPreviewsTimelineKey = (threadKey: string | null, hidden: boolean) =>
++  threadKey === null || hidden ? threadKey : `${threadKey}:jira-previews`;
 diff --git a/apps/web/src/lib/openPullRequestLink.browser.test.tsx b/apps/web/src/lib/openPullRequestLink.browser.test.tsx
 index f4181adaa2162ec0f18b926fb8c1ea57650227a9..ac66e2ad30fe7ef47fa76d5c985ab5bc7213d7b1 100644
 --- a/apps/web/src/lib/openPullRequestLink.browser.test.tsx
