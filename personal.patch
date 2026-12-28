@@ -8015,10 +8015,10 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
  function createStableRowsProjector() {
 diff --git a/apps/web/src/components/feedback/Feedback.browser.test.tsx b/apps/web/src/components/feedback/Feedback.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f1850b75a2d81a5f1c9c619ae00b7c4130328fdc
+index 0000000000000000000000000000000000000000..b242df5c0f7dd48d8987a22992b4d7004a03f740
 --- /dev/null
 +++ b/apps/web/src/components/feedback/Feedback.browser.test.tsx
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,367 @@
 +import "~/index.css";
 +import { createRef } from "react";
 +import { expect, it, vi } from "vite-plus/test";
@@ -8040,6 +8040,8 @@ index 0000000000000000000000000000000000000000..f1850b75a2d81a5f1c9c619ae00b7c41
 +
 +const comment = () => page.getByRole("textbox", { name: "Comment" });
 +const picker = () => page.getByText(/Click an element or drag/);
++/** A theme can make the popover colour see-through, so the surface has to blur what is behind it. */
++const blurs = (element: Element) => getComputedStyle(element).backdropFilter.includes("blur");
 +const button = (name: string) => page.getByRole("button", { name, exact: true });
 +
 +async function start() {
@@ -8217,8 +8219,10 @@ index 0000000000000000000000000000000000000000..f1850b75a2d81a5f1c9c619ae00b7c41
 +  );
 +  await screen.getByRole("button").click();
 +  await start();
++  expect(blurs(picker().element())).toBe(true);
 +  await userEvent.keyboard("{Tab}{Enter}");
 +  await expect.element(comment()).toHaveFocus();
++  expect(blurs(page.getByRole("dialog", { name: "Visual feedback" }).element())).toBe(true);
 +  await comment().fill("Keep this");
 +  await userEvent.keyboard("{Enter}");
 +  await expect.element(page.getByText(/not set up/)).toBeVisible();
@@ -8384,7 +8388,7 @@ index 0000000000000000000000000000000000000000..f1850b75a2d81a5f1c9c619ae00b7c41
 +});
 diff --git a/apps/web/src/components/feedback/Feedback.tsx b/apps/web/src/components/feedback/Feedback.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6bf7b3b6e2c33bb7a67433a70d7a39b3eb5edd1
+index 0000000000000000000000000000000000000000..32e52321616fafce4b54eb0f8b1fd4551b2da2eb
 --- /dev/null
 +++ b/apps/web/src/components/feedback/Feedback.tsx
 @@ -0,0 +1,331 @@
@@ -8561,7 +8565,7 @@ index 0000000000000000000000000000000000000000..e6bf7b3b6e2c33bb7a67433a70d7a39b
 +          />
 +          <div
 +            role="status"
-+            className="pointer-events-none absolute inset-x-4 bottom-6 mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl border bg-popover px-4 py-2 text-sm text-popover-foreground shadow-lg"
++            className="pointer-events-none absolute inset-x-4 bottom-6 mx-auto flex w-fit max-w-full items-center gap-2 rounded-xl dropdown-glass px-4 py-2 text-sm text-popover-foreground shadow-lg"
 +          >
 +            <ScanLineIcon className="size-4 shrink-0 text-primary" />
 +            {error ||
@@ -8604,7 +8608,7 @@ index 0000000000000000000000000000000000000000..e6bf7b3b6e2c33bb7a67433a70d7a39b
 +          <div
 +            role="dialog"
 +            aria-label={gt`Visual feedback`}
-+            className={`fixed inset-x-4 mx-auto flex max-h-4/5 max-w-sm flex-col gap-3 overflow-auto rounded-2xl border bg-popover p-3 text-popover-foreground shadow-xl ${anchor && anchor.y > innerHeight / 2 ? "top-6" : "bottom-6"}`}
++            className={`fixed inset-x-4 mx-auto flex max-h-4/5 max-w-sm flex-col gap-3 overflow-auto rounded-2xl dropdown-glass p-3 text-popover-foreground shadow-xl ${anchor && anchor.y > innerHeight / 2 ? "top-6" : "bottom-6"}`}
 +          >
 +            <div className="flex items-center gap-2">
 +              <strong className="flex-1 text-sm">{gt`Pin ${{ number: active + 1 }}`}</strong>
