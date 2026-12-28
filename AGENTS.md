@@ -26,6 +26,8 @@ src/components/Sidebar.browser.test.tsx
 src/components/workflows
 src/components/sidebar
 src/components/desktop
+src/components/feedback
+src/components/CommandPalette.browser.test.tsx
 src/components/chat/ThreadActivitySections.browser.test.tsx
 src/components/chat/ThreadSubscriptions.browser.test.tsx
 src/components/chat/MessagesTimeline.browser.test.tsx
