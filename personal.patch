@@ -15114,36 +15114,39 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..8e7b844acc9439b358f8a1dfe3088bf0
          : null;
      }
 diff --git a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
-index f50cbb0dd0350d15c9313009ddaa11d807c5b956..3b2a63a41414ba2a7d152a41ffd3e87aee420047 100644
+index f50cbb0dd0350d15c9313009ddaa11d807c5b956..6c9c10a8611d38e3d58f2c0d32b1d32feedc55a1 100644
 --- a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
-@@ -1,7 +1,9 @@
+@@ -1,7 +1,10 @@
  import { createMemoryHistory } from "@tanstack/react-router";
  import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
  import type * as Context from "effect/Context";
 -import { expect, it, vi } from "vite-plus/test";
++import * as Effect from "effect/Effect";
 +import type { WorkflowQuestion, WorkflowRun, WorkflowStep } from "@t3tools/contracts/workflow";
 +import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  
  import { AppRoot } from "~/AppRoot";
-@@ -10,10 +12,14 @@ import "~/components/ChatView";
+@@ -10,10 +13,16 @@ import "~/components/ChatView";
  import { __setClientSettingsForTests } from "~/hooks/useSettings";
  import { getRouter } from "~/router";
  import {
++  answerRpc,
 +  dispatchedCommands,
    ENVIRONMENT_ID,
    installFakeEnvironment,
 +  publishThreads,
 +  publishWorkflows,
++  readWorkflows,
    threadWithHistory,
    type FakeDriver,
 +  type FakeThread,
  } from "../../test/fakeEnvironment";
  import { render } from "../../test/render";
  
-@@ -92,3 +98,280 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
+@@ -92,3 +101,401 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
    await userEvent.keyboard("{Meta>}1{/Meta}");
    expect(router.history.location.pathname).toBe(path(second.id));
  });
@@ -15218,7 +15221,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..3b2a63a41414ba2a7d152a41ffd3e87a
 +    const updatedAt = new Date(Date.parse(start) + revision * 1000).toISOString();
 +    publishWorkflows(
 +      runs.map(([entry, ...steps]) => ({
-+        run: { ...entry, updatedAt },
++        run: { ...entry, updatedAt: entry.updatedAt === start ? updatedAt : entry.updatedAt },
 +        steps,
 +        references: [],
 +        questions: asks.filter(({ runId }) => runId === entry.runId),
@@ -15231,10 +15234,10 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..3b2a63a41414ba2a7d152a41ffd3e87a
 +      acceptCommands: true,
 +      settings: { workflowsEnabled: true },
 +    });
-+  const open = async (thread: FakeThread) => {
++  const open = async (thread: FakeThread, width = 1400) => {
 +    for (const shelf of ["working", "snoozed", "settled"])
 +      window.localStorage.setItem(`t3code:sidebar:${shelf}-expanded`, "true");
-+    await page.viewport(1400, 900);
++    await page.viewport(width, 900);
 +    const [{ AppRoot }, { getRouter }, settings, { createMemoryHistory }, { render }] =
 +      await Promise.all([
 +        import("~/AppRoot"),
@@ -15419,9 +15422,130 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..3b2a63a41414ba2a7d152a41ffd3e87a
 +    await expect.element(questions).toMatchTextContent("Merge DEMO-1?");
 +    expect(sectionOf(thread)).toBe("settled");
 +
++    const answers: unknown[] = [];
++    using _answer = answerRpc("workflows.answer", (input) => {
++      answers.push(input);
++      return Effect.void;
++    });
++    await userEvent.click(questions.getByRole("button", { name: /^approve/i }));
++    await userEvent.click(questions.getByRole("button", { name: "Submit answer" }));
++    await userEvent.click(questions.getByRole("button", { name: "Confirm decision" }));
++    await expect
++      .poll(() => answers)
++      .toEqual([expect.objectContaining({ runId: "asks-one", choice: "approve" })]);
++    expect(dispatchedCommands().filter(({ type }) => /settle|snooze/.test(type))).toEqual([]);
++
 +    await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${session.id}` });
 +    await expect.element(page.getByText("Answer 0 for demo-session.")).toBeVisible();
 +    await expect.element(questions).not.toBeInTheDocument();
++  });
++
++  it("goes by the status of a run under an owned one, and lists only the owned one", async () => {
++    const thread = settled("demo-parent");
++    const home = listed("home");
++    using _environment = install([home, thread]);
++    const parent = run("parent", "demo-parent");
++    const child = run("child", "", { tags: [], parentRunId: "parent" });
++    const about = { about: "DEMO-3 Split the page" };
++    showWorkflows(
++      [parent, status("Waiting for its part")],
++      [child, status("Ready for you", { ...about, needsPerson: true })],
++    );
++    await using app = await open(home);
++    await expect.poll(() => sectionOf(thread)).toBe("inbox");
++    expect(row(thread)!.textContent).toContain("Ready for you");
++
++    await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
++    await expect.element(block("DEMO-1 Add a filter")).toBeVisible();
++    await expect.element(block("DEMO-3 Split the page")).not.toBeInTheDocument();
++  });
++
++  it("reads its run again only when that run changed", async () => {
++    const thread = settled("demo-reads");
++    const other = settled("demo-unrelated");
++    using _environment = install([thread, other]);
++    const at = (second: number) => ({ updatedAt: `2026-03-17T21:00:0${second}.000Z` });
++    const show = (mine: string, second: number, unrelated: string) =>
++      showWorkflows(
++        [run("mine", "demo-reads", at(second)), status(mine)],
++        [run("unrelated", "demo-unrelated"), status(unrelated, { about: "DEMO-2 Fix it" })],
++      );
++    show("Waiting for checks", 1, "First");
++    // Too narrow for the details panel, which reads its runs on every change.
++    await using _app = await open(thread, 1000);
++    const mine = block("DEMO-1 Add a filter");
++    await userEvent.click(mine);
++    await expect.element(page.getByRole("region", { name: "Workflow", exact: true })).toBeVisible();
++    await expect.poll(() => row(other)?.textContent).toContain("First");
++    const reads = () => readWorkflows().filter((runId) => runId === "mine").length;
++    const before = reads();
++
++    for (const text of ["Second", "Third"]) {
++      show("Waiting for checks", 1, text);
++      await expect.poll(() => row(other)?.textContent).toContain(text);
++    }
++    expect(reads()).toBe(before);
++
++    show("Waiting for a reply", 2, "Third");
++    await expect.element(mine).toMatchTextContent("Waiting for a reply");
++    expect(reads()).toBeGreaterThan(before);
++  });
++
++  it("follows a message that arrives while a block is unfolded", async () => {
++    const session: FakeThread = { ...listed("demo-agent"), olderSettled: true };
++    using _environment = install([settled("demo-follow", start, 8), session]);
++    const reviewing = { ...agent, threadId: session.id, startedAt: "2026-03-17T19:00:00.000Z" };
++    showWorkflows([run("follow", "demo-follow"), status("Reviewing the change"), reviewing]);
++    await using _app = await open(settled("demo-follow"));
++    const shown = block("DEMO-1 Add a filter");
++    await userEvent.click(shown);
++    const steps = page.getByRole("region", { name: "Workflow", exact: true });
++    await expect.element(steps).toMatchTextContent("Answer 0 for demo-agent.");
++
++    publishThreads([settled("demo-follow", start, 9), session]);
++    const message = page.getByText("Answer 8 for demo-follow.");
++    await expect.element(message).toBeInViewport();
++    await expect.element(shown).toHaveAttribute("aria-expanded", "true");
++    const box = (locator: typeof message) => locator.element().getBoundingClientRect();
++    await expect
++      .poll(() => box(steps).bottom <= box(page.getByTestId("composer-editor")).top)
++      .toBe(true);
++    expect(box(message).bottom).toBeLessThanOrEqual(box(shown).top);
++  });
++
++  it("gives the thread's name its room before a long reason", async () => {
++    const home = listed("home");
++    const named = (name: string, title: string): FakeThread => ({ ...settled(name), title });
++    const long = named("demo-long", "DEMO-1234: Growth rate against the previous period");
++    const short = named("demo-short", "DEMO-5");
++    const reason = "Waiting for PR #1234 to merge";
++    using _environment = install([home, long, short]);
++    showWorkflows(
++      [run("long", "demo-long"), status(reason)],
++      [run("short", "demo-short"), status(reason)],
++    );
++    await using _app = await open(home);
++    await expect.poll(() => [long, short].map(sectionOf)).toEqual(["snoozed", "snoozed"]);
++    const part = (thread: FakeThread, text: string) =>
++      Array.from(row(thread)!.querySelectorAll<HTMLElement>("span.truncate")).find(
++        (element) => element.textContent === text,
++      )!;
++    const name = part(long, long.title);
++    expect(name.offsetWidth).toBeGreaterThan(row(long)!.offsetWidth * 0.45);
++    const cut = part(long, reason);
++    expect(cut.offsetWidth).toBeGreaterThan(0);
++    expect(cut.scrollWidth).toBeGreaterThan(cut.clientWidth);
++    expect(cut.getBoundingClientRect().right).toBeLessThanOrEqual(
++      row(long)!.getBoundingClientRect().right,
++    );
++    const whole = part(short, short.title);
++    expect(whole.scrollWidth).toBeLessThanOrEqual(whole.clientWidth);
++    expect(part(short, reason).offsetWidth).toBeGreaterThan(cut.offsetWidth);
++
++    await userEvent.hover(row(long)!);
++    const tooltip = () =>
++      Array.from(document.querySelectorAll("div")).some((el) => el.textContent === reason);
++    await expect.poll(tooltip).toBe(true);
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
@@ -21385,10 +21509,10 @@ index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..5d17dafa4c7841f1ce5e9e36d5b420b7
  }
 diff --git a/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx b/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..4640f34f27e80fd629f7a8f37aa8014046bd79fc
+index 0000000000000000000000000000000000000000..b283eca1eb3fbadba7fb9cc7d4f88f65d454b111
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,149 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -21397,14 +21521,17 @@ index 0000000000000000000000000000000000000000..4640f34f27e80fd629f7a8f37aa80140
 +
 +import { cn } from "../../lib/utils";
 +import { useEnvironmentQuery } from "../../state/query";
-+import { serverEnvironment } from "../../state/server";
 +import type { ThreadWorkflowRun } from "../workflows/threadWorkflowPlace";
-+import { threadRuns, useThreadWorkflowRuns } from "../workflows/threadWorkflowRuns";
++import {
++  threadRunDetail,
++  threadRuns,
++  useThreadWorkflowRuns,
++} from "../workflows/threadWorkflowRuns";
 +import { WorkflowRunSteps } from "../workflows/WorkflowConversation";
 +import { readableName } from "../workflows/workflowDisplayName";
 +import { WORKFLOW_VIEW_TEXT, type WorkflowRunView } from "../workflows/workflowRunView.logic";
 +import { workflowSituations } from "../workflows/workflowStatus.logic";
-+import { useThreadWorkflows } from "./useThreadWorkflows";
++import { conversationRunDetails, useThreadWorkflows } from "./useThreadWorkflows";
 +
 +export interface ThreadWorkflowBlocksState {
 +  readonly threadRef: ScopedThreadRef;
@@ -21428,7 +21555,7 @@ index 0000000000000000000000000000000000000000..4640f34f27e80fd629f7a8f37aa80140
 +  });
 +  const openRunIds = opened.key === key ? opened.runIds : [];
 +  if (opened.key !== key) setOpened({ key, runIds: [] });
-+  const runs = threadRef === null ? [] : threadRuns(all, threadRef);
++  const runs = threadRef === null ? [] : threadRuns(all, threadRef).filter((run) => !run.inherited);
 +  if (threadRef === null || runs.length === 0) return null;
 +  return {
 +    threadRef,
@@ -21450,7 +21577,7 @@ index 0000000000000000000000000000000000000000..4640f34f27e80fd629f7a8f37aa80140
 +  openRunIds,
 +  toggle,
 +}: ThreadWorkflowBlocksState) {
-+  const { workflows } = useThreadWorkflows(threadRef, null);
++  const { workflows } = useThreadWorkflows(threadRef, null, conversationRunDetails);
 +  // Without a connection there is no list to order by, so the runs keep their stored order.
 +  const listed = new Map(workflows.map(({ runId, view }, index) => [runId, { view, index }]));
 +  const place = (run: ThreadWorkflowRun) => listed.get(run.runId)?.index ?? workflows.length;
@@ -21486,9 +21613,7 @@ index 0000000000000000000000000000000000000000..4640f34f27e80fd629f7a8f37aa80140
 +  readonly onToggle: () => void;
 +}) {
 +  const stepsId = useId();
-+  const { data } = useEnvironmentQuery(
-+    serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
-+  );
++  const { data } = useEnvironmentQuery(threadRunDetail(environmentId, run.runId));
 +  const step = data?.steps.findLast(({ status }) => status === "running")?.name;
 +  const now = workflowSituations(data?.steps ?? []).at(-1)?.status.now;
 +  const title = view?.title ?? run.title;
@@ -21906,10 +22031,10 @@ index 0000000000000000000000000000000000000000..46970808a723cda804bf54d681b3d059
 +});
 diff --git a/apps/web/src/components/chat/threadWorkflows.ts b/apps/web/src/components/chat/threadWorkflows.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc7707b3b50319832e09b414513e13a26c93d47e
+index 0000000000000000000000000000000000000000..e3f0ca5c87def6a6a8306719f075e7f2df7bdb33
 --- /dev/null
 +++ b/apps/web/src/components/chat/threadWorkflows.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,60 @@
 +import {
 +  allWorkflowRunNodes,
 +  groupWorkflowRuns,
@@ -21935,11 +22060,10 @@ index 0000000000000000000000000000000000000000..cc7707b3b50319832e09b414513e13a2
 +export function workflowOwnership(
 +  run: WorkflowRun,
 +  runOf: (runId: string) => WorkflowRun | undefined,
-+  underWay = (candidate: WorkflowRun) => candidate.endedAt === null,
 +): { readonly threadIds: readonly string[]; readonly head: WorkflowRun } | null {
 +  let head = run;
 +  for (let at: WorkflowRun | undefined = run; at;) {
-+    if (underWay(at)) head = at;
++    if (at.endedAt === null) head = at;
 +    const threadIds = workflowOwnerThreadIds(at);
 +    if (threadIds.length > 0) return { threadIds, head };
 +    at = at.parentRunId === null ? undefined : runOf(at.parentRunId);
@@ -22080,10 +22204,10 @@ index 05e337b343c63f399e6c50a1e1ba470d66f94a0d..24daabc339a7be9ce5fb641c684b5a71
        // An open project list pins its highlighted project with this key instead.
 diff --git a/apps/web/src/components/chat/useThreadWorkflows.ts b/apps/web/src/components/chat/useThreadWorkflows.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f19bd75c66e6e5bda282a77577e9e61223184e41
+index 0000000000000000000000000000000000000000..6a8a94d1a3937882cbe6404a24a21657bdc66265
 --- /dev/null
 +++ b/apps/web/src/components/chat/useThreadWorkflows.ts
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,131 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -22102,18 +22226,25 @@ index 0000000000000000000000000000000000000000..f19bd75c66e6e5bda282a77577e9e612
 +  workflowRunView,
 +  type WorkflowRunView,
 +} from "../workflows/workflowRunView.logic";
++import { threadRunDetail } from "../workflows/threadWorkflowRuns";
 +import { workflowSituations } from "../workflows/workflowStatus.logic";
 +import type { SubscriptionMonitor } from "./ThreadSubscriptions";
 +import { ownedWorkflows } from "./threadWorkflows";
 +
 +/** The details of every listed run, read together because one run's urgency places the others. */
-+const runDetailsAtom = Atom.family((key: string) =>
-+  Atom.make((get) =>
-+    (JSON.parse(key) as ReadonlyArray<[EnvironmentId, string]>).map(([environmentId, runId]) =>
-+      get(serverEnvironment.workflowRun({ environmentId, input: { runId } })),
++const runDetailsAtoms = (detail: typeof threadRunDetail) =>
++  Atom.family((key: string) =>
++    Atom.make((get) =>
++      (JSON.parse(key) as ReadonlyArray<[EnvironmentId, string]>).map(([environmentId, runId]) =>
++        get(detail(environmentId, runId)),
++      ),
 +    ),
-+  ),
++  );
++const panelRunDetails = runDetailsAtoms((environmentId, runId) =>
++  serverEnvironment.workflowRun({ environmentId, input: { runId } }),
 +);
++/** For a conversation, which stays open while the runs of other threads change. */
++export const conversationRunDetails = runDetailsAtoms(threadRunDetail);
 +
 +export interface ThreadWorkflow {
 +  readonly key: string;
@@ -22128,6 +22259,7 @@ index 0000000000000000000000000000000000000000..f19bd75c66e6e5bda282a77577e9e612
 +export function useThreadWorkflows(
 +  threadRef: ScopedThreadRef,
 +  origin: OrchestrationV2WorkflowOrigin | null | undefined,
++  runDetails = panelRunDetails,
 +) {
 +  const gt = useGT();
 +  const m = useMessages();
@@ -22146,7 +22278,7 @@ index 0000000000000000000000000000000000000000..f19bd75c66e6e5bda282a77577e9e612
 +      ? origin
 +      : null;
 +  if (unlisted) refs.push([unlisted.environmentId, unlisted.runId]);
-+  const results = useAtomValue(runDetailsAtom(JSON.stringify(refs)));
++  const results = useAtomValue(runDetails(JSON.stringify(refs)));
 +
 +  const workflows: ThreadWorkflow[] = [];
 +  const monitors: SubscriptionMonitor[] = [];
@@ -24696,7 +24828,7 @@ index 2e6b6582fb8c1a201f2dad3e2c6b48ed3d947b35..71bc259827492bcd994794e3cc2d5921
 +  );
  }
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667d5389b85 100644
+index c0100efffe19f9567722ba8cd815346a2eb71467..77dae90cc03ad8f91f14b954d6720fdca88a7bb8 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -1,3 +1,13 @@
@@ -24967,11 +25099,29 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1404,13 +1471,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1385,6 +1452,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+     (["top", "middle", "bottom"] as const).some((line) =>
+       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+     );
++  const sharesLineWithReason = variant !== "card" && props.workflowPlace !== undefined;
+   const title = isRenaming ? (
+     <ThreadRenameInput
+       title={renamingTitle}
+@@ -1395,6 +1463,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+       // Stretched, so a spacer on the title's line cannot take half the field.
+       className={cn(
+         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, true),
++        sharesLineWithReason && "min-w-1/2",
+         variant !== "card" && "-mx-1",
+       )}
+     />
+@@ -1404,13 +1473,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        className={cn(
          "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
 -        shouldRecede ? "font-normal" : "font-medium",
++        // The name takes the room it needs before the reason gets any past its minimum.
++        sharesLineWithReason && "min-w-[45%] grow basis-auto",
 +        effectiveShouldRecede ? "font-normal" : "font-medium",
          isRegeneratingTitle
            ? "relative truncate text-muted-foreground"
@@ -24983,7 +25133,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                    ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
                    : status === "failed" && !isUnread && !isWoke
                      ? "text-sidebar-foreground/95"
-@@ -1418,7 +1485,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1418,7 +1489,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                )
              : cn(
                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
@@ -24992,12 +25142,15 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                    ? "text-secondary-label"
                    : props.isActive ||
                        isWoke ||
-@@ -1651,6 +1718,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1651,6 +1722,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    ) : topStatus ? (
      <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
    ) : null;
 +  const workflowPlaceNode = props.workflowPlace ? (
-+    <WorkflowPlaceLabel place={props.workflowPlace} />
++    <WorkflowPlaceLabel
++      place={props.workflowPlace}
++      className={variant === "card" ? "max-w-32" : undefined}
++    />
 +  ) : null;
 +  const effectiveStatusNode =
 +    workflowPlaceNode !== null && !pendingSync
@@ -25008,7 +25161,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
    const itemNode = (token: SidebarRowToken): ReactNode => {
      switch (token.id) {
        case "projectIcon":
-@@ -1727,7 +1803,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1727,7 +1810,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          return (
            // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
            <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
@@ -25017,7 +25170,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
            </span>
          );
        case "title":
-@@ -1949,10 +2025,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1949,10 +2032,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -25029,7 +25182,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -2004,6 +2078,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2004,6 +2085,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                </span>
              )}
              {outline && shows("projectIcon") ? projectFavicon : null}
@@ -25038,7 +25191,23 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
              {draftIndicator}
              {title}
              {outline ? (
-@@ -2051,6 +2127,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2030,13 +2113,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                 className={cn(
+                   "relative flex h-6 shrink-0 items-center justify-end",
+                   outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
++                  sharesLineWithReason && "min-w-14 shrink-[9999]",
+                   props.sweepAction !== null && "hidden",
+                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                 )}
+               >
+                 <span
+                   className={cn(
+-                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
++                    "inline-flex min-w-0 justify-end tabular-nums text-secondary-label transition-opacity",
+                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
+                     // Snooze and Settle are wider than the time, so they take its place instead of
+                     // covering the title. Hidden, it must not take their clicks.
+@@ -2051,6 +2135,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      <span className="text-xs">
                        <PendingSyncLabel />
                      </span>
@@ -25069,7 +25238,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                    ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
                      <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
                        {/* The clock tells a wake time from an age at a glance. */}
-@@ -2172,7 +2272,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2172,7 +2280,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -25078,7 +25247,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2180,7 +2280,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2180,7 +2288,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -25087,7 +25256,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
          sortable?.isDragging && "relative z-20",
          props.dragInGroup && "ps-5",
        )}
-@@ -2190,10 +2290,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2190,10 +2298,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          card={detailsTooltip}
          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
          render={
@@ -25099,7 +25268,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2211,15 +2309,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2211,15 +2317,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -25116,7 +25285,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2234,6 +2324,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2234,6 +2332,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
@@ -25125,7 +25294,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2266,8 +2358,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2266,8 +2366,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                    )}
                  >
@@ -25136,7 +25305,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                    ) : timeInStatusSlot ? (
                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                    ) : null}
-@@ -2310,7 +2402,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2310,7 +2410,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                          onDismissWoke={handleDismissWoke}
                        />
                      ) : null}
@@ -25165,7 +25334,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..b3937295935202a513c62318d2c72667
                        <SharedTooltipTrigger
                          side="right"
                          render={
-@@ -2355,9 +2467,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2355,9 +2475,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
@@ -25789,13 +25958,14 @@ index 0000000000000000000000000000000000000000..46a0dcbb3a4bf14c7926b202887ddbe3
 +}
 diff --git a/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx b/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1f58067f4c0f3061aaadbfc2e42604a60d7efc0
+index 0000000000000000000000000000000000000000..33c148f5f0b79344acaf8d009340b24c5fb15da4
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx
-@@ -0,0 +1,52 @@
+@@ -0,0 +1,64 @@
 +import { part, plural, useGT } from "gt-react";
 +import { WorkflowIcon } from "lucide-react";
 +
++import { cn } from "../../lib/utils";
 +import type { ThreadWorkflowPlace } from "../workflows/threadWorkflowPlace";
 +
 +export function useWorkflowPlaceLabel(place: ThreadWorkflowPlace | undefined): string | null {
@@ -25816,10 +25986,21 @@ index 0000000000000000000000000000000000000000..d1f58067f4c0f3061aaadbfc2e42604a
 +      )}`;
 +}
 +
-+export function WorkflowPlaceLabel({ place }: { place: ThreadWorkflowPlace }) {
++export function WorkflowPlaceLabel({
++  place,
++  className,
++}: {
++  place: ThreadWorkflowPlace;
++  className?: string | undefined;
++}) {
 +  const label = useWorkflowPlaceLabel(place);
 +  return (
-+    <span className="inline-flex max-w-32 min-w-0 items-center gap-1 text-xs text-info-foreground">
++    <span
++      className={cn(
++        "inline-flex min-w-0 items-center gap-1 text-xs text-info-foreground",
++        className,
++      )}
++    >
 +      <WorkflowIcon aria-hidden className="size-3 shrink-0" />
 +      <span className="sr-only">{label}</span>
 +      <span aria-hidden className="truncate" dir="auto">
@@ -27866,10 +28047,10 @@ index 0000000000000000000000000000000000000000..58f0a0ce94d11b2a848c42f0ce4d9a18
 +});
 diff --git a/apps/web/src/components/workflows/WorkflowConversation.tsx b/apps/web/src/components/workflows/WorkflowConversation.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..dfd24dd9c4dcd9de49d397f2a6facc1bcc40e766
+index 0000000000000000000000000000000000000000..4c0b9639b5d396498c8e02169dfe3be8e351d538
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowConversation.tsx
-@@ -0,0 +1,371 @@
+@@ -0,0 +1,374 @@
 +import { WorkflowSubagentPanel } from "./WorkflowSubagentPanel";
 +import { workflowRunState, workflowStepTime } from "@t3tools/client-runtime/workflows";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -27895,6 +28076,7 @@ index 0000000000000000000000000000000000000000..dfd24dd9c4dcd9de49d397f2a6facc1b
 +import { serverEnvironment } from "../../state/server";
 +import { WorkspacePageHeader } from "../WorkspacePageHeader";
 +import { RenderErrorBoundary } from "../RenderErrorBoundary";
++import { threadRunDetail } from "./threadWorkflowRuns";
 +import { WorkflowAgentTranscript } from "./WorkflowAgentTranscript";
 +import { attentionKey } from "./workflowAttention";
 +import { workflowConversationLayout } from "./workflowConversationLayout";
@@ -27967,7 +28149,9 @@ index 0000000000000000000000000000000000000000..dfd24dd9c4dcd9de49d397f2a6facc1b
 +}) {
 +  const gt = useGT();
 +  const query = useEnvironmentQuery(
-+    serverEnvironment.workflowRun({ environmentId, input: { runId } }),
++    inThread
++      ? threadRunDetail(environmentId, runId)
++      : serverEnvironment.workflowRun({ environmentId, input: { runId } }),
 +  );
 +  const detail = query.data?.run.runId === runId ? query.data : null;
 +  return (
@@ -34717,10 +34901,10 @@ index 0000000000000000000000000000000000000000..f950caaad5d24e53e090230560fb46ad
 +}
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.test.ts b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..414e235859373fe4d6da10c80f6b515354dee18b
+index 0000000000000000000000000000000000000000..6a03f2c9b9328525d39570c8b27b3b6aa3c7ba9c
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,110 @@
 +import { expect, it } from "vite-plus/test";
 +
 +import {
@@ -34736,6 +34920,7 @@ index 0000000000000000000000000000000000000000..414e235859373fe4d6da10c80f6b5153
 +  runId,
 +  title: `Run ${runId}`,
 +  startedAt: at(0),
++  inherited: false,
 +  ask: "none",
 +  needsPerson: false,
 +  busyFrom: null,
@@ -34832,10 +35017,10 @@ index 0000000000000000000000000000000000000000..414e235859373fe4d6da10c80f6b5153
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.ts b/apps/web/src/components/workflows/threadWorkflowPlace.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f94d1b1cef2a69da5e7b890e6ca4a0c27056f2f1
+index 0000000000000000000000000000000000000000..75fa9fafadbffd06978f073df22e7cc9db16e6fd
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.ts
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,65 @@
 +import * as Schema from "effect/Schema";
 +
 +/** What the place of a thread depends on, for one live run it owns. */
@@ -34843,6 +35028,8 @@ index 0000000000000000000000000000000000000000..f94d1b1cef2a69da5e7b890e6ca4a0c2
 +  runId: Schema.String,
 +  title: Schema.String,
 +  startedAt: Schema.String,
++  /** Owned only through the run that invoked it, which the thread lists in its place. */
++  inherited: Schema.Boolean,
 +  /** `listed`: the inbox shows the question in a row that carries the thread's name. */
 +  ask: Schema.Literals(["none", "open", "listed"]),
 +  needsPerson: Schema.Boolean,
@@ -34901,10 +35088,10 @@ index 0000000000000000000000000000000000000000..f94d1b1cef2a69da5e7b890e6ca4a0c2
 +  runs.map(({ busyFrom }) => ({ snoozedUntil: busyFrom }));
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.test.ts b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e6fcba69a4219f85915342cfa65fa5f1d59d6a19
+index 0000000000000000000000000000000000000000..0d13b1a5a17fbaa19921d48140ffe167878119df
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,278 @@
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  WorkflowQuestion,
@@ -35063,15 +35250,43 @@ index 0000000000000000000000000000000000000000..e6fcba69a4219f85915342cfa65fa5f1
 +  expect(test.read().read.has(local)).toBe(true);
 +});
 +
-+it("counts the work and questions of the runs under an owned one that no thread owns", () => {
++it("goes by what each run under an owned one reports itself", () => {
 +  const test = harness();
-+  const child = run("child", { parentRunId: "a", tags: [] });
-+  test.answer(run("a"), []);
-+  test.answer(child, [agent]);
-+  test.list([run("a"), child], [{ question: question("child"), thread: null }]);
++  const parent = run("parent");
++  const under = (runId: string) => run(runId, { parentRunId: "parent", tags: [] });
++  const watching = { channel: "demo", controls: false, monitorOnly: true };
++  test.answer(parent, [status("Waiting for its parts")]);
++  test.answer(under("ready"), [status("Ready for you", { needsPerson: true })]);
++  test.answer(under("works"), [status("Building", { state: "working" })]);
++  test.answer(under("reviews"), [status("Reviewing"), agent]);
++  test.answer(under("watches"), [status("Watching", { watch: watching })]);
++  test.list(
++    [parent, ...["ready", "works", "reviews", "watches"].map(under)],
++    [{ question: question("reviews"), thread: null }],
++  );
++  const own = { ask: "none", needsPerson: false, busyFrom: null };
 +  expect(test.alpha()).toEqual([
-+    expect.objectContaining({ runId: "a", busyFrom: start, ask: "open" }),
++    expect.objectContaining({ ...own, runId: "parent", inherited: false }),
++    expect.objectContaining({
++      ...own,
++      runId: "ready",
++      inherited: true,
++      needsPerson: true,
++      reason: "Ready for you",
++    }),
++    expect.objectContaining({ ...own, runId: "works", busyFrom: "2030-01-01T00:07:00.000Z" }),
++    expect.objectContaining({ ...own, runId: "reviews", busyFrom: start, ask: "open" }),
 +  ]);
++});
++
++it("counts the work under a run that only watches", () => {
++  const test = harness();
++  const watching = { channel: "demo", controls: false, monitorOnly: true };
++  const child = run("child", { parentRunId: "watch", tags: [] });
++  test.answer(run("watch"), [status("Watching", { watch: watching })]);
++  test.answer(child, [status("Fixing"), agent]);
++  test.list([run("watch"), child]);
++  expect(test.alpha()).toEqual([expect.objectContaining({ runId: "child", inherited: true })]);
 +});
 +
 +it("tells a question the inbox lists with the thread's name from one it does not", () => {
@@ -35145,21 +35360,22 @@ index 0000000000000000000000000000000000000000..e6fcba69a4219f85915342cfa65fa5f1
 +      : facts,
 +  );
 +  const parent = run("parent");
-+  const child = run("child", { workflow: "demo-child", parentRunId: "parent" });
++  const child = run("child", { workflow: "demo-child", parentRunId: "parent", tags: [] });
 +  const ready = status("Ready", { needsPerson: true });
 +  test.answer(parent, [status("Preparing")]);
 +  test.answer(child, [ready]);
 +  test.list([parent, child], [{ question: question("child"), thread: null }]);
 +  expect(test.alpha()?.[1]).toMatchObject({ needsPerson: false, reason: "Preparing", ask: "open" });
-+  test.list([run("parent", { tags: ["owner:beta"] }), child]);
++  const own = run("child", { ...child, tags: ["owner:alpha"] });
++  test.list([run("parent", { tags: ["owner:beta"] }), own]);
 +  expect(test.alpha()?.[0]).toMatchObject({ needsPerson: true, reason: "Ready", ask: "none" });
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.ts b/apps/web/src/components/workflows/threadWorkflowRuns.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f4165e14d
+index 0000000000000000000000000000000000000000..49372ed74ceceb789109a1ab0c5dbe836d7705fc
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.ts
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,256 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -35201,22 +35417,15 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +const isLive = (run: WorkflowRun) =>
 +  run.endedAt === null && (run.status === "running" || run.status === "waiting");
 +
-+/** The live runs each thread owns. `members` are the run and the live runs that work for it. */
++/** Every live run that threads own, by itself or through the run that invoked it. */
 +export function liveThreadWorkflows(snapshot: WorkflowRunsSnapshot) {
 +  const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
-+  const owned = new Map<
-+    WorkflowRun,
-+    { readonly threadIds: readonly string[]; readonly members: WorkflowRun[] }
-+  >();
-+  for (const run of snapshot.runs.filter(isLive)) {
-+    const ownership = workflowOwnership(run, (runId) => runs.get(runId), isLive);
-+    if (!ownership) continue;
-+    const { head, threadIds } = ownership;
-+    const entry = owned.get(head) ?? { threadIds, members: [head] };
-+    if (run !== head) entry.members.push(run);
-+    owned.set(head, entry);
-+  }
-+  return Array.from(owned, ([run, entry]) => ({ run, ...entry }));
++  return snapshot.runs.filter(isLive).flatMap((run) => {
++    const ownership = workflowOwnership(run, (runId) => runs.get(runId));
++    return ownership
++      ? [{ run, threadIds: ownership.threadIds, inherited: ownership.head !== run }]
++      : [];
++  });
 +}
 +
 +const WORKING_COUNTS_AFTER_MS = 2 * 60 * 1000;
@@ -35224,11 +35433,11 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +/** From when a run counts as busy: while an agent runs, or once it has been working for a while. */
 +function busyFrom(
 +  run: WorkflowRun,
-+  details: readonly (WorkflowRunDetail | null)[],
++  detail: WorkflowRunDetail | null,
 +  situations: readonly WorkflowSituation[],
 +): string | null {
-+  const agentRuns = details.some((detail) =>
-+    detail?.steps.some((step) => step.kind === "agent" && step.status === "running"),
++  const agentRuns = detail?.steps.some(
++    (step) => step.kind === "agent" && step.status === "running",
 +  );
 +  if (agentRuns) return run.startedAt;
 +  const before = situations.findLastIndex(({ status }) => status.state !== "working");
@@ -35240,11 +35449,11 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +
 +function ownedRunFacts(
 +  { run, status }: OwnedWorkflowRun,
-+  details: readonly (WorkflowRunDetail | null)[],
++  detail: WorkflowRunDetail | null,
 +): WorkflowRunFacts {
 +  return {
 +    needsPerson: status?.needsPerson === true,
-+    busyFrom: busyFrom(run, details, workflowSituations(details[0]?.steps ?? [])),
++    busyFrom: busyFrom(run, detail, workflowSituations(detail?.steps ?? [])),
 +    reason: status?.now ?? titleOf(run),
 +    since: status && Date.parse(status.at) > Date.parse(run.updatedAt) ? status.at : run.updatedAt,
 +  };
@@ -35253,11 +35462,11 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +const titleOf = (run: WorkflowRun) => run.title || run.workflow;
 +
 +function askOf(
-+  members: readonly WorkflowRun[],
++  runId: string,
 +  { environmentId, threadId }: { environmentId: EnvironmentId; threadId: string },
 +  asks: readonly Pick<AttentionItem, "question" | "thread">[],
 +): ThreadWorkflowRun["ask"] {
-+  const open = asks.filter(({ question }) => members.some((m) => m.runId === question.runId));
++  const open = asks.filter(({ question }) => question.runId === runId);
 +  if (open.length === 0) return "none";
 +  return open.some(
 +    ({ thread }) => thread?.threadId === threadId && thread.environmentId === environmentId,
@@ -35315,12 +35524,12 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +      const threads: Record<string, readonly ThreadWorkflowRun[]> = {};
 +      const loading = new Set<string>();
 +      const read = liveThreadWorkflows(owner.snapshot).map((entry) => {
-+        const results = entry.members.map(({ runId }) => get(input.detail(owner.id, runId)));
-+        if (results.some((r) => r._tag !== "Failure" && Option.isNone(AsyncResult.value(r))))
++        const result = get(input.detail(owner.id, entry.run.runId));
++        if (result._tag !== "Failure" && Option.isNone(AsyncResult.value(result)))
 +          for (const threadId of entry.threadIds) loading.add(threadId);
-+        const details = results.map((result) => AsyncResult.getOrElse(result, () => null));
-+        const status = workflowSituations(details[0]?.steps ?? []).at(-1)?.status ?? null;
-+        return { ...entry, details, status };
++        const detail = AsyncResult.getOrElse(result, () => null);
++        const status = workflowSituations(detail?.steps ?? []).at(-1)?.status ?? null;
++        return { ...entry, detail, status };
 +      });
 +      const ownedBy = (threadId: string, runId: string | null): OwnedWorkflowRun | null => {
 +        const entry = read.find((e) => e.run.runId === runId && e.threadIds.includes(threadId));
@@ -35328,7 +35537,7 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +        const { run, status } = entry;
 +        return { run, status, parent: ownedBy(threadId, run.parentRunId) };
 +      };
-+      for (const { run, threadIds, members, details, status } of read) {
++      for (const { run, threadIds, inherited, detail, status } of read) {
 +        if (status?.watch?.monitorOnly) continue;
 +        for (const threadId of threadIds) {
 +          const owned = ownedBy(threadId, run.runId)!;
@@ -35336,8 +35545,9 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +            runId: run.runId,
 +            title: titleOf(run),
 +            startedAt: run.startedAt,
-+            ask: askOf(members, { environmentId: owner.id, threadId }, owner.items),
-+            ...adjust(ownedRunFacts(owned, details), owned),
++            inherited,
++            ask: askOf(run.runId, { environmentId: owner.id, threadId }, owner.items),
++            ...adjust(ownedRunFacts(owned, detail), owned),
 +          };
 +          threads[threadId] = [...(threads[threadId] ?? []), entry];
 +        }
@@ -35383,17 +35593,26 @@ index 0000000000000000000000000000000000000000..01b8cb90b9b7e212cc16f8456f15f03f
 +  isFinal: (detail) => detail.run.endedAt !== null,
 +});
 +
-+const threadRunDetail = Atom.family((key: string) => {
++const runDetail = Atom.family((key: string) => {
 +  const [environmentId, runId] = JSON.parse(key) as [EnvironmentId, string];
++  const target = { environmentId, input: { runId } };
 +  const listed = Atom.make((get) => listedRow(get(liveList(environmentId)), runId) !== undefined);
-+  return Atom.make((get) =>
-+    get((get(listed) ? listedRun : unlistedRun)({ environmentId, input: { runId } })),
++  return Atom.readable(
++    (get) => get((get(listed) ? listedRun : unlistedRun)(target)),
++    (refresh) => {
++      refresh(listedRun(target));
++      refresh(unlistedRun(target));
++    },
 +  );
 +});
 +
++/** A run's details, read again when that run changed and not when another one did. */
++export const threadRunDetail = (environmentId: EnvironmentId, runId: string) =>
++  runDetail(JSON.stringify([environmentId, runId]));
++
 +export const threadWorkflowRunsAtom = createThreadWorkflowRunsAtom({
 +  owners: Atom.make((get) => get(workflowAttentionAtom).owners),
-+  detail: (environmentId, runId) => threadRunDetail(JSON.stringify([environmentId, runId])),
++  detail: threadRunDetail,
 +  storage: () => window.localStorage,
 +});
 +
@@ -46978,7 +47197,7 @@ index 0000000000000000000000000000000000000000..789c0ca89c6a8754240af58236bcf016
 +  return row.health.status === "watching" && Number.isFinite(expiry) ? "watching" : "active";
 +}
 diff --git a/apps/web/test/fakeEnvironment.ts b/apps/web/test/fakeEnvironment.ts
-index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..1497a9fd84a19961fa0e41b748611f0510e93455 100644
+index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..a4cce0f24706bd153ba84c1b1549a27f0fc1147b 100644
 --- a/apps/web/test/fakeEnvironment.ts
 +++ b/apps/web/test/fakeEnvironment.ts
 @@ -38,6 +38,7 @@ import type {
@@ -47013,11 +47232,12 @@ index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..1497a9fd84a19961fa0e41b748611f05
      lastVisitedAt: AT,
      deletedAt: null,
      ...(thread.woke ? { snoozedAt: AT, snoozedUntil: WOKE_AT } : {}),
-@@ -399,6 +406,13 @@ const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStrea
+@@ -399,6 +406,14 @@ const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStrea
  let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
  let shellSubscriber: Queue.Queue<OrchestrationV2ShellStreamItem> | null = null;
  let threads: ReadonlyArray<FakeThread> = [];
 +let workflowDetails: ReadonlyArray<WorkflowRunDetail> = [];
++let workflowReads: string[] = [];
 +const workflowSubscribers = new Set<Queue.Queue<WorkflowRunsUpdate>>();
 +const workflowList = (): WorkflowRunsUpdate => ({
 +  workflows: [],
@@ -47027,7 +47247,7 @@ index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..1497a9fd84a19961fa0e41b748611f05
  let dispatched: OrchestrationV2Command[] = [];
  let acceptCommands = false;
  let projects: ReadonlyArray<OrchestrationProjectShell> = [project];
-@@ -529,6 +543,17 @@ const handlers: Record<string, (input: never) => unknown> = {
+@@ -529,6 +544,18 @@ const handlers: Record<string, (input: never) => unknown> = {
          : [],
      });
    },
@@ -47039,21 +47259,23 @@ index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..1497a9fd84a19961fa0e41b748611f05
 +      };
 +    }),
 +  [WS_METHODS.workflowsGet]: ({ runId }: { readonly runId: string }) => {
++    workflowReads.push(runId);
 +    const detail = workflowDetails.find((candidate) => candidate.run.runId === runId);
 +    return detail ? Effect.succeed(detail) : Effect.never;
 +  },
    [WS_METHODS.subscribeVcsStatus]: () =>
      subscribe<VcsStatusStreamEvent>([], (queue) => {
        vcsStatusSubscriber = queue;
-@@ -657,6 +682,7 @@ export function installFakeEnvironment(
+@@ -657,6 +684,8 @@ export function installFakeEnvironment(
      [Symbol.dispose]: () => {
        globalThis.fetch = realFetch;
        threads = [];
 +      publishWorkflows([]);
++      workflowReads = [];
        baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
        dispatched = [];
        acceptCommands = false;
-@@ -684,6 +710,20 @@ export async function rejectPendingCommand(message: string): Promise<void> {
+@@ -684,6 +713,36 @@ export async function rejectPendingCommand(message: string): Promise<void> {
    );
  }
  
@@ -47061,6 +47283,22 @@ index 9f3d33b78a0b0f52600ab255aa3495aa63fbf7eb..1497a9fd84a19961fa0e41b748611f05
 +export function publishThreads(next: ReadonlyArray<FakeThread>): void {
 +  threads = next;
 +  publishSnapshots();
++  for (const thread of threads) {
++    const subscriber = threadSubscribers.get(thread.id);
++    if (!subscriber) continue;
++    const projection = projectionOf(thread);
++    Effect.runSync(
++      Queue.offerAll(subscriber, [
++        { kind: "snapshot", snapshotSequence: sequence, projection },
++        { kind: "synchronized" },
++      ]),
++    );
++  }
++}
++
++/** The runs whose details the app read, oldest first. */
++export function readWorkflows(): ReadonlyArray<string> {
++  return workflowReads;
 +}
 +
 +/** Replaces the workflow runs the server has. Needs the `workflowsEnabled` setting. */
