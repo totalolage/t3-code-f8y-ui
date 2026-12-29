@@ -18,7 +18,7 @@ A settled thread that owns a live run also moves in the sidebar, with the reason
 
 - It returns to the inbox when a run has an open question or reports `"needsPerson": true`. If the inbox already lists that question under the thread's name, the thread stays in Settled.
 - It sits in Working while an agent of the run is running, or once the run has reported `working` for two minutes. With the Working section off, it stays in Settled.
-- Otherwise it sits in Snoozed and shows what the run waits for where the wake time would be.
+- Otherwise it sits in Snoozed and shows what the run waits for on a second line, below its name.
 
 With several runs, one that needs you comes first, then the busy one that began last, then the waiting one that changed last. The row says how many more there are. A run that another one invoked counts with its own status, but the conversation shows a block only for the run the thread owns directly. Runs that only watch do not count, nor does the run that created the thread. A thread you settle in this app stays in Settled until it is un-settled or something else settles it again. This browser remembers your settles, so it cannot recognise one from another device. All of this is only shown: the thread stays settled on the server, and no command is sent for it.
 
