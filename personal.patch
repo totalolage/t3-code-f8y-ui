@@ -17940,7 +17940,6 @@ index 0000000000000000000000000000000000000000..32d59cd4bcdb42840cd80a15d06fa5b5
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
-index d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4..1dba9f727ff094856d84abcf653593cefb6cc125 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -8,10 +8,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18028,7 +18027,7 @@ index d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4..1dba9f727ff094856d84abcf653593ce
    // Previous agents stays collapsed, so every visible row is in the active group.
    expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
  });
-@@ -438,3 +455,309 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
+@@ -438,3 +455,357 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
    const placeholderTooltip = await waitForTooltip("Placeholder child");
    expect(placeholderTooltip).not.toContain("Child task ended with status completed");
  });
@@ -18305,7 +18304,7 @@ index d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4..1dba9f727ff094856d84abcf653593ce
 +      },
 +      nativeTaskRef: null,
 +      prompt: "Run the remote task",
-+      title: "Nested remote task",
++      title: "📡 Nested remote task",
 +      model: null,
 +      status: "running",
 +      result: null,
@@ -18335,11 +18334,58 @@ index d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4..1dba9f727ff094856d84abcf653593ce
 +      />,
 +    );
 +    await expect.element(fromRoot.getByText("Local child", { exact: true })).toBeVisible();
++    await expect.element(fromRoot.getByText("📡", { exact: true })).toBeVisible();
 +    await expect.element(fromRoot.getByText("Nested remote task", { exact: true })).toBeVisible();
 +  },
 +);
++
++it("shows a leading emoji once beside both badges", async () => {
++  setup();
++  const projection = makeThreadProjectionFixture();
++  const root = projection.thread.id;
++  const child = (id: string, title: string) => ({
++    ...makeThreadFixture({
++      id: ThreadId.make(id),
++      title,
++      lineage: { parentThreadId: root, rootThreadId: root, relationshipToParent: "subagent" },
++    }).source,
++    status: "running" as const,
++  });
++  const threads = [child("orbit", "🧑🏽‍🚀 Orbit"), child("garden", "Garden 🌿")];
++  state.projection = projection;
++  state.relatedShells = threads;
++  state.family = { snapshotSequence: 1, threads };
++
++  await using screen = await render(
++    <ThreadRelationshipsPanel
++      environmentId={environmentId}
++      threadId={root}
++      showLineage
++      showSideChats={false}
++    />,
++  );
++  await expect.element(screen.getByText("Orbit", { exact: true })).toBeVisible();
++  const glyph = screen.getByText("🧑🏽‍🚀", { exact: true });
++  await expect.element(glyph).toBeVisible();
++  const avatar = glyph.element().parentElement!;
++  const emoji = glyph.element().getBoundingClientRect();
++  const badge = avatar.querySelector("svg, img")!.getBoundingClientRect();
++  const dot = avatar.querySelector(".bg-info")!.getBoundingClientRect();
++  expect(badge.width).toBeGreaterThan(0);
++  expect(badge.width).toBeLessThan(emoji.width);
++  expect(badge.left).toBeGreaterThan(emoji.left);
++  expect(badge.top).toBeGreaterThan(dot.bottom);
++  expect(badge.bottom).toBeGreaterThan(emoji.bottom);
++  await expect.element(screen.getByText("Garden 🌿", { exact: true })).toBeVisible();
++
++  const heading = screen.getByRole("heading");
++  const toggle = heading.getByRole("button");
++  await toggle.click();
++  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
++  const summary = heading.element().parentElement!.querySelector("[data-agent-avatar]");
++  expect(summary?.textContent).toContain("🧑🏽‍🚀");
++});
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
-index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d80cdbe17 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,14 +1,17 @@
@@ -18409,7 +18455,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    useProjects,
    useQuietThreadProjection,
    useQuietThreadShellSelector,
-@@ -89,14 +105,14 @@ import {
+@@ -89,14 +105,18 @@ import {
    deriveProviderInstanceEntries,
    hasInstanceBadge,
  } from "../../providerInstances";
@@ -18419,14 +18465,19 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
  import { useAtomCommand } from "../../state/use-atom-command";
  import { useEnvironmentQuery } from "../../state/query";
  import { AgentElapsed } from "./AgentElapsed";
- import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
+-import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
++import { splitAgentTitle } from "./agentTitle";
++import {
++  ThreadRelationshipIcon as ProviderStatusIcon,
++  threadRelationshipStatusLabel,
++} from "./ThreadRelationshipIcon";
  import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 -import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 +import { reconcileProjectedSubagent, toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
  import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
  import { useStableCallback } from "../../hooks/useStableCallback";
  import { useOwnerWindow } from "../../lib/ownerWindow";
-@@ -117,11 +133,8 @@ import { Spinner } from "../ui/spinner";
+@@ -117,11 +137,8 @@ import { Spinner } from "../ui/spinner";
  import { cn } from "~/lib/utils";
  import { textDirection } from "~/textDirection";
  import {
@@ -18439,7 +18490,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
  } from "./threadDetailsPanelStyles";
  
-@@ -151,12 +164,11 @@ function ThreadLineageRowList(props: {
+@@ -151,12 +168,11 @@ function ThreadLineageRowList(props: {
    };
    return (
      <>
@@ -18453,7 +18504,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
        >
          {props.children}
        </ul>
-@@ -180,77 +192,127 @@ type RemoteSubagent = OrchestrationV2Subagent & {
+@@ -180,77 +196,151 @@ type RemoteSubagent = OrchestrationV2Subagent & {
    readonly remoteChild: OrchestrationV2RemoteTaskChild;
  };
  
@@ -18486,6 +18537,28 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 -  "remote" in row ? row.remote.status : row.edge.status;
 +function workflowMembers(group: SubagentWorkflowGroup) {
 +  return [...group.phases.flatMap((phase) => phase.members), ...group.unphasedMembers];
++}
++
++function ThreadRelationshipIcon({
++  emoji,
++  ...props
++}: ComponentProps<typeof ProviderStatusIcon> & { emoji?: string | undefined }) {
++  const icon = <ProviderStatusIcon {...props} />;
++  if (!emoji) return icon;
++  return (
++    <span
++      data-agent-avatar
++      className={cn(
++        "grid size-4 shrink-0 grid-cols-1 place-items-center *:col-start-1 *:row-start-1",
++        "[&>span>:not(.absolute)]:translate-2 [&>span>:not(.absolute)]:scale-60",
++        "[&>span>:not(.absolute)]:rounded-full [&>span>:not(.absolute)]:bg-card-opaque",
++        "[&>span>:not(.absolute)]:ring-2 [&>span>:not(.absolute)]:ring-card-opaque",
++      )}
++    >
++      <span className="text-base leading-none">{emoji}</span>
++      {icon}
++    </span>
++  );
 +}
  
 -const isFinishedAgentStatus = (status: string | null | undefined) =>
@@ -18523,7 +18596,9 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +            className={cn(
 +              "relative flex rounded-full",
 +              stacked && "isolate bg-card-opaque ring-2 ring-card-opaque",
-+              stacked && index < shown.length - 1 && "[&>span>span>span.absolute]:hidden",
++              stacked &&
++                index < shown.length - 1 &&
++                "[&>span>span>span.absolute]:hidden [&_[data-agent-avatar]>:last-child]:hidden",
 +            )}
 +          >
 +            {renderIcon(row)}
@@ -18642,7 +18717,26 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    );
  }
  
-@@ -619,9 +681,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -365,4 +455,5 @@ function RemoteSubagentRow(props: {
+     title: childTitle ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
+     isSubagent: true,
+   });
++  const agentTitle = splitAgentTitle(title);
+   const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
+@@ -390,10 +481,11 @@ function RemoteSubagentRow(props: {
+             status={status}
++            emoji={agentTitle.emoji}
+           />
+           <span className="min-w-0 flex-1">
+             <span
+               className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
+               dir={textDirection(title)}
+             >
+-              {title}
++              {agentTitle.label}
+             </span>
+           </span>
+@@ -619,9 +711,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
    const mergeErrorToastId = useRef<string | null>(null);
    const detachErrorToastId = useRef<string | null>(null);
    const [stoppingId, setStoppingId] = useState<string | null>(null);
@@ -18654,7 +18748,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    // Derive graphs after hooks to preserve their compiler cache.
    const providers = providersByEnvironment.get(props.environmentId);
    const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
-@@ -637,7 +699,32 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -637,7 +729,32 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      ? deriveProviderSubagentStatus(parentProjection)?.status
      : undefined;
    const projected = projection?.subagents ?? [];
@@ -18688,7 +18782,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    const byId = new Map(runtimeSubagents.map((agent) => [agent.id, agent]));
    const subagentsByThreadId = new Map(
      [...selectLatestSubagentsByChildThread(projected).entries()].map(
-@@ -685,17 +772,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -685,17 +802,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      mergeTargetThreadId,
    })
      // The graph rebuilds missing parents from lineage, so filter the rows it returns.
@@ -18707,7 +18801,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
    const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
    const unlistedThreadIds = relationshipRows
      .filter(
-@@ -726,103 +803,92 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -726,103 +833,92 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
    );
    const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
  
@@ -18887,7 +18981,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
        (canDetach && sideChats.length > 0));
    const sideChatsVisible = props.showSideChats && sideChats.length > 0;
    const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
-@@ -941,13 +1007,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -941,13 +1037,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
          ? null
          : (graph.nodes.get(mergeTargetThreadId)?.thread?.title ?? null);
  
@@ -18906,7 +19000,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
      const isSubagent = edge.kind === "subagent";
      const isMergeTarget = threadId === mergeTargetThreadId;
      const isParent = isParentThreadRelationship(edge, props.threadId);
-@@ -971,7 +1036,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -971,7 +1066,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
        : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
      const failed = rowStatus === "failed" || rowStatus === "error";
      // A parked agent is idle but alive; it reads as waiting instead of its finished time.
@@ -18916,7 +19010,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
      const canStop =
        agent &&
        (agent.origin === "app_owned" ||
-@@ -1006,7 +1072,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1006,7 +1102,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
        : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -18930,16 +19024,26 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -1034,6 +1105,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1034,6 +1135,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      ) : (
        <LineageTooltipContent title={threadTitle} hint={hint} />
      );
 +    const timing = agent ?? (overviewRow ? toSubagentElapsedInput(overviewRow) : null);
++    const agentTitle = overviewRow ? splitAgentTitle(threadTitle) : null;
      const relationshipContent = (
        <>
          <ThreadRelationshipIcon
-@@ -1051,17 +1123,17 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
-             {threadTitle}
+@@ -1044,24 +1147,25 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+           status={rowStatus}
++          emoji={agentTitle?.emoji}
+         />
+         <span className="min-w-0 flex-1">
+           <span
+             className="block truncate text-left text-sm font-medium leading-4 text-foreground/85"
+             dir={textDirection(threadTitle)}
+           >
+-            {threadTitle}
++            {agentTitle?.label ?? threadTitle}
            </span>
          </span>
 -        {agent ? null : (
@@ -18960,7 +19064,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
            </span>
          ) : !isMergeTarget ? (
            <span
-@@ -1094,26 +1166,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1094,26 +1198,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
          <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
        </Tooltip>
      );
@@ -18988,7 +19092,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
      return (
        <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
          {isMergeTarget ? (
-@@ -1206,36 +1259,249 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1206,36 +1291,259 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      );
    };
  
@@ -19045,11 +19149,18 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +      ? "completed"
 +      : "visible",
 +  );
-+  const icon = (row: ThreadSubagentOverviewRow, history = false, member?: RuntimeSubagent) => {
++  const agentIdentity = (
++    row: ThreadSubagentOverviewRow,
++    history = false,
++    member?: RuntimeSubagent,
++  ) => {
 +    const memberShell = member?.childThreadId
 +      ? liveShells.get(member.childThreadId as ThreadId)
 +      : undefined;
-+    const label = member ? formatSubagentDisplayTitle(member.title) : titleOf(row);
++    const title = member ? formatSubagentDisplayTitle(member.title) : titleOf(row);
++    const workflowName =
++      !member && row.childThreadId === null ? row.workflowGroup?.workflow.workflowName : null;
++    const { emoji, label } = splitAgentTitle(workflowName ?? title);
 +    const ownStatus = member?.status ?? row.status;
 +    const remote = row.subagent?.remoteChild;
 +    const provider = providersByEnvironment
@@ -19062,20 +19173,22 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +            row.subagent?.providerInstanceId),
 +      );
 +    const status = history && failedBranch(row) ? "failed" : ownStatus;
-+    return (
++    const icon = (
 +      <Tooltip>
 +        <TooltipTrigger render={<span className="flex" />}>
 +          <ThreadRelationshipIcon
++            emoji={emoji}
 +            provider={provider}
 +            driver={provider?.driver ?? row.subagent?.driver}
 +            status={status}
 +          />
 +        </TooltipTrigger>
 +        <TooltipPopup>
-+          {label} · {threadRelationshipStatusLabel(ownStatus, m)}
++          {title} · {threadRelationshipStatusLabel(ownStatus, m)}
 +        </TooltipPopup>
 +      </Tooltip>
 +    );
++    return { icon, label };
 +  };
 +  function renderWorkflow(
 +    workflowGroup: NonNullable<ThreadSubagentOverviewRow["workflowGroup"]>,
@@ -19122,17 +19235,17 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +  const renderAgent = (row: ThreadSubagentOverviewRow): ReactNode => {
 +    const { childThreadId, subagent } = row;
 +    if (childThreadId === null) {
-+      if (row.workflowGroup && subagent)
++      if (row.workflowGroup && subagent) {
++        const { icon, label } = agentIdentity(row);
 +        return renderWorkflow(
 +          row.workflowGroup,
 +          subagent,
 +          <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2.5 text-sm">
-+            {icon(row)}
-+            <span className="truncate">
-+              {row.workflowGroup.workflow.workflowName ?? titleOf(row)}
-+            </span>
++            {icon}
++            <span className="truncate">{label}</span>
 +          </div>,
 +        );
++      }
 +      if (subagent?.remoteChild)
 +        return (
 +          <RemoteSubagentRow
@@ -19145,14 +19258,15 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +            anyInstanceBadge={hasInstanceBadge(providerEntries)}
 +          />
 +        );
++      const { icon, label } = agentIdentity(row);
 +      return (
 +        <li
 +          key={row.key}
 +          className="flex h-8 items-center gap-2 px-2.5 text-sm"
 +          aria-label={titleOf(row)}
 +        >
-+          {icon(row)}
-+          <span className="min-w-0 flex-1 truncate">{titleOf(row)}</span>
++          {icon}
++          <span className="min-w-0 flex-1 truncate">{label}</span>
 +          <AgentElapsed agent={toSubagentElapsedInput(row)} compact />
 +        </li>
 +      );
@@ -19189,7 +19303,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +          <AgentIcons
 +            rows={previous}
 +            highlight={failedBranch}
-+            renderIcon={(child) => icon(child, true)}
++            renderIcon={(child) => agentIdentity(child, true).icon}
 +          />
 +        }
 +      >
@@ -19242,7 +19356,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
 +                </span>
 +                <AgentIcons
 +                  rows={active}
-+                  renderIcon={({ row, member }) => icon(row, false, member)}
++                  renderIcon={({ row, member }) => agentIdentity(row, false, member).icon}
 +                />
 +              </>
 +            ) : null
@@ -19257,7 +19371,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
                    <SharedTooltipTrigger
                      render={
                        <ThreadDetailsControl
-@@ -1291,36 +1557,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1291,36 +1599,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                />
              </ThreadLineageRowList>
            )}
@@ -19308,7 +19422,7 @@ index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..d6f5dd7032f37cc02cc5b2381786e83d
          </ThreadDetailsSection>
        ) : null}
        {sideChatsVisible ? (
-@@ -1331,14 +1581,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1331,14 +1623,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
            }
            data-thread-side-chats-panel
          >
@@ -20762,6 +20876,51 @@ index 726407493f231d1ac6c7fea6439d44d121d39c3e..eab9bc1fc4a8a0ce1d11c161b65bebb8
      if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
        toastManager.add({
          type: "error",
+diff --git a/apps/web/src/components/chat/agentTitle.test.ts b/apps/web/src/components/chat/agentTitle.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f522e2aeb7e117388c2b90060d4d2a1b48c51b7d
+--- /dev/null
++++ b/apps/web/src/components/chat/agentTitle.test.ts
+@@ -0,0 +1,24 @@
++import { expect, it } from "vite-plus/test";
++
++import { splitAgentTitle } from "./agentTitle";
++
++it.each([
++  ["🌿  Garden", "🌿", "Garden"],
++  ["⌚ Timer", "⌚", "Timer"],
++  ["🧑🏽‍🚀Orbit", "🧑🏽‍🚀", "Orbit"],
++  ["✍🏽 Draft", "✍🏽", "Draft"],
++  ["🇳🇿 Atlas", "🇳🇿", "Atlas"],
++  ["🏳️‍🌈 Colors", "🏳️‍🌈", "Colors"],
++  ["2️⃣ Round two", "2️⃣", "Round two"],
++  ["🛰️", "🛰️", ""],
++  ["🔎 📚 Catalog", "🔎", "📚 Catalog"],
++])("extracts a single avatar grapheme from %s", (title, emoji, label) => {
++  expect(splitAgentTitle(title)).toEqual({ emoji, label });
++});
++
++it.each(["", "Garden 🌿", "12 samples", "#1", "*Notes", "© Art", "✈\uFE0E", "⌚\uFE0E Timer"])(
++  "keeps the original icon and label for %s",
++  (title) => {
++    expect(splitAgentTitle(title)).toEqual({ emoji: "", label: title });
++  },
++);
+diff --git a/apps/web/src/components/chat/agentTitle.ts b/apps/web/src/components/chat/agentTitle.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..78f2a7310daf29dfa0eabdab5df4379cf33cfd6f
+--- /dev/null
++++ b/apps/web/src/components/chat/agentTitle.ts
+@@ -0,0 +1,9 @@
++const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
++const emojiStart =
++  /^(?:\p{Emoji_Presentation}|\p{Emoji}\uFE0F|\p{Emoji_Modifier_Base}\p{Emoji_Modifier}|[#*0-9]\u20E3)/u;
++
++export function splitAgentTitle(title: string) {
++  const emoji = emojiStart.test(title) && graphemes.segment(title).containing(0)?.segment;
++  if (!emoji || emoji.includes("\uFE0E")) return { emoji: "", label: title };
++  return { emoji, label: title.slice(emoji.length).trimStart() };
++}
 diff --git a/apps/web/src/components/chat/inlineThreadPanel.ts b/apps/web/src/components/chat/inlineThreadPanel.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..ec8d7e526e57f66d78ea925b2f14386d93eb43db
