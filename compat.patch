@@ -11155,6 +11155,29 @@ index f615deaea62451debe25f45de0c67dba3abda88b..3997c67322645c62f7c41dfad2484f22
          {!expanded && !current ? (
            <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
          ) : null}
+diff --git a/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx b/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
+index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..4dbc5760b4a386c24b5b3efb5fa9703fd92c593c 100644
+--- a/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
++++ b/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
+@@ -16,6 +16,7 @@ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+ import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
+ import type { ProviderInstanceEntry } from "../../providerInstances";
+ import { cn } from "../../lib/utils";
++import { textDirection } from "~/textDirection";
+ import { ThreadDetailsControl } from "./ThreadDetailsControl";
+ import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
+ import { Tooltip, TooltipTrigger } from "../ui/tooltip";
+@@ -102,7 +103,9 @@ function WorkflowMemberRow({
+             providerEntries={providerEntries}
+             status={member.status}
+           />
+-          <span className="min-w-0 flex-1 truncate">{member.title}</span>
++          <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
++            {member.title}
++          </span>
+           <span className="sr-only">{member.status}</span>
+           {member.startedAt ? (
+             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 index 0f99901b30a81c72cb09d71708deb3df913a7742..d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx

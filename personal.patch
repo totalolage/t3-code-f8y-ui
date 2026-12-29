@@ -15404,6 +15404,39 @@ index 8e950fa0ce920ade3f12937c61b4182bc9eb69cd..f8cdd2223160df5f82353c6f3e59c47b
            </PortalContainerContext>
          </OwnerWindowContext>
        </RouterContextProvider>
+diff --git a/apps/web/src/components/chat/AgentAvatar.tsx b/apps/web/src/components/chat/AgentAvatar.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..17ce8690cbd06875b087290bbc9511d228f157a5
+--- /dev/null
++++ b/apps/web/src/components/chat/AgentAvatar.tsx
+@@ -0,0 +1,27 @@
++import type { ComponentProps } from "react";
++
++import { cn } from "../../lib/utils";
++import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
++
++/** An agent's status icon. A leading emoji of its name takes the icon's place and shrinks it to a badge. */
++export function AgentAvatar({
++  emoji,
++  ...props
++}: ComponentProps<typeof ThreadRelationshipIcon> & { emoji?: string | undefined }) {
++  if (!emoji) return <ThreadRelationshipIcon {...props} />;
++  return (
++    <span
++      data-agent-avatar
++      className={cn(
++        "grid size-4 shrink-0 grid-cols-1 place-items-center *:col-start-1 *:row-start-1",
++        "[&>span>:not(.absolute)]:translate-2 [&>span>:not(.absolute)]:scale-60",
++        "[&>span>:not(.absolute)]:rounded-full [&>span>:not(.absolute)]:bg-card-opaque",
++        "[&>span>:not(.absolute)]:ring-2 [&>span>:not(.absolute)]:ring-card-opaque",
++      )}
++    >
++      <span className="text-base leading-none">{emoji}</span>
++      {/* The logo takes the bottom corner, so the status dot always takes the top one. */}
++      <ThreadRelationshipIcon {...props} anyInstanceBadge />
++    </span>
++  );
++}
 diff --git a/apps/web/src/components/chat/AssistantSelectionMenu.tsx b/apps/web/src/components/chat/AssistantSelectionMenu.tsx
 index 961824f6b1794035adef941f8cc005a2e24d6fe0..a2f0ddce68a46adc2f57b05cc0e4c9c66e0e6793 100644
 --- a/apps/web/src/components/chat/AssistantSelectionMenu.tsx
@@ -17810,10 +17843,20 @@ index 3997c67322645c62f7c41dfad2484f22f8d091c6..a0667144a9ad912068e7defff039dfea
            <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
          ) : null}
 diff --git a/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx b/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
-index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e279ec1e3 100644
+index 4dbc5760b4a386c24b5b3efb5fa9703fd92c593c..76c93a7c44dbd037ab2c3ccd22c9be9bb60e30d8 100644
 --- a/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
 +++ b/apps/web/src/components/chat/ThreadLineageWorkflowRow.tsx
-@@ -69,7 +69,9 @@ function WorkflowMemberRow({
+@@ -13,7 +13,8 @@ import { useState, type ReactNode } from "react";
+ import { AgentElapsed } from "./AgentElapsed";
+ import { SubagentTooltipContent } from "./SubagentTooltipContent";
+ import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+-import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
++import { AgentAvatar } from "./AgentAvatar";
++import { splitAgentTitle } from "./agentTitle";
+ import type { ProviderInstanceEntry } from "../../providerInstances";
+ import { cn } from "../../lib/utils";
+ import { textDirection } from "~/textDirection";
+@@ -70,7 +71,9 @@ function WorkflowMemberRow({
    providerEntries,
    driver,
    onOpen,
@@ -17823,7 +17866,33 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
    member: RuntimeSubagent;
    providerInstanceId: ProviderInstanceId;
    provider: ServerProvider | undefined;
-@@ -127,6 +129,7 @@ function WorkflowMemberRow({
+@@ -83,6 +86,7 @@ function WorkflowMemberRow({
+   const trigger = useSideThreadTrigger();
+   const threadId = member.childThreadId;
+   const canOpen = threadId !== null;
++  const { emoji, label } = splitAgentTitle(member.title);
+   return (
+     <li>
+       <Tooltip>
+@@ -97,14 +101,15 @@ function WorkflowMemberRow({
+             />
+           }
+         >
+-          <ThreadRelationshipIcon
++          <AgentAvatar
++            emoji={emoji}
+             driver={driver}
+             provider={provider}
+             providerEntries={providerEntries}
+             status={member.status}
+           />
+           <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
+-            {member.title}
++            {label}
+           </span>
+           <span className="sr-only">{member.status}</span>
+           {member.startedAt ? (
+@@ -130,6 +135,7 @@ function WorkflowMemberRow({
            />
          </ThreadHoverCardPopup>
        </Tooltip>
@@ -17831,7 +17900,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
      </li>
    );
  }
-@@ -140,12 +143,16 @@ export function ThreadLineageWorkflowRow({
+@@ -143,12 +149,16 @@ export function ThreadLineageWorkflowRow({
    providerEntries,
    driver,
    onOpenThread,
@@ -17848,7 +17917,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
    readonly providerInstanceId: ProviderInstanceId;
    readonly provider: ServerProvider | undefined;
    readonly providers: ReadonlyArray<ServerProvider> | undefined;
-@@ -158,7 +165,11 @@ export function ThreadLineageWorkflowRow({
+@@ -161,7 +171,11 @@ export function ThreadLineageWorkflowRow({
  }) {
    const gt = useGT();
    const m = useMessages();
@@ -17861,7 +17930,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
    const [phaseOpen, setPhaseOpen] = useState<ReadonlyMap<number, boolean>>(() => new Map());
    const label = group.workflow.workflowName ?? group.workflow.title;
    const phases = group.phases.filter((phase) => phase.members.length > 0);
-@@ -202,7 +213,7 @@ export function ThreadLineageWorkflowRow({
+@@ -205,7 +219,7 @@ export function ThreadLineageWorkflowRow({
            part="secondary"
            aria-expanded={expanded}
            aria-label={expanded ? gt`Collapse ${{ label }}` : gt`Expand ${{ label }}`}
@@ -17870,7 +17939,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
          >
            <ChevronDownIcon
              aria-hidden
-@@ -216,7 +227,9 @@ export function ThreadLineageWorkflowRow({
+@@ -219,7 +233,9 @@ export function ThreadLineageWorkflowRow({
        {expanded ? (
          <ul className="m-0 list-none p-0 ps-6.5">
            {phases.map((phase) => {
@@ -17881,7 +17950,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
              const status = phaseStatusLabel(phase);
              return (
                <li key={phase.index}>
-@@ -266,7 +279,9 @@ export function ThreadLineageWorkflowRow({
+@@ -269,7 +285,9 @@ export function ThreadLineageWorkflowRow({
                          providerEntries={providerEntries}
                          driver={driver}
                          onOpen={onOpenThread}
@@ -17892,7 +17961,7 @@ index 2e5e2926c53e1a7e694ba2fe0c48e1b7ece97164..70d66c47b26f32d8255a660a9e01ad8e
                      ))}
                    </ul>
                  ) : null}
-@@ -283,7 +298,9 @@ export function ThreadLineageWorkflowRow({
+@@ -286,7 +304,9 @@ export function ThreadLineageWorkflowRow({
                providerEntries={providerEntries}
                driver={driver}
                onOpen={onOpenThread}
@@ -17940,6 +18009,7 @@ index 0000000000000000000000000000000000000000..32d59cd4bcdb42840cd80a15d06fa5b5
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
+index d2b44b478543f723cc853ae6d2d9a7be4b2cb7b4..da10f3d3574ac637dd2951eedec1ab6f140da2f2 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.browser.test.tsx
 @@ -8,10 +8,9 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18027,7 +18097,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.tes
    // Previous agents stays collapsed, so every visible row is in the active group.
    expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
  });
-@@ -438,3 +455,357 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
+@@ -438,3 +455,361 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
    const placeholderTooltip = await waitForTooltip("Placeholder child");
    expect(placeholderTooltip).not.toContain("Child task ended with status completed");
  });
@@ -18199,7 +18269,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.tes
 +            agents: [
 +              {
 +                index: 0,
-+                label: "Workflow member",
++                label: "🌿 Workflow member",
 +                childThreadId: member.id,
 +                phaseIndex: 0,
 +                state: savedStatus,
@@ -18226,6 +18296,10 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.tes
 +    );
 +    const toggle = screen.getByRole("button", { name: /Collapse Direct workflow/ });
 +    await expect.element(screen.getByText("Workflow member", { exact: true })).toBeVisible();
++    await expect
++      .element(screen.getByRole("button", { name: "Open 🌿 Workflow member chat" }))
++      .toBeVisible();
++    await expect.element(screen.getByText("🌿", { exact: true })).toBeVisible();
 +    expect(
 +      screen
 +        .getByText("Workflow member", { exact: true })
@@ -18386,6 +18460,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.browser.tes
 +  expect(summary?.textContent).toContain("🧑🏽‍🚀");
 +});
 diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
+index 02e7fca9542242458ae20899d5a9dc6a6cb3d1d6..1987752d2caf630a71eba7893342444abdecf6a1 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipsControl.tsx
 @@ -1,14 +1,17 @@
@@ -18455,7 +18530,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    useProjects,
    useQuietThreadProjection,
    useQuietThreadShellSelector,
-@@ -89,14 +105,18 @@ import {
+@@ -89,14 +105,16 @@ import {
    deriveProviderInstanceEntries,
    hasInstanceBadge,
  } from "../../providerInstances";
@@ -18466,18 +18541,16 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
  import { useEnvironmentQuery } from "../../state/query";
  import { AgentElapsed } from "./AgentElapsed";
 -import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
++import { AgentAvatar } from "./AgentAvatar";
 +import { splitAgentTitle } from "./agentTitle";
-+import {
-+  ThreadRelationshipIcon as ProviderStatusIcon,
-+  threadRelationshipStatusLabel,
-+} from "./ThreadRelationshipIcon";
++import { threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
  import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 -import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 +import { reconcileProjectedSubagent, toSubagentElapsedInput } from "./threadSubagentsPanel.logic";
  import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
  import { useStableCallback } from "../../hooks/useStableCallback";
  import { useOwnerWindow } from "../../lib/ownerWindow";
-@@ -117,11 +137,8 @@ import { Spinner } from "../ui/spinner";
+@@ -117,11 +135,8 @@ import { Spinner } from "../ui/spinner";
  import { cn } from "~/lib/utils";
  import { textDirection } from "~/textDirection";
  import {
@@ -18490,7 +18563,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
  } from "./threadDetailsPanelStyles";
  
-@@ -151,12 +168,11 @@ function ThreadLineageRowList(props: {
+@@ -151,12 +166,11 @@ function ThreadLineageRowList(props: {
    };
    return (
      <>
@@ -18504,7 +18577,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
        >
          {props.children}
        </ul>
-@@ -180,77 +196,151 @@ type RemoteSubagent = OrchestrationV2Subagent & {
+@@ -180,77 +194,129 @@ type RemoteSubagent = OrchestrationV2Subagent & {
    readonly remoteChild: OrchestrationV2RemoteTaskChild;
  };
  
@@ -18515,7 +18588,9 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +  useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "lineage"));
 +  return null;
 +}
-+
+ 
+-const lineageRowStatus = (row: LineageRow) =>
+-  "remote" in row ? row.remote.status : row.edge.status;
 +function PagedRelationships(props: {
 +  rows: ReadonlyArray<ThreadRelationshipWalkRow>;
 +  renderRow: (row: ThreadRelationshipWalkRow) => ReactNode;
@@ -18533,36 +18608,18 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +  );
 +}
  
--const lineageRowStatus = (row: LineageRow) =>
--  "remote" in row ? row.remote.status : row.edge.status;
+-const isFinishedAgentStatus = (status: string | null | undefined) =>
+-  ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
 +function workflowMembers(group: SubagentWorkflowGroup) {
 +  return [...group.phases.flatMap((phase) => phase.members), ...group.unphasedMembers];
 +}
-+
-+function ThreadRelationshipIcon({
-+  emoji,
-+  ...props
-+}: ComponentProps<typeof ProviderStatusIcon> & { emoji?: string | undefined }) {
-+  const icon = <ProviderStatusIcon {...props} />;
-+  if (!emoji) return icon;
-+  return (
-+    <span
-+      data-agent-avatar
-+      className={cn(
-+        "grid size-4 shrink-0 grid-cols-1 place-items-center *:col-start-1 *:row-start-1",
-+        "[&>span>:not(.absolute)]:translate-2 [&>span>:not(.absolute)]:scale-60",
-+        "[&>span>:not(.absolute)]:rounded-full [&>span>:not(.absolute)]:bg-card-opaque",
-+        "[&>span>:not(.absolute)]:ring-2 [&>span>:not(.absolute)]:ring-card-opaque",
-+      )}
-+    >
-+      <span className="text-base leading-none">{emoji}</span>
-+      {icon}
-+    </span>
-+  );
-+}
  
--const isFinishedAgentStatus = (status: string | null | undefined) =>
--  ["completed", "failed", "error", "cancelled", "interrupted", "idle"].includes(status ?? "");
+-function ThreadLineageGroup<Row extends LineageRow>(props: {
+-  readonly label: string | null;
+-  readonly rows: ReadonlyArray<Row>;
+-  readonly expanded: boolean;
+-  readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
+-  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 +function AgentIcons<Row extends { readonly key: string }>({
 +  rows,
 +  renderIcon,
@@ -18571,7 +18628,16 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +  rows: ReadonlyArray<Row>;
 +  highlight?: (row: Row) => boolean;
 +  renderIcon: (row: Row) => ReactNode;
-+}) {
+ }) {
+-  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
+-  const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
+-  const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
+-  const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
+-  const failedCount = props.rows.filter((row) => {
+-    const status = lineageRowStatus(row);
+-    return status === "failed" || status === "error";
+-  }).length;
+-  if (props.rows.length === 0) return null;
 +  const ref = useRef<HTMLSpanElement>(null);
 +  const [narrow, setNarrow] = useState(false);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the stack in sync with the available sidebar width.
@@ -18587,7 +18653,10 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +  const front = (highlight && rows.find(highlight)) ?? rows[0];
 +  const shown =
 +    stacked && front ? [...rows.filter((row) => row !== front).slice(0, 2), front] : rows;
-+  return (
+   return (
+-    <div>
+-      {props.label ? (
+-        <ThreadDetailsControl
 +    <span ref={ref} className={cn("flex min-w-0 flex-1 items-center", !highlight && "justify-end")}>
 +      <span className={cn("flex items-center pr-1", stacked ? "-space-x-2" : "gap-2")}>
 +        {shown.map((row, index) => (
@@ -18611,13 +18680,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +    </span>
 +  );
 +}
- 
--function ThreadLineageGroup<Row extends LineageRow>(props: {
--  readonly label: string | null;
--  readonly rows: ReadonlyArray<Row>;
--  readonly expanded: boolean;
--  readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
--  readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
++
 +function AgentHistory({
 +  rows,
 +  parent,
@@ -18630,22 +18693,10 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +  children: () => ReactNode;
 +  icons: ReactNode;
 +  failedCount: number;
- }) {
--  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
--  const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
--  const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
--  const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
--  const failedCount = props.rows.filter((row) => {
--    const status = lineageRowStatus(row);
--    return status === "failed" || status === "error";
--  }).length;
--  if (props.rows.length === 0) return null;
++}) {
 +  const gt = useGT();
 +  const [expanded, setExpanded] = useState(false);
-   return (
--    <div>
--      {props.label ? (
--        <ThreadDetailsControl
++  return (
 +    <>
 +      <li>
 +        <button
@@ -18717,13 +18768,25 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    );
  }
  
-@@ -365,4 +455,5 @@ function RemoteSubagentRow(props: {
+@@ -365,6 +431,7 @@ function RemoteSubagentRow(props: {
      title: childTitle ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
      isSubagent: true,
    });
 +  const agentTitle = splitAgentTitle(title);
    const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
-@@ -390,10 +481,11 @@ function RemoteSubagentRow(props: {
+   const trigger = useSideThreadTrigger();
+   return (
+@@ -381,20 +448,21 @@ function RemoteSubagentRow(props: {
+             />
+           }
+         >
+-          <ThreadRelationshipIcon
++          <AgentAvatar
+             // The task's own driver here is only a "remote" label.
+             driver={props.provider?.driver}
+             provider={props.provider}
+             anyInstanceBadge={props.anyInstanceBadge}
+             fallbackIcon={BotIcon}
              status={status}
 +            emoji={agentTitle.emoji}
            />
@@ -18736,7 +18799,17 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +              {agentTitle.label}
              </span>
            </span>
-@@ -619,9 +711,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+           <span
+@@ -507,7 +575,7 @@ function DelegatedFromRow(props: {
+             />
+           }
+         >
+-          <ThreadRelationshipIcon
++          <AgentAvatar
+             anyInstanceBadge={props.anyInstanceBadge}
+             fallbackIcon={CornerLeftUpIcon}
+             status={null}
+@@ -619,9 +687,9 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
    const mergeErrorToastId = useRef<string | null>(null);
    const detachErrorToastId = useRef<string | null>(null);
    const [stoppingId, setStoppingId] = useState<string | null>(null);
@@ -18748,7 +18821,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    // Derive graphs after hooks to preserve their compiler cache.
    const providers = providersByEnvironment.get(props.environmentId);
    const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
-@@ -637,7 +729,32 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -637,7 +705,32 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      ? deriveProviderSubagentStatus(parentProjection)?.status
      : undefined;
    const projected = projection?.subagents ?? [];
@@ -18782,7 +18855,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    const byId = new Map(runtimeSubagents.map((agent) => [agent.id, agent]));
    const subagentsByThreadId = new Map(
      [...selectLatestSubagentsByChildThread(projected).entries()].map(
-@@ -685,17 +802,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -685,17 +778,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      mergeTargetThreadId,
    })
      // The graph rebuilds missing parents from lineage, so filter the rows it returns.
@@ -18801,7 +18874,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
    const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
    const unlistedThreadIds = relationshipRows
      .filter(
-@@ -726,103 +833,92 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -726,103 +809,92 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
    );
    const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
  
@@ -18981,7 +19054,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
        (canDetach && sideChats.length > 0));
    const sideChatsVisible = props.showSideChats && sideChats.length > 0;
    const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
-@@ -941,13 +1037,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -941,13 +1013,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
          ? null
          : (graph.nodes.get(mergeTargetThreadId)?.thread?.title ?? null);
  
@@ -19000,7 +19073,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
      const isSubagent = edge.kind === "subagent";
      const isMergeTarget = threadId === mergeTargetThreadId;
      const isParent = isParentThreadRelationship(edge, props.threadId);
-@@ -971,7 +1066,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -971,7 +1042,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
        : (reconcileProjectedSubagent(projectedAgent, childThread) ?? undefined);
      const failed = rowStatus === "failed" || rowStatus === "error";
      // A parked agent is idle but alive; it reads as waiting instead of its finished time.
@@ -19010,7 +19083,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
      const canStop =
        agent &&
        (agent.origin === "app_owned" ||
-@@ -1006,7 +1102,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1006,7 +1078,12 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
        : "";
      const project = projects.find((project) => project.id === childThread?.projectId);
      const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
@@ -19024,7 +19097,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
      const openProps =
        isSideChat || (isSubagent && !isParent)
          ? trigger((intent) => openSideThreadRow(threadId, intent))
-@@ -1034,6 +1135,8 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1034,34 +1111,37 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      ) : (
        <LineageTooltipContent title={threadTitle} hint={hint} />
      );
@@ -19032,8 +19105,12 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +    const agentTitle = overviewRow ? splitAgentTitle(threadTitle) : null;
      const relationshipContent = (
        <>
-         <ThreadRelationshipIcon
-@@ -1044,24 +1147,25 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+-        <ThreadRelationshipIcon
++        <AgentAvatar
+           driver={isSubagent && !isParent ? providerDriver : undefined}
+           provider={provider}
+           providerEntries={providerEntries}
+           fallbackIcon={RelationshipIcon}
            status={rowStatus}
 +          emoji={agentTitle?.emoji}
          />
@@ -19064,7 +19141,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
            </span>
          ) : !isMergeTarget ? (
            <span
-@@ -1094,26 +1198,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1094,26 +1174,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
          <RelationshipPopup side="left">{relationshipTooltip}</RelationshipPopup>
        </Tooltip>
      );
@@ -19092,7 +19169,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
      return (
        <li key={threadId} className="group relative flex h-8 items-center rounded-lg">
          {isMergeTarget ? (
-@@ -1206,36 +1291,259 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1206,36 +1267,259 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
      );
    };
  
@@ -19176,7 +19253,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
 +    const icon = (
 +      <Tooltip>
 +        <TooltipTrigger render={<span className="flex" />}>
-+          <ThreadRelationshipIcon
++          <AgentAvatar
 +            emoji={emoji}
 +            provider={provider}
 +            driver={provider?.driver ?? row.subagent?.driver}
@@ -19371,7 +19448,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
                    <SharedTooltipTrigger
                      render={
                        <ThreadDetailsControl
-@@ -1291,36 +1599,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1291,36 +1575,20 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
                />
              </ThreadLineageRowList>
            )}
@@ -19422,7 +19499,7 @@ diff --git a/apps/web/src/components/chat/ThreadRelationshipsControl.tsx b/apps/
          </ThreadDetailsSection>
        ) : null}
        {sideChatsVisible ? (
-@@ -1331,14 +1623,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
+@@ -1331,14 +1599,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
            }
            data-thread-side-chats-panel
          >
