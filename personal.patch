@@ -17831,16 +17831,17 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
  function createStableRowsProjector() {
 diff --git a/apps/web/src/components/feedback/Feedback.browser.test.tsx b/apps/web/src/components/feedback/Feedback.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b242df5c0f7dd48d8987a22992b4d7004a03f740
+index 0000000000000000000000000000000000000000..a7f5219de80830510cf5cca14874e2adae99151b
 --- /dev/null
 +++ b/apps/web/src/components/feedback/Feedback.browser.test.tsx
-@@ -0,0 +1,367 @@
+@@ -0,0 +1,376 @@
 +import "~/index.css";
 +import { createRef } from "react";
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
 +import { render, stubGlobal } from "../../../test/render";
 +import { openCommandPalette } from "../../commandPaletteBus";
++import { isMacPlatform } from "../../lib/utils";
 +import { registerCommands } from "../../shortcuts/dispatcher";
 +import { CommandPalette } from "../CommandPalette";
 +import { ComposerPromptEditorTiptap } from "../ComposerPromptEditorTiptap";
@@ -17858,6 +17859,7 @@ index 0000000000000000000000000000000000000000..b242df5c0f7dd48d8987a22992b4d700
 +const picker = () => page.getByText(/Click an element or drag/);
 +/** A theme can make the popover colour see-through, so the surface has to blur what is behind it. */
 +const blurs = (element: Element) => getComputedStyle(element).backdropFilter.includes("blur");
++const mac = isMacPlatform(navigator.platform);
 +const button = (name: string) => page.getByRole("button", { name, exact: true });
 +
 +async function start() {
@@ -17901,9 +17903,16 @@ index 0000000000000000000000000000000000000000..b242df5c0f7dd48d8987a22992b4d700
 +  await userEvent.keyboard("{Escape}");
 +  await expect.element(picker()).not.toBeInTheDocument();
 +  await expect.element(editor).toHaveTextContent("Draft");
++  await userEvent.keyboard("{Meta>}{Shift>}U{/Shift}{/Meta}");
++  if (mac) {
++    await expect.element(picker()).toBeVisible();
++    await userEvent.keyboard("{Escape}");
++  }
++  await expect.element(picker()).not.toBeInTheDocument();
++  await expect.element(editor).toHaveTextContent("Draft");
 +  openCommandPalette({ query: "Visual feedback" });
 +  const action = page.getByRole("option", { name: /Visual feedback/ });
-+  await expect.element(action).toMatchTextContent(/CtrlShiftY/);
++  await expect.element(action).toMatchTextContent(mac ? /⇧⌘U/ : /CtrlShiftY/);
 +  await action.click();
 +  await expect.element(picker()).toBeVisible();
 +  await userEvent.keyboard("{Escape}");
@@ -18541,18 +18550,29 @@ index 0000000000000000000000000000000000000000..32e52321616fafce4b54eb0f8b1fd455
 +}
 diff --git a/apps/web/src/components/feedback/FeedbackHost.tsx b/apps/web/src/components/feedback/FeedbackHost.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..57e70a12144b47994923c97b6e50df2b9d9c801d
+index 0000000000000000000000000000000000000000..4dd9b51b430d445051f82c008165508d2590fbcf
 --- /dev/null
 +++ b/apps/web/src/components/feedback/FeedbackHost.tsx
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,67 @@
 +import { ScanLineIcon } from "lucide-react";
 +import { lazy, Suspense, useEffect, useState } from "react";
++import { isMacPlatform } from "../../lib/utils";
 +import { registerCommands } from "../../shortcuts/dispatcher";
 +import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "../CommandPalette.logic";
 +import { CommandShortcut } from "../ui/command";
 +
 +const Feedback = lazy(() => import("./Feedback"));
 +const openEvent = "frontend:visual-feedback";
++
++const startsFeedback = (event: KeyboardEvent) => {
++  if (!event.shiftKey || event.altKey || event.isComposing) return false;
++  const key = event.key.toLowerCase();
++  const mac = isMacPlatform(navigator.platform);
++  return (
++    (key === "y" && event.ctrlKey && !event.metaKey) ||
++    (key === "u" && mac && event.metaKey && !event.ctrlKey)
++  );
++};
 +
 +export function feedbackAction(title: string): CommandPaletteActionItem {
 +  return {
@@ -18561,7 +18581,11 @@ index 0000000000000000000000000000000000000000..57e70a12144b47994923c97b6e50df2b
 +    searchTerms: ["visual feedback", "screenshot", "annotate"],
 +    title,
 +    icon: <ScanLineIcon className={ITEM_ICON_CLASS} />,
-+    titleTrailingContent: <CommandShortcut>Ctrl+Shift+Y</CommandShortcut>,
++    titleTrailingContent: (
++      <CommandShortcut>
++        {isMacPlatform(navigator.platform) ? "⇧⌘U" : "Ctrl+Shift+Y"}
++      </CommandShortcut>
++    ),
 +    run: async () => {
 +      window.dispatchEvent(new Event(openEvent));
 +    },
@@ -18578,13 +18602,7 @@ index 0000000000000000000000000000000000000000..57e70a12144b47994923c97b6e50df2b
 +      {},
 +      {
 +        capture: true,
-+        when: (event) =>
-+          event.ctrlKey &&
-+          event.shiftKey &&
-+          !event.altKey &&
-+          !event.metaKey &&
-+          event.key.toLowerCase() === "y" &&
-+          !event.isComposing,
++        when: startsFeedback,
 +        onKeyDown(event) {
 +          event.preventDefault();
 +          event.stopImmediatePropagation();
