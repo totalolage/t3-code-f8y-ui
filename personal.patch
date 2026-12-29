@@ -28427,10 +28427,10 @@ index 0000000000000000000000000000000000000000..4c0b9639b5d396498c8e02169dfe3be8
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..03469f0f13501ca802ba2990ff3f86a78019e01b
+index 0000000000000000000000000000000000000000..f6011c38380382903ebe80a649b4651dec052490
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowDecision.browser.test.tsx
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,172 @@
 +import * as Schema from "effect/Schema";
 +import fixtures from "../../../../../docs/internals/workflow-questions/fixtures.json";
 +import { RegistryContext } from "@effect/atom-react";
@@ -28524,7 +28524,14 @@ index 0000000000000000000000000000000000000000..03469f0f13501ca802ba2990ff3f86a7
 +  const items = fixtures.map(({ ownerEnvironmentId, question }) => {
 +    const id = EnvironmentId.make(ownerEnvironmentId);
 +    const ask = decodeQuestion(question);
-+    return questionItem(id, id, ask, undefined, undefined, questionThread(id, ask), false);
++    const thread = questionThread(
++      id,
++      ask,
++      undefined,
++      () => undefined,
++      () => true,
++    );
++    return questionItem(id, id, ask, undefined, undefined, thread, false);
 +  });
 +  using _permission = vi
 +    .spyOn(serverEnvironment.answerWorkflowQuestion, "permissionAtom")
@@ -30492,10 +30499,10 @@ index 0000000000000000000000000000000000000000..427591fa0338c0f80997e3bd73fb6ee9
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx b/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..a6927ad70d30484f3b14920af56f91b73bb95f40
+index 0000000000000000000000000000000000000000..56ab8e044669b878a05d611fa73078bef5a33886
 --- /dev/null
 +++ b/apps/web/src/components/workflows/WorkflowQuestions.browser.test.tsx
-@@ -0,0 +1,580 @@
+@@ -0,0 +1,586 @@
 +import {
 +  createMemoryHistory,
 +  createRootRoute,
@@ -30552,7 +30559,13 @@ index 0000000000000000000000000000000000000000..a6927ad70d30484f3b14920af56f91b7
 +    question,
 +    undefined,
 +    undefined,
-+    questionThread(owner, question),
++    questionThread(
++      owner,
++      question,
++      undefined,
++      () => undefined,
++      () => true,
++    ),
 +    false,
 +  );
 +const attention = (items: ReturnType<typeof item>[]) => ({
@@ -39688,7 +39701,7 @@ index 8a9fdbb92ed99473a02b950b8323b7b1ac604b26..24739379df5f09832b552eacf18d7a03
        return result;
      }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index 884f037ebaa45d9cd9f21a2181abf754fed12cab..2eb5db9b7f683d745395ca1f84f80d6223e2a5cd 100644
+index 884f037ebaa45d9cd9f21a2181abf754fed12cab..1bb1416bb12eb6e7d0acd7dbc96058954609f037 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
 @@ -7,6 +7,24 @@
@@ -39737,7 +39750,7 @@ index 884f037ebaa45d9cd9f21a2181abf754fed12cab..2eb5db9b7f683d745395ca1f84f80d62
 +  "077b9540bcab67b9": ["Workflow · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Nicht mehr offen",
 +  "5d1d588012e70b8d": "Workflow",
-+  "e5d6a50509b5e6ae": [["reason"], " und ", ["more", "plural", {"one": [["more"], " weiterer Workflow"], "other": [["more"], " weitere Workflows"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " und ", ["more", "plural", { "one": [["more"], " weiterer Workflow"], "other": [["more"], " weitere Workflows"] }]],
 +  "e22dc77bbbe77c52": "Workflow-Ausführung öffnen",
    "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
    "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
@@ -40154,7 +40167,7 @@ index 884f037ebaa45d9cd9f21a2181abf754fed12cab..2eb5db9b7f683d745395ca1f84f80d62
    "5343a6d5a58c9fee": "Aktive Subagenten und verknüpfte Pull Requests zuerst öffnen. Andernfalls „Änderungen“ bei Bearbeitungen an mindestens 3 Dateien oder 50 Zeilen öffnen.",
    "03f05e395eb0ecad": "proaktiv automatisch öffnen subagenten agenten diff pull request pr rechter bereich agent abschluss",
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index b4aba5daf3b83696d7024726d89d6f7ec459eb71..bbcd0ffc5cc3907af3087329e358241fae98cf40 100644
+index b4aba5daf3b83696d7024726d89d6f7ec459eb71..f620dd41d61846e6d2c5ab9852b5234f2b60b9ee 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
 @@ -7,6 +7,24 @@
@@ -40203,7 +40216,7 @@ index b4aba5daf3b83696d7024726d89d6f7ec459eb71..bbcd0ffc5cc3907af3087329e358241f
 +  "077b9540bcab67b9": ["Workflow · ", ["title"]],
 +  "aa05b68fa04ae7f7": "No longer pending",
 +  "5d1d588012e70b8d": "Workflow",
-+  "e5d6a50509b5e6ae": [["reason"], ", and ", ["more", "plural", {"one": [["more"], " more workflow"], "other": [["more"], " more workflows"]}]],
++  "e5d6a50509b5e6ae": [["reason"], ", and ", ["more", "plural", { "one": [["more"], " more workflow"], "other": [["more"], " more workflows"] }]],
 +  "e22dc77bbbe77c52": "Open workflow run",
    "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
    "a78c8455ab1af621": "Failed to submit approval decision.",
@@ -40620,7 +40633,7 @@ index b4aba5daf3b83696d7024726d89d6f7ec459eb71..bbcd0ffc5cc3907af3087329e358241f
    "5343a6d5a58c9fee": "Open active subagents and linked pull requests first. Otherwise, open Changes for edits to at least 3 files or 50 lines.",
    "03f05e395eb0ecad": "proactive automatically open subagents agents diff pull request pr right panel agent completion",
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 5fa9c950987762bc4366d99c04528e23fda37704..442ca14ae7477cf685397d7ea7c54605cde42791 100644
+index 5fa9c950987762bc4366d99c04528e23fda37704..8420999caab62e16c37331a5dd89232897d6dd2a 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
 @@ -7,6 +7,24 @@
@@ -40669,7 +40682,7 @@ index 5fa9c950987762bc4366d99c04528e23fda37704..442ca14ae7477cf685397d7ea7c54605
 +  "077b9540bcab67b9": ["Flujo de trabajo · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Ya no está pendiente",
 +  "5d1d588012e70b8d": "Flujo de trabajo",
-+  "e5d6a50509b5e6ae": [["reason"], " y ", ["more", "plural", {"one": [["more"], " flujo de trabajo más"], "many": [["more"], " flujos de trabajo más"], "other": [["more"], " flujos de trabajo más"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " y ", ["more", "plural", { "one": [["more"], " flujo de trabajo más"], "many": [["more"], " flujos de trabajo más"], "other": [["more"], " flujos de trabajo más"] }]],
 +  "e22dc77bbbe77c52": "Abrir ejecución del flujo de trabajo",
    "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
    "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
@@ -41086,7 +41099,7 @@ index 5fa9c950987762bc4366d99c04528e23fda37704..442ca14ae7477cf685397d7ea7c54605
    "5343a6d5a58c9fee": "Abre primero los subagentes activos y las pull requests vinculadas. Si no hay, abre Cambios cuando se editan al menos 3 archivos o 50 líneas.",
    "03f05e395eb0ecad": "proactivo abrir automáticamente subagentes agentes diff pull request pr panel derecho agente finalización",
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 1bcffa9ebe67a11d5a61edeeab344d2622994d33..7ed1eaca1578f28f219538240da630b9c32be342 100644
+index 1bcffa9ebe67a11d5a61edeeab344d2622994d33..7f6c28e7cbcdb4d6fa58e3d6506451fabcf4c706 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
 @@ -7,6 +7,24 @@
@@ -41135,7 +41148,7 @@ index 1bcffa9ebe67a11d5a61edeeab344d2622994d33..7ed1eaca1578f28f219538240da630b9
 +  "077b9540bcab67b9": ["Workflow · ", ["title"]],
 +  "aa05b68fa04ae7f7": "N’est plus en attente",
 +  "5d1d588012e70b8d": "Workflow",
-+  "e5d6a50509b5e6ae": [["reason"], " et ", ["more", "plural", {"one": [["more"], " autre workflow"], "many": [["more"], " autres workflows"], "other": [["more"], " autres workflows"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " et ", ["more", "plural", { "one": [["more"], " autre workflow"], "many": [["more"], " autres workflows"], "other": [["more"], " autres workflows"] }]],
 +  "e22dc77bbbe77c52": "Ouvrir l’exécution du workflow",
    "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
    "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
@@ -41552,7 +41565,7 @@ index 1bcffa9ebe67a11d5a61edeeab344d2622994d33..7ed1eaca1578f28f219538240da630b9
    "5343a6d5a58c9fee": "Ouvre d’abord les sous-agents actifs et les pull requests associées. Sinon, ouvre Modifications pour des changements touchant au moins 3 fichiers ou 50 lignes.",
    "03f05e395eb0ecad": "proactif ouvrir automatiquement sous-agents agents diff pull request pr panneau de droite agent fin",
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index b005079506e4daa3360340034e69b5070ca4b374..467a8a6e965dd0f7147a9867373ed01c1882d755 100644
+index b005079506e4daa3360340034e69b5070ca4b374..7509a4634c6a3c80e3a2fff0c87cb2f225af60a5 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
 @@ -7,6 +7,24 @@
@@ -41601,7 +41614,7 @@ index b005079506e4daa3360340034e69b5070ca4b374..467a8a6e965dd0f7147a9867373ed01c
 +  "077b9540bcab67b9": ["ワークフロー · ", ["title"]],
 +  "aa05b68fa04ae7f7": "回答待ちではありません",
 +  "5d1d588012e70b8d": "ワークフロー",
-+  "e5d6a50509b5e6ae": [["reason"], "、ほかに", ["more", "plural", {"other": [["more"], " 件のワークフロー"]}]],
++  "e5d6a50509b5e6ae": [["reason"], "、ほかに", ["more", "plural", { "other": [["more"], " 件のワークフロー"] }]],
 +  "e22dc77bbbe77c52": "ワークフローの実行を開く",
    "a1aa5adb2216d8b8": [["title"], " からの承認"],
    "a78c8455ab1af621": "承認の判断を送信できませんでした。",
@@ -42018,7 +42031,7 @@ index b005079506e4daa3360340034e69b5070ca4b374..467a8a6e965dd0f7147a9867373ed01c
    "5343a6d5a58c9fee": "実行中のサブエージェントとリンクされたプルリクエストがあれば最初に開きます。ない場合は、3 ファイル以上または 50 行以上の編集で変更パネルを開きます。",
    "03f05e395eb0ecad": "自動 開く サブエージェント エージェント 差分 プルリクエスト PR 右パネル 完了 proactive",
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 1e585fdf9405f2369e1e4ce307f6dedfa4afab17..aa6b4166c505e8ce2eb259911f05366b828bf485 100644
+index 1e585fdf9405f2369e1e4ce307f6dedfa4afab17..4a033f1b00303a83511144ae35d2dafea9f8f1b9 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
 @@ -7,6 +7,24 @@
@@ -42067,7 +42080,7 @@ index 1e585fdf9405f2369e1e4ce307f6dedfa4afab17..aa6b4166c505e8ce2eb259911f05366b
 +  "077b9540bcab67b9": ["워크플로 · ", ["title"]],
 +  "aa05b68fa04ae7f7": "더 이상 대기 중이 아닙니다",
 +  "5d1d588012e70b8d": "워크플로",
-+  "e5d6a50509b5e6ae": [["reason"], " 외 ", ["more", "plural", {"other": ["워크플로 ", ["more"], "개"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " 외 ", ["more", "plural", { "other": ["워크플로 ", ["more"], "개"] }]],
 +  "e22dc77bbbe77c52": "워크플로 실행 열기",
    "a1aa5adb2216d8b8": [["title"], "의 승인 요청"],
    "a78c8455ab1af621": "승인 결정을 제출하지 못했습니다.",
@@ -42484,7 +42497,7 @@ index 1e585fdf9405f2369e1e4ce307f6dedfa4afab17..aa6b4166c505e8ce2eb259911f05366b
    "5343a6d5a58c9fee": "활성 서브에이전트와 연결된 풀 리퀘스트를 먼저 엽니다. 없으면 3개 이상의 파일 또는 50줄 이상이 편집되었을 때 변경 사항을 엽니다.",
    "03f05e395eb0ecad": "자동 열기 서브에이전트 에이전트 변경 사항 풀 리퀘스트 PR 오른쪽 패널 완료",
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index a7c8477e9b2dea9a8a5c088d05221901ed80769b..08943b5483fe9556c0a70862456416cfa78c5cc9 100644
+index a7c8477e9b2dea9a8a5c088d05221901ed80769b..6f3151daf0a0c7be71b7dc5913de95b203e3ca67 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
 @@ -7,6 +7,24 @@
@@ -42533,7 +42546,7 @@ index a7c8477e9b2dea9a8a5c088d05221901ed80769b..08943b5483fe9556c0a70862456416cf
 +  "077b9540bcab67b9": ["Przepływ pracy · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Już nie oczekuje na odpowiedź",
 +  "5d1d588012e70b8d": "Przepływ pracy",
-+  "e5d6a50509b5e6ae": [["reason"], " i jeszcze ", ["more", "plural", {"one": [["more"], " przepływ pracy"], "few": [["more"], " przepływy pracy"], "many": [["more"], " przepływów pracy"], "other": [["more"], " przepływu pracy"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " i jeszcze ", ["more", "plural", { "one": [["more"], " przepływ pracy"], "few": [["more"], " przepływy pracy"], "many": [["more"], " przepływów pracy"], "other": [["more"], " przepływu pracy"] }]],
 +  "e22dc77bbbe77c52": "Otwórz uruchomienie przepływu pracy",
    "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
    "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
@@ -42950,7 +42963,7 @@ index a7c8477e9b2dea9a8a5c088d05221901ed80769b..08943b5483fe9556c0a70862456416cf
    "5343a6d5a58c9fee": "Najpierw otwieraj aktywnych subagentów i powiązane pull requesty. Poza tym otwieraj Zmiany dla edycji w co najmniej 3 plikach lub 50 wierszach.",
    "03f05e395eb0ecad": "proaktywnie automatycznie otwórz subagenci agenci diff pull request pr prawy panel agent zakończenie",
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 011849b35b0a7716b43466a5f4e7d291f74268bc..c3313bfaf763f743c570e1bcffcc94f51cc2c68a 100644
+index 011849b35b0a7716b43466a5f4e7d291f74268bc..2539cf5a22e37accecd7ea8b169f3787b7b6127d 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
 @@ -7,6 +7,24 @@
@@ -42999,7 +43012,7 @@ index 011849b35b0a7716b43466a5f4e7d291f74268bc..c3313bfaf763f743c570e1bcffcc94f5
 +  "077b9540bcab67b9": ["Workflow · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Não está mais pendente",
 +  "5d1d588012e70b8d": "Workflow",
-+  "e5d6a50509b5e6ae": [["reason"], " e mais ", ["more", "plural", {"one": [["more"], " workflow"], "many": [["more"], " workflows"], "other": [["more"], " workflows"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " e mais ", ["more", "plural", { "one": [["more"], " workflow"], "many": [["more"], " workflows"], "other": [["more"], " workflows"] }]],
 +  "e22dc77bbbe77c52": "Abrir execução do workflow",
    "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
    "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
@@ -43416,7 +43429,7 @@ index 011849b35b0a7716b43466a5f4e7d291f74268bc..c3313bfaf763f743c570e1bcffcc94f5
    "5343a6d5a58c9fee": "Abre primeiro os subagentes ativos e os pull requests vinculados. Caso contrário, abre Alterações para edições em pelo menos 3 arquivos ou 50 linhas.",
    "03f05e395eb0ecad": "proativo abrir automaticamente subagentes agentes diff pull request pr painel direito agente conclusão",
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index 77942b85471512893a901510b186c409ff2e1ee4..e849ca87d4919915364d2776e3d5f35859d976cd 100644
+index 77942b85471512893a901510b186c409ff2e1ee4..307c2713ff2d01743ecb42a7a7a4b3db4f40a8ac 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
 @@ -7,6 +7,24 @@
@@ -43465,7 +43478,7 @@ index 77942b85471512893a901510b186c409ff2e1ee4..e849ca87d4919915364d2776e3d5f358
 +  "077b9540bcab67b9": ["Воркфлоу · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Ответ больше не требуется",
 +  "5d1d588012e70b8d": "Воркфлоу",
-+  "e5d6a50509b5e6ae": [["reason"], " и ещё ", ["more", "plural", {"one": [["more"], " рабочий процесс"], "few": [["more"], " рабочих процесса"], "many": [["more"], " рабочих процессов"], "other": [["more"], " рабочего процесса"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " и ещё ", ["more", "plural", { "one": [["more"], " рабочий процесс"], "few": [["more"], " рабочих процесса"], "many": [["more"], " рабочих процессов"], "other": [["more"], " рабочего процесса"] }]],
 +  "e22dc77bbbe77c52": "Открыть запуск воркфлоу",
    "a1aa5adb2216d8b8": ["Подтверждение от ", ["title"]],
    "a78c8455ab1af621": "Не удалось отправить решение по подтверждению.",
@@ -43883,7 +43896,7 @@ index 77942b85471512893a901510b186c409ff2e1ee4..e849ca87d4919915364d2776e3d5f358
    "5343a6d5a58c9fee": "Сначала открывать активных субагентов и привязанные пул-реквесты. Иначе открывать «Изменения» при правках не менее 3 файлов или 50 строк.",
    "03f05e395eb0ecad": "заблаговременно автоматически открывать субагенты агенты дифф пул-реквест pr правая панель агент завершение",
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index 82a16c769a745aa29208f162f5ed7bed4a7c3875..95358f669eada9999baa05f05be534a15574a296 100644
+index 82a16c769a745aa29208f162f5ed7bed4a7c3875..00c29668c44c046e55c9d0552cfa51bad244c4c4 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
 @@ -7,6 +7,24 @@
@@ -43932,7 +43945,7 @@ index 82a16c769a745aa29208f162f5ed7bed4a7c3875..95358f669eada9999baa05f05be534a1
 +  "077b9540bcab67b9": ["Arbetsflöde · ", ["title"]],
 +  "aa05b68fa04ae7f7": "Inte längre aktuell",
 +  "5d1d588012e70b8d": "Arbetsflöde",
-+  "e5d6a50509b5e6ae": [["reason"], " och ", ["more", "plural", {"one": [["more"], " arbetsflöde till"], "other": [["more"], " arbetsflöden till"]}]],
++  "e5d6a50509b5e6ae": [["reason"], " och ", ["more", "plural", { "one": [["more"], " arbetsflöde till"], "other": [["more"], " arbetsflöden till"] }]],
 +  "e22dc77bbbe77c52": "Öppna arbetsflödets körning",
    "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
    "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
@@ -44349,7 +44362,7 @@ index 82a16c769a745aa29208f162f5ed7bed4a7c3875..95358f669eada9999baa05f05be534a1
    "5343a6d5a58c9fee": "Öppna aktiva subagenter och länkade pull requests först. Annars öppnas Ändringar för redigeringar av minst 3 filer eller 50 rader.",
    "03f05e395eb0ecad": "proaktiv öppna automatiskt subagenter agenter diff pull request pr högerpanel agent slutförd",
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index fd45f97daa72d7fecdac54a0c071d2c1acb0501f..c9470ec519eba445d3c3694c0065c3ed14b41f0d 100644
+index fd45f97daa72d7fecdac54a0c071d2c1acb0501f..89e39ac237708c23b29050f2f312e1c9c2ff49d2 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
 @@ -7,6 +7,24 @@
@@ -44398,7 +44411,7 @@ index fd45f97daa72d7fecdac54a0c071d2c1acb0501f..c9470ec519eba445d3c3694c0065c3ed
 +  "077b9540bcab67b9": ["工作流 · ", ["title"]],
 +  "aa05b68fa04ae7f7": "已无需处理",
 +  "5d1d588012e70b8d": "工作流",
-+  "e5d6a50509b5e6ae": [["reason"], "，另有 ", ["more", "plural", {"other": [["more"], " 个工作流"]}]],
++  "e5d6a50509b5e6ae": [["reason"], "，另有 ", ["more", "plural", { "other": [["more"], " 个工作流"] }]],
 +  "e22dc77bbbe77c52": "打开工作流运行记录",
    "a1aa5adb2216d8b8": ["来自 ", ["title"], " 的审批"],
    "a78c8455ab1af621": "无法提交审批决定。",
