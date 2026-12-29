@@ -23,6 +23,7 @@ Pass these to `./t3-frontend test --browser`, plus the tests of whatever you cha
 
 ```
 src/components/Sidebar.browser.test.tsx
+src/components/Sidebar.shortcuts.browser.test.tsx
 src/components/workflows
 src/components/sidebar
 src/components/desktop
