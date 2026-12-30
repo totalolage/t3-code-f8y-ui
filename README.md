@@ -2,11 +2,11 @@
 
 My personal T3 Code frontend, derived from [T3 Code Living Front-end](https://github.com/totalolage/t3-code-living-frontend). It includes the nested Agents tree, compact sidebar, workflow questions and reports in the inbox, All environments view and glass styling. Native transparency requires a compatible desktop host. This repository does not install a modified desktop, theme or local preview service.
 
-This implementation pins Living Front-end in `frontend.lock` and applies `compat.patch` followed by `personal.patch`. The first patch brings overlapping T3 changes into the stable base and adds the shared workflow decision component. Keep that component in the first patch so the commit still contributes changes when replayed on a newer release that already has the upstream edits. The second patch integrates the F8Y customizations. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
+This implementation pins Living Front-end in `frontend.lock` and applies `compat.patch` followed by `personal.patch`. The first patch holds the shared workflow decision component. The second patch integrates the F8Y customizations. To add private work features, [initialize a child](LAYERS.md) with `--extends totalolage/t3-code-f8y-ui`.
 
 To change this layer, read [the contribution rules](AGENTS.md) and then "Release a change" in [LAYERS.md](LAYERS.md). `capture` writes the last patch, `personal.patch`.
 
-This is an experimental, independent integration. The initial source is [v0.1.16](https://github.com/pingdotgg/t3code/tree/64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
+This is an experimental, independent integration. The pinned root supplies the [editing base](LAYERS.md#move-the-editing-base). This repository contains a web patch and build tooling. Source mode downloads the checkout locally. It never pushes to T3, installs a desktop update itself or edits the desktop database.
 
 ## Thread details
 
@@ -112,8 +112,8 @@ For an existing source installation, replace the first two Python commands with 
 
 ## Source build prerequisites
 
-- Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and Node.js with npm. Select Node 26.14.0 for the initial v0.1.16 checkout. For later releases check the target’s Node and package manager pins.
-- Start with a disposable stock v0.1.16 desktop profile and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.
+- Linux with glibc, a filesystem supporting `renameat2(RENAME_EXCHANGE)`, Git with `range-diff`, Python 3.11 or newer and Node.js with npm. Use the Node and package manager versions pinned in the source checkout.
+- Start with a disposable stock desktop profile at the editing base version and its matching `t3` CLI. The desktop must be running, with a primary loopback server and a populated `userdata/server-runtime.json`. Enable **Settings → Labs → Workflows** there. Webhooks must be allowed.
 - Use a private, persistent location with room for the monorepo, dependencies and retained builds. Setup saves absolute tool paths and PATH. Keep the project clone in place. Git and dependency installation run code as your user. Trust the checkout, your patches, the release source, tools and workflow directory.
 
 ## Install
@@ -147,7 +147,7 @@ python3 starter.py "$FORK" workflow "$PROFILE/workflows"
 python3 starter.py "$FORK" publish
 ```
 
-With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. The saved bootstrap `vp` runs only `vp i`. The helper then uses the worktree’s `node_modules/.bin/vp` for `run check` at the repository root and `APP_VERSION=<version> vp build` in `apps/web`. It also puts that local bin directory first on PATH for nested commands. The v0.1.16 workspace pins Vite+ 1.9.0. Running a global 1.10.0 build directly can fail with a mismatched `vite-plus-core`.
+With a workflow-directory override, pass that directory to `workflow`. If initialization failed during the fetch, retry with `python3 starter.py "$FORK" setup`. The initial publish uses the running server's exact version. The saved bootstrap `vp` runs only `vp i`. The helper then uses the worktree’s `node_modules/.bin/vp` for `run check` at the repository root and `APP_VERSION=<version> vp build` in `apps/web`. It also puts that local bin directory first on PATH for nested commands. A global build can fail with a mismatched `vite-plus-core`.
 
 If a previous build stopped at that version mismatch, update the project clone with `git pull --ff-only` and rerun `python3 starter.py "$FORK" publish` or resume the failed build step in Workflows. The helper uses the CLI already installed in that worktree. Keep the saved bootstrap tools available for future installs.
 
@@ -165,7 +165,7 @@ No backend URL overrides are passed. Future targets must have a corresponding of
    ```
 
 3. Only when setting the hook by hand, press **Ctrl+Alt+U** in the custom frontend, paste the path and choose **Save locally**. Clear the clipboard. Any trusted renderer sharing this origin can read local storage and the saved file. Use a separate profile if necessary. Only the primary loopback server with the configured environment ID receives the path. Requests omit credentials and reject redirects.
-4. Check **Open workflows** for a completed `frontend-v1` health run after connection. Reopen a thread and reload. Confirm the hash route, lazy views, preferences and local connection survive. In renderer tools, `document.documentElement.dataset.frontend` should show `frontend-version:0.1.16` on that release. A matching launch can open without calling the workflow.
+4. Check **Open workflows** for a completed `frontend-v1` health run after connection. Reopen a thread and reload. Confirm the hash route, lazy views, preferences and local connection survive. In renderer tools, `document.documentElement.dataset.frontend` should show `frontend-version:0.1.18` on that release. A matching launch can open without calling the workflow.
 
 If an update fails, its dialog shows the reason. **Fix with agent** adds a prompt with that reason to the last thread you had open, or to a new thread, like a snapshot. You review and send it. **Copy fix prompt** only copies it. A failure during restart offers the copy button alone.
 
@@ -218,4 +218,4 @@ Publish while the current desktop is running so the **outgoing** bootstrap inclu
 
 The offline tests use temporary Git releases, a tiny build fixture, actual directory exchange and a simulated renderer bridge. They cover interrupted steps, changed targets, conflict preservation, bad output, rollback, duplicate activation, cancellation and receipt validation. They do not exercise a real desktop installation. For a release test use disposable data, confirm stock restore works, try a failed restart, then exercise consecutive signed releases. Check that preparation never changes the open build and no old main module loads into a mismatched host. Desktop bridge or workflow API changes can require a new integration patch.
 
-The [upstream MIT license](LICENSE) applies to the adapted source. T3 branding remains subject to [upstream trademark terms](https://github.com/pingdotgg/t3code/blob/v0.1.16/TRADEMARK.md).
+The [upstream MIT license](LICENSE) applies to the adapted source. T3 branding remains subject to [upstream trademark terms](https://github.com/pingdotgg/t3code/blob/v0.1.18/TRADEMARK.md).

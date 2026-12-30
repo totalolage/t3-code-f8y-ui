@@ -12,7 +12,7 @@ This layer must build, test and read correctly on its own. Never name a layer th
 
 ## The two patches
 
-- `compat.patch` brings overlapping T3 changes into the editable base and holds the shared workflow decision component. Change it only for that.
+- `compat.patch` holds the shared workflow decision component. Change it only for that.
 - `personal.patch` holds the features. New work goes here, and `./t3-frontend capture` writes to it.
 
 ## Release
