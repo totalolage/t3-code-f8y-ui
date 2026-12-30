@@ -15170,7 +15170,7 @@ index 53b0697d65047101a803ffcdf9b4984e85b30818..9efc3ebdb8da0bbe3d871758480de060
          : null;
      }
 diff --git a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
-index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660cf7aee93 100644
+index f50cbb0dd0350d15c9313009ddaa11d807c5b956..2e259e010deae40ec068b25185263bd0048caa34 100644
 --- a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
 @@ -1,7 +1,10 @@
@@ -15202,7 +15202,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
  } from "../../test/fakeEnvironment";
  import { render } from "../../test/render";
  
-@@ -92,3 +101,445 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
+@@ -92,3 +101,459 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
    await userEvent.keyboard("{Meta>}1{/Meta}");
    expect(router.history.location.pathname).toBe(path(second.id));
  });
@@ -15407,56 +15407,65 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    await expect.poll(() => row(thread)!.closest("li")!.offsetHeight).toBe(36);
 +  });
 +
-+  it.each([0, 3])("shows its live runs at the end of a chat with %i turns", async (turns) => {
-+    const thread = settled("demo-open", start, turns);
-+    const session: FakeThread = { ...listed("demo-agent"), olderSettled: true };
-+    using _environment = install([thread, session]);
-+    const reviewing = { ...agent, threadId: session.id, startedAt: "2026-03-17T19:00:00.000Z" };
-+    const first = run("first", "demo-open", { title: "DEMO first" });
-+    const second = run("second", "demo-open", { title: "DEMO second" });
-+    const about = (text: string) => ({ about: text });
-+    showWorkflows(
-+      [first, status("Reviewing the change", about("DEMO-1 Add a filter")), reviewing],
-+      [second, status("Waiting for a reply", about("DEMO-2 Fix the label"))],
-+    );
-+    await using _app = await open(thread);
-+    const one = block("DEMO-1 Add a filter");
-+    const two = block("DEMO-2 Fix the label");
-+    await expect.element(one).toBeVisible();
-+    await expect.element(two).toBeVisible();
-+    await expect.element(one).toHaveAttribute("aria-expanded", "false");
-+    await expect.element(one).toMatchTextContent("Reviewing the change");
-+    await expect.element(one).toMatchTextContent("Review changes");
-+    const composer = page.getByTestId("composer-editor").element().getBoundingClientRect();
-+    expect(two.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(composer.top);
-+    if (turns > 0)
-+      expect(
-+        page
-+          .getByText(`Answer ${turns - 1} for demo-open.`)
-+          .element()
-+          .getBoundingClientRect().bottom,
-+      ).toBeLessThanOrEqual(one.element().getBoundingClientRect().top);
++  it.each([0, 3])(
++    "shows the runs that need a person at the end of a chat with %i turns",
++    async (turns) => {
++      const thread = settled("demo-open", start, turns);
++      const session: FakeThread = { ...listed("demo-agent"), olderSettled: true };
++      using _environment = install([thread, session]);
++      const reviewing = { ...agent, threadId: session.id, startedAt: "2026-03-17T19:00:00.000Z" };
++      const first = run("first", "demo-open", { title: "DEMO first" });
++      const second = run("second", "demo-open", { title: "DEMO second" });
++      const third = run("third", "demo-open", { title: "DEMO third" });
++      const quiet = (text: string) => ({ about: text });
++      const about = (text: string) => ({ about: text, needsPerson: true });
++      showWorkflows(
++        [first, status("Reviewing the change", about("DEMO-1 Add a filter")), reviewing],
++        [second, status("Waiting for a reply", about("DEMO-2 Fix the label"))],
++        [third, status("Waiting for checks", quiet("DEMO-3 Split the page"))],
++      );
++      await using _app = await open(thread);
++      const one = block("DEMO-1 Add a filter");
++      const two = block("DEMO-2 Fix the label");
++      await expect.element(one).toBeVisible();
++      await expect.element(two).toBeVisible();
++      await expect.element(block("DEMO-3 Split the page")).not.toBeInTheDocument();
++      await expect.element(one).toHaveAttribute("aria-expanded", "false");
++      await expect.element(one).toMatchTextContent("Reviewing the change");
++      const composer = page.getByTestId("composer-editor").element().getBoundingClientRect();
++      expect(two.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(composer.top);
++      if (turns > 0)
++        expect(
++          page
++            .getByText(`Answer ${turns - 1} for demo-open.`)
++            .element()
++            .getBoundingClientRect().bottom,
++        ).toBeLessThanOrEqual(one.element().getBoundingClientRect().top);
 +
-+    await userEvent.click(one);
-+    await expect.element(one).toHaveAttribute("aria-expanded", "true");
-+    const steps = page.getByRole("region", { name: "Workflow", exact: true });
-+    await expect.element(steps).toBeVisible();
-+    await expect.element(steps).toMatchTextContent("Review changes");
-+    await expect.element(steps).toMatchTextContent("Answer 0 for demo-agent.");
++      await userEvent.click(one);
++      await expect.element(one).toHaveAttribute("aria-expanded", "true");
++      const steps = page.getByRole("region", { name: "Workflow", exact: true });
++      await expect.element(steps).toBeVisible();
++      await expect.element(steps).toMatchTextContent("Review changes");
++      await expect.element(steps).toMatchTextContent("Answer 0 for demo-agent.");
 +
-+    showWorkflows(
-+      [first, status("Checking the tests", about("DEMO-1 Add a filter")), reviewing],
-+      [second, status("Waiting for a reply", about("DEMO-2 Fix the label"))],
-+    );
-+    await expect.element(one).toMatchTextContent("Checking the tests");
-+    await expect.element(one).toHaveAttribute("aria-expanded", "true");
++      showWorkflows(
++        [first, status("Checking the tests", about("DEMO-1 Add a filter")), reviewing],
++        [second, status("Waiting for a reply", about("DEMO-2 Fix the label"))],
++      );
++      await expect.element(one).toMatchTextContent("Checking the tests");
++      await expect.element(one).toHaveAttribute("aria-expanded", "true");
 +
-+    await userEvent.click(one);
-+    await expect.element(steps).not.toBeInTheDocument();
-+    showWorkflows([second, status("Waiting for a reply", about("DEMO-2 Fix the label"))]);
-+    await expect.element(one).not.toBeInTheDocument();
-+    await expect.element(two).toBeVisible();
-+  });
++      await userEvent.click(one);
++      await expect.element(steps).not.toBeInTheDocument();
++      showWorkflows(
++        [first, status("Waiting for checks", quiet("DEMO-1 Add a filter")), reviewing],
++        [second, status("Waiting for a reply", about("DEMO-2 Fix the label"))],
++      );
++      await expect.element(one).not.toBeInTheDocument();
++      await expect.element(two).toBeVisible();
++    },
++  );
 +
 +  it("asks in the thread that owns the runs, not in the agent's session", async () => {
 +    using _asks = { [Symbol.dispose]: () => (asks = []) };
@@ -15468,7 +15477,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +      ask("asks-child", "Close DEMO-2?", "demo-session"),
 +    ];
 +    showWorkflows(
-+      [run("asks-one", "demo-asked"), status("Ready to merge")],
++      [run("asks-one", "demo-asked"), status("Ready to merge", { needsPerson: true })],
 +      [run("asks-parent", "demo-asked"), status("Closing")],
 +      [run("asks-child", "", { tags: [], parentRunId: "asks-parent" })],
 +    );
@@ -15479,6 +15488,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    await userEvent.click(questions.getByRole("combobox", { name: "Choose a pending request" }));
 +    await userEvent.click(page.getByRole("option", { name: /Merge DEMO-1/ }));
 +    await expect.element(questions).toMatchTextContent("Merge DEMO-1?");
++    await expect.element(block("DEMO-1 Add a filter")).not.toBeInTheDocument();
 +    expect(sectionOf(thread)).toBe("settled");
 +
 +    const answers: unknown[] = [];
@@ -15499,7 +15509,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    await expect.element(questions).not.toBeInTheDocument();
 +  });
 +
-+  it("goes by the status of a run under an owned one, and lists only the owned one", async () => {
++  it("goes by the status of a run under an owned one, and shows the one that needs a person", async () => {
 +    const thread = settled("demo-parent");
 +    const home = listed("home");
 +    using _environment = install([home, thread]);
@@ -15515,8 +15525,8 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    expect(row(thread)!.textContent).toContain("Ready for you");
 +
 +    await app.router.navigate({ to: `/${ENVIRONMENT_ID}/${thread.id}` });
-+    await expect.element(block("DEMO-1 Add a filter")).toBeVisible();
-+    await expect.element(block("DEMO-3 Split the page")).not.toBeInTheDocument();
++    await expect.element(block("DEMO-3 Split the page")).toBeVisible();
++    await expect.element(block("DEMO-1 Add a filter")).not.toBeInTheDocument();
 +  });
 +
 +  it("reads its run again only when that run changed", async () => {
@@ -15526,7 +15536,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    const at = (second: number) => ({ updatedAt: `2026-03-17T21:00:0${second}.000Z` });
 +    const show = (mine: string, second: number, unrelated: string) =>
 +      showWorkflows(
-+        [run("mine", "demo-reads", at(second)), status(mine)],
++        [run("mine", "demo-reads", at(second)), status(mine, { needsPerson: true })],
 +        [run("unrelated", "demo-unrelated"), status(unrelated, { about: "DEMO-2 Fix it" })],
 +      );
 +    show("Waiting for checks", 1, "First");
@@ -15555,7 +15565,7 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    const thread = settled("demo-paused");
 +    using _environment = install([home, thread]);
 +    showWorkflows(
-+      [run("live", "demo-paused"), status("Waiting for checks")],
++      [run("live", "demo-paused"), status("Waiting for checks", { needsPerson: true })],
 +      [run("paused", "demo-paused", { status: "paused" }), status("Paused", { about: "DEMO-2" })],
 +    );
 +    // Too narrow for the details panel, which reads both.
@@ -15580,7 +15590,11 @@ index f50cbb0dd0350d15c9313009ddaa11d807c5b956..f01eba5a50f33e58372a6933541ef660
 +    const session: FakeThread = { ...listed("demo-agent"), olderSettled: true };
 +    using _environment = install([settled("demo-follow", start, 8), session]);
 +    const reviewing = { ...agent, threadId: session.id, startedAt: "2026-03-17T19:00:00.000Z" };
-+    showWorkflows([run("follow", "demo-follow"), status("Reviewing the change"), reviewing]);
++    showWorkflows([
++      run("follow", "demo-follow"),
++      status("Reviewing the change", { needsPerson: true }),
++      reviewing,
++    ]);
 +    await using _app = await open(settled("demo-follow"));
 +    const shown = block("DEMO-1 Add a filter");
 +    await userEvent.click(shown);
@@ -18349,7 +18363,7 @@ index 9eadd046e179c9e30c3871eda78fb5887fd1c7b4..eb4329a8b4b11985389d7f75c45d74fe
            isDragging && "opacity-100",
          )}
 diff --git a/apps/web/src/components/chat/ThreadDetailsCard.tsx b/apps/web/src/components/chat/ThreadDetailsCard.tsx
-index bfe69fd0461d498b84c81e77508be1c887836a3f..50f9d67f40d80df01883892bb0040992d15fcdb4 100644
+index bfe69fd0461d498b84c81e77508be1c887836a3f..664598da0cbf85cc0d61923a74adda5dd6d25c57 100644
 --- a/apps/web/src/components/chat/ThreadDetailsCard.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsCard.tsx
 @@ -8,7 +8,6 @@ import {
@@ -18360,7 +18374,15 @@ index bfe69fd0461d498b84c81e77508be1c887836a3f..50f9d67f40d80df01883892bb0040992
  import { cn } from "../../lib/utils";
  import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
  import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
-@@ -113,17 +112,28 @@ export function ThreadDetailsCard({
+@@ -17,6 +16,7 @@ import {
+   THREAD_DETAILS_CARD_GAP,
+   resolveThreadDetailsCardDensity,
+ } from "./threadDetailsCardLayout";
++import { uncappedDetailsHeight } from "./threadDetailsCardHeight";
+ import { observeResize } from "../../lib/observeResize";
+ import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+ import { useOwnerWindow } from "../../lib/ownerWindow";
+@@ -113,17 +113,28 @@ export function ThreadDetailsCard({
      const measure = () => {
        const frame = element.closest<HTMLElement>("[data-thread-details-card]");
        const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
@@ -18398,7 +18420,16 @@ index bfe69fd0461d498b84c81e77508be1c887836a3f..50f9d67f40d80df01883892bb0040992
        setMeasurements((current) => {
          const heights = current.key === measurementKey ? current.heights : { full: 0, compact: 0 };
          return current.key === measurementKey && heights[density] === fittingHeight
-@@ -154,17 +164,28 @@ export function ThreadDetailsCard({
+@@ -136,7 +147,7 @@ export function ThreadDetailsCard({
+         measureDetailsCard?.({
+           threadRef: { environmentId, threadId },
+           width: cardWidth,
+-          fullContentHeight: next,
++          fullContentHeight: uncappedDetailsHeight(element, next),
+         });
+       }
+     };
+@@ -154,17 +165,28 @@ export function ThreadDetailsCard({
    const card = (
      <div
        className={cn(
@@ -18431,6 +18462,186 @@ index bfe69fd0461d498b84c81e77508be1c887836a3f..50f9d67f40d80df01883892bb0040992
      </div>
    );
    return (
+diff --git a/apps/web/src/components/chat/ThreadDetailsCardHeight.browser.test.tsx b/apps/web/src/components/chat/ThreadDetailsCardHeight.browser.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..66af3f496eed7c287bf7896364034f451f483b36
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadDetailsCardHeight.browser.test.tsx
+@@ -0,0 +1,174 @@
++import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
++import type { ScopedThreadRef } from "@t3tools/contracts/environment";
++import { useState, type ReactNode } from "react";
++import { expect, it } from "vite-plus/test";
++import { useStore } from "zustand";
++
++import { render } from "../../../test/render";
++import "../../index.css";
++import { useRightPanelStore } from "../../rightPanelStore";
++import { PopoverCreateHandle } from "../ui/popover";
++import { createChatCanvasStore, resolveChatCanvasModel } from "./canvasStore";
++import { ChatCanvasContext, type DetailsCardMeasurement } from "./ChatCanvasContext";
++import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
++import { ThreadDetailsCard } from "./ThreadDetailsCard";
++import { ThreadDetailsSection } from "./ThreadDetailsSection";
++import { THREAD_DETAILS_BLOCKS, type ThreadDetailsBlockId } from "./threadDetailsItems";
++
++const threadRef: ScopedThreadRef = {
++  environmentId: EnvironmentId.make("environment"),
++  threadId: ThreadId.make("thread"),
++};
++const container = { width: 1400, height: 1600 };
++const order: readonly ThreadDetailsBlockId[] = ["environment", "servers", "watching", "usage"];
++
++/** The first block shares a group's section; the others bring their own, as in the real card. */
++const blocksOf = (sections: readonly number[]) => {
++  // The growing lists of the real card do not count toward its density.
++  const list = (height: number) => <div data-thread-details-issue-list style={{ height }} />;
++  return {
++    ...(Object.fromEntries(THREAD_DETAILS_BLOCKS.map(({ id }) => [id, null])) as Record<
++      ThreadDetailsBlockId,
++      ReactNode
++    >),
++    ...Object.fromEntries(
++      sections.map((height, index) => [
++        order[index],
++        index === 0 ? (
++          list(height)
++        ) : (
++          <ThreadDetailsSection headingId={`section-${index}`} title={`Section ${index}`}>
++            {list(height)}
++          </ThreadDetailsSection>
++        ),
++      ]),
++    ),
++  };
++};
++
++/** The card on a canvas that places it as the app does, beside a preview floating at `previewY`. */
++function Canvas({
++  previewY,
++  sections,
++  reports,
++}: {
++  previewY: number | null;
++  sections: readonly number[];
++  /** Gets every full height the card reports, in order. */
++  reports: number[];
++}) {
++  const [store] = useState(createChatCanvasStore);
++  const [measureDetailsCard] = useState(() => (next: DetailsCardMeasurement) => {
++    reports.push(next.fullContentHeight);
++    store.getState().measureDetailsCard(next);
++  });
++  const [handle] = useState(() => PopoverCreateHandle());
++  const measured = useStore(store, (state) => state.detailsCardMeasurement);
++  const model = resolveChatCanvasModel({
++    measurements: {
++      ...container,
++      padding: 48,
++      maxChatWidth: 768,
++      maxHtmlPreviewWidth: 768,
++      minChatWidth: 640,
++      detailsCardWidth: 280,
++      composerHeight: 180,
++      timelineGutter: 0,
++      findBar: null,
++    },
++    detailsCardMeasurement: measured,
++    threadRef,
++    preview:
++      previewY === null
++        ? null
++        : {
++            key: "device:one",
++            width: 240,
++            position: { x: 1140, y: previewY },
++            source: { width: 1000, height: 1000 },
++          },
++    detailsCardInlineOpen: true,
++  });
++  return (
++    <ChatCanvasContext
++      value={{
++        container: model.container,
++        lane: model.lane,
++        layout: model.layout,
++        previewKey: null,
++        measureDetailsCard,
++        detailsCardTopInset: 0,
++        preferredDetailsCard: model.preferredDetailsCard,
++        detailsCardPlacement: model.detailsCardPlacement,
++      }}
++    >
++      <div className="relative" style={container} data-preview-y={model.layout.frame?.y}>
++        <ThreadDetailsCard
++          threadRef={threadRef}
++          anchor={{ current: null }}
++          handle={handle}
++          contentKey="sections"
++        >
++          {(density) => (
++            <ThreadDetailsBlocks order={order} blocks={blocksOf(sections)} density={density} />
++          )}
++        </ThreadDetailsCard>
++      </div>
++    </ChatCanvasContext>
++  );
++}
++
++const card = () => document.querySelector<HTMLElement>("[data-thread-details-card]")!;
++const previewY = () => document.querySelector<HTMLElement>("[data-preview-y]")?.dataset.previewY;
++const openInline = () => {
++  useRightPanelStore.setState({ threadPanelVisibilityByThreadKey: {} });
++  useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true);
++};
++
++it.each([
++  ["one long section", [60, 420, 60]],
++  ["several long sections", [80, 200, 180, 160]],
++  ["fractional heights", [60.4, 210.3, 170.6, 90.7]],
++])("holds its height above a floating preview with %s", async (_name, sections) => {
++  openInline();
++  const reports: number[] = [];
++  const canvas = (y: number | null) => (
++    <Canvas previewY={y} sections={sections} reports={reports} />
++  );
++  await using screen = await render(canvas(null));
++  await expect.poll(() => reports.length).toBeGreaterThan(0);
++  const natural = card().offsetHeight;
++  expect(reports.at(-1)).toBe(natural);
++  reports.length = 0;
++
++  const move = async (inside: number) => {
++    const y = 12 + natural - inside;
++    await screen.rerender(canvas(y));
++    await expect.poll(previewY).toBe(String(y));
++    return y - 24;
++  };
++  const capped = async (inside: number) => {
++    const room = await move(inside);
++    // A clipped card rounds up, so this report shows that it measured itself under the cap.
++    await expect
++      .poll(() => [card().offsetHeight, reports.at(-1)! > natural], {
++        message: `${inside}px inside the card`,
++      })
++      .toEqual([room, true]);
++  };
++  const uncapped = async (inside: number) => {
++    await move(inside);
++    await expect.poll(() => [card().offsetHeight, reports.at(-1)]).toEqual([natural, natural]);
++  };
++  // Out from well inside the card and back in, over the edge where one pixel decides.
++  for (const inside of [250, 120, 40, 3, 2, 1]) await capped(inside);
++  for (const inside of [0, -1, -2]) await move(inside);
++  for (const inside of [-20, -1, 0]) await uncapped(inside);
++  for (const inside of [1, 60]) await capped(inside);
++  await screen.rerender(canvas(null));
++  await expect.poll(() => card().offsetHeight).toBe(natural);
++
++  // One report below the natural height is enough to lift the cap and start over.
++  expect(Math.min(...reports)).toBe(natural);
++  expect(Math.max(...reports)).toBeLessThanOrEqual(natural + 2 * sections.length + 1);
++});
 diff --git a/apps/web/src/components/chat/ThreadDetailsPanel.tsx b/apps/web/src/components/chat/ThreadDetailsPanel.tsx
 index 9905562aa744d1e885c11e63d2c6a82f860b9df1..17f2ccd29ffb77ae091a96536ab2fe69536b533d 100644
 --- a/apps/web/src/components/chat/ThreadDetailsPanel.tsx
@@ -21659,10 +21870,10 @@ index 33ee22ae3373ccbe8fef252e169c79f5e5b1d5a4..5d17dafa4c7841f1ce5e9e36d5b420b7
  }
 diff --git a/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx b/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a207a2f76d5
+index 0000000000000000000000000000000000000000..9df8bf1979a3e7a38ec32ca0254676482046a3e5
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadWorkflowBlocks.tsx
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,146 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -21671,14 +21882,13 @@ index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a20
 +
 +import { cn } from "../../lib/utils";
 +import { useEnvironmentQuery } from "../../state/query";
-+import type { ThreadWorkflowRun } from "../workflows/threadWorkflowPlace";
++import { threadWorkflowNeeds, type ThreadWorkflowRun } from "../workflows/threadWorkflowPlace";
 +import {
 +  threadRunDetail,
 +  threadRuns,
 +  useThreadWorkflowRuns,
 +} from "../workflows/threadWorkflowRuns";
 +import { WorkflowRunSteps } from "../workflows/WorkflowConversation";
-+import { readableName } from "../workflows/workflowDisplayName";
 +import { WORKFLOW_VIEW_TEXT, type WorkflowRunView } from "../workflows/workflowRunView.logic";
 +import { workflowSituations } from "../workflows/workflowStatus.logic";
 +import { useThreadWorkflows } from "./useThreadWorkflows";
@@ -21691,8 +21901,8 @@ index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a20
 +}
 +
 +/**
-+ * The live runs an open thread owns, or null without one. What is unfolded is kept here, as the
-+ * timeline mounts its footer again when a first message arrives.
++ * The live runs of an open thread that wait for a person, or null without one. What is unfolded is
++ * kept here, as the timeline mounts its footer again when a first message arrives.
 + */
 +export function useThreadWorkflowBlocks(
 +  threadRef: ScopedThreadRef | null,
@@ -21705,7 +21915,7 @@ index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a20
 +  });
 +  const openRunIds = opened.key === key ? opened.runIds : [];
 +  if (opened.key !== key) setOpened({ key, runIds: [] });
-+  const runs = threadRef === null ? [] : threadRuns(all, threadRef).filter((run) => !run.inherited);
++  const runs = threadRef === null ? [] : threadWorkflowNeeds(threadRuns(all, threadRef));
 +  if (threadRef === null || runs.length === 0) return null;
 +  return {
 +    threadRef,
@@ -21768,9 +21978,8 @@ index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a20
 +}) {
 +  const stepsId = useId();
 +  const { data } = useEnvironmentQuery(threadRunDetail(environmentId, run.runId));
-+  const step = data?.steps.findLast(({ status }) => status === "running")?.name;
-+  const now = workflowSituations(data?.steps ?? []).at(-1)?.status.now;
-+  const title = view?.title ?? run.title;
++  const status = workflowSituations(data?.steps ?? []).at(-1)?.status;
++  const title = view?.title ?? (status?.about || run.title);
 +  return (
 +    <section
 +      aria-label={title}
@@ -21792,14 +22001,9 @@ index 0000000000000000000000000000000000000000..f62c50a473218052e30b120284da4a20
 +            className={cn("block truncate text-xs", WORKFLOW_VIEW_TEXT[view?.tone ?? "quiet"])}
 +            dir="auto"
 +          >
-+            {now ?? view?.line}
++            {status?.now ?? view?.line ?? run.reason}
 +          </span>
 +        </span>
-+        {step ? (
-+          <span className="max-w-40 shrink-0 truncate text-xs text-muted-foreground">
-+            {readableName(step) || step}
-+          </span>
-+        ) : null}
 +        <ChevronRightIcon
 +          aria-hidden
 +          className={cn(
@@ -22007,6 +22211,30 @@ index 0000000000000000000000000000000000000000..390e046335ed78f9e336cb6cb9ffb975
 +export const connectorLabels: ReadonlyMap<string, string> = new Map();
 +
 +export const connectorPng: ReadonlyMap<string, string> = new Map([]);
+diff --git a/apps/web/src/components/chat/threadDetailsCardHeight.ts b/apps/web/src/components/chat/threadDetailsCardHeight.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..db18c36b23aa51f417ca61063b735e85b058461e
+--- /dev/null
++++ b/apps/web/src/components/chat/threadDetailsCardHeight.ts
+@@ -0,0 +1,18 @@
++/**
++ * The height the card's content takes when nothing caps it. Sections shrink to a capped card and
++ * scroll, so the laid-out height follows the cap and must not decide whether to cap. Clipped sizes
++ * are whole pixels: each rounds up, so a capped card never reports less than an uncapped one.
++ */
++export function uncappedDetailsHeight(content: HTMLElement, laidOutHeight: number) {
++  const parts = new Set<Element>();
++  for (const body of content.querySelectorAll("[data-thread-details-body]")) {
++    parts.add(body);
++    if (body.parentElement) parts.add(body.parentElement);
++  }
++  let clipped = 0;
++  for (const part of parts) {
++    const hidden = part.scrollHeight - part.clientHeight;
++    if (hidden > 0) clipped += hidden + 1;
++  }
++  return clipped === 0 ? laidOutHeight : laidOutHeight + clipped + 1;
++}
 diff --git a/apps/web/src/components/chat/threadDetailsItems.test.ts b/apps/web/src/components/chat/threadDetailsItems.test.ts
 index 9e067bfcb64f96e7cf70686c9413a3b627727b75..57961e88f3a712b9a60901d42261676f77d37c0b 100644
 --- a/apps/web/src/components/chat/threadDetailsItems.test.ts
@@ -35412,14 +35640,15 @@ index 0000000000000000000000000000000000000000..f950caaad5d24e53e090230560fb46ad
 +}
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.test.ts b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a03f2c9b9328525d39570c8b27b3b6aa3c7ba9c
+index 0000000000000000000000000000000000000000..ff7fdea449e670f829e3348b809be5ec1c455bde
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,123 @@
 +import { expect, it } from "vite-plus/test";
 +
 +import {
 +  threadWorkflowDeadlines,
++  threadWorkflowNeeds,
 +  threadWorkflowPlace,
 +  type ThreadWorkflowRun,
 +} from "./threadWorkflowPlace";
@@ -35431,7 +35660,6 @@ index 0000000000000000000000000000000000000000..6a03f2c9b9328525d39570c8b27b3b6a
 +  runId,
 +  title: `Run ${runId}`,
 +  startedAt: at(0),
-+  inherited: false,
 +  ask: "none",
 +  needsPerson: false,
 +  busyFrom: null,
@@ -35476,6 +35704,19 @@ index 0000000000000000000000000000000000000000..6a03f2c9b9328525d39570c8b27b3b6a
 +  expect(place([run("a", { ask: "listed" })])).toBeNull();
 +  expect(place([run("a", { ask: "listed" }), run("b", { needsPerson: true })])).toBeNull();
 +  expect(place([run("a", { ask: "listed", ...busy })])).toBeNull();
++});
++
++it("shows a card only for a run that waits for a person without an open question", () => {
++  const needs = { needsPerson: true };
++  const runs = [
++    run("waits"),
++    run("works", busy),
++    run("person", needs),
++    run("another", needs),
++    run("asks", { ...needs, ask: "listed" }),
++    run("asks-elsewhere", { ...needs, ask: "open" }),
++  ];
++  expect(threadWorkflowNeeds(runs).map(({ runId }) => runId)).toEqual(["person", "another"]);
 +});
 +
 +it("shows a busy thread in Working from the moment it counts as busy", () => {
@@ -35528,10 +35769,10 @@ index 0000000000000000000000000000000000000000..6a03f2c9b9328525d39570c8b27b3b6a
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.ts b/apps/web/src/components/workflows/threadWorkflowPlace.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..75fa9fafadbffd06978f073df22e7cc9db16e6fd
+index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111a6e7383d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,67 @@
 +import * as Schema from "effect/Schema";
 +
 +/** What the place of a thread depends on, for one live run it owns. */
@@ -35539,8 +35780,6 @@ index 0000000000000000000000000000000000000000..75fa9fafadbffd06978f073df22e7cc9
 +  runId: Schema.String,
 +  title: Schema.String,
 +  startedAt: Schema.String,
-+  /** Owned only through the run that invoked it, which the thread lists in its place. */
-+  inherited: Schema.Boolean,
 +  /** `listed`: the inbox shows the question in a row that carries the thread's name. */
 +  ask: Schema.Literals(["none", "open", "listed"]),
 +  needsPerson: Schema.Boolean,
@@ -35594,15 +35833,19 @@ index 0000000000000000000000000000000000000000..75fa9fafadbffd06978f073df22e7cc9
 +  return waiting ? { section: "snoozed", run: waiting, more } : null;
 +}
 +
++/** The runs that wait for a person. An open question is no such wait: it shows on its own. */
++export const threadWorkflowNeeds = (runs: readonly ThreadWorkflowRun[]) =>
++  runs.filter((run) => run.needsPerson && run.ask === "none");
++
 +/** When each run starts to count as busy, for the wake clock. */
 +export const threadWorkflowDeadlines = (runs: readonly ThreadWorkflowRun[]) =>
 +  runs.map(({ busyFrom }) => ({ snoozedUntil: busyFrom }));
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.test.ts b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0d13b1a5a17fbaa19921d48140ffe167878119df
+index 0000000000000000000000000000000000000000..3ef03169add1361ec587a7c08547d858619a15d1
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,277 @@
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  WorkflowQuestion,
@@ -35777,11 +36020,10 @@ index 0000000000000000000000000000000000000000..0d13b1a5a17fbaa19921d48140ffe167
 +  );
 +  const own = { ask: "none", needsPerson: false, busyFrom: null };
 +  expect(test.alpha()).toEqual([
-+    expect.objectContaining({ ...own, runId: "parent", inherited: false }),
++    expect.objectContaining({ ...own, runId: "parent" }),
 +    expect.objectContaining({
 +      ...own,
 +      runId: "ready",
-+      inherited: true,
 +      needsPerson: true,
 +      reason: "Ready for you",
 +    }),
@@ -35797,7 +36039,7 @@ index 0000000000000000000000000000000000000000..0d13b1a5a17fbaa19921d48140ffe167
 +  test.answer(run("watch"), [status("Watching", { watch: watching })]);
 +  test.answer(child, [status("Fixing"), agent]);
 +  test.list([run("watch"), child]);
-+  expect(test.alpha()).toEqual([expect.objectContaining({ runId: "child", inherited: true })]);
++  expect(test.alpha()).toEqual([expect.objectContaining({ runId: "child" })]);
 +});
 +
 +it("tells a question the inbox lists with the thread's name from one it does not", () => {
@@ -35883,10 +36125,10 @@ index 0000000000000000000000000000000000000000..0d13b1a5a17fbaa19921d48140ffe167
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.ts b/apps/web/src/components/workflows/threadWorkflowRuns.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..49372ed74ceceb789109a1ab0c5dbe836d7705fc
+index 0000000000000000000000000000000000000000..b8b9a085a4897708e6bced475b5380872701c1da
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.ts
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,253 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -35933,9 +36175,7 @@ index 0000000000000000000000000000000000000000..49372ed74ceceb789109a1ab0c5dbe83
 +  const runs = new Map(snapshot.runs.map((run) => [run.runId, run]));
 +  return snapshot.runs.filter(isLive).flatMap((run) => {
 +    const ownership = workflowOwnership(run, (runId) => runs.get(runId));
-+    return ownership
-+      ? [{ run, threadIds: ownership.threadIds, inherited: ownership.head !== run }]
-+      : [];
++    return ownership ? [{ run, threadIds: ownership.threadIds }] : [];
 +  });
 +}
 +
@@ -36048,7 +36288,7 @@ index 0000000000000000000000000000000000000000..49372ed74ceceb789109a1ab0c5dbe83
 +        const { run, status } = entry;
 +        return { run, status, parent: ownedBy(threadId, run.parentRunId) };
 +      };
-+      for (const { run, threadIds, inherited, detail, status } of read) {
++      for (const { run, threadIds, detail, status } of read) {
 +        if (status?.watch?.monitorOnly) continue;
 +        for (const threadId of threadIds) {
 +          const owned = ownedBy(threadId, run.runId)!;
@@ -36056,7 +36296,6 @@ index 0000000000000000000000000000000000000000..49372ed74ceceb789109a1ab0c5dbe83
 +            runId: run.runId,
 +            title: titleOf(run),
 +            startedAt: run.startedAt,
-+            inherited,
 +            ask: askOf(run.runId, { environmentId: owner.id, threadId }, owner.items),
 +            ...adjust(ownedRunFacts(owned, detail), owned),
 +          };
