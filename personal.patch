@@ -13677,6 +13677,36 @@ index 0000000000000000000000000000000000000000..98d2a532f020793a19368a377c3b34cc
 +    </svg>
 +  );
 +}
+diff --git a/apps/web/src/components/NamedIcon.tsx b/apps/web/src/components/NamedIcon.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..7f4cc57190fb1eaf04a14ffa51e7f798f8a198ef
+--- /dev/null
++++ b/apps/web/src/components/NamedIcon.tsx
+@@ -0,0 +1,24 @@
++import { WorkflowIcon } from "lucide-react";
++import { createElement, lazy, Suspense } from "react";
++
++// All Lucide icons load as one chunk, only once something names one.
++const LucideByName = lazy(() =>
++  import("../lib/lucideIconByName").then(({ lucideIconByName }) => ({
++    default: function LucideByName(props: { name: string; className: string }) {
++      return createElement(lucideIconByName(props.name) ?? WorkflowIcon, {
++        "aria-hidden": true,
++        className: props.className,
++      });
++    },
++  })),
++);
++
++/** The Lucide icon a workflow names, or the neutral workflow icon without one that exists. */
++export function NamedIcon({ name, className }: { name: string | undefined; className: string }) {
++  if (name === undefined) return <WorkflowIcon aria-hidden className={className} />;
++  return (
++    <Suspense fallback={<span className={className} />}>
++      <LucideByName name={name} className={className} />
++    </Suspense>
++  );
++}
 diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
 index 61c9d97b9be7347b03854e71370a362fd32fd4cf..edb723969431d40166e3360bfa798e83803d7bf4 100644
 --- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
@@ -14675,23 +14705,10 @@ index 32047c8803a1a249775de041618d03e824d96a3e..5776bf1d574e4aa4f0e941a7d729cd8d
    const states = ["plain", "long", "linked", "working", "pinned"] as const;
    const RUNNING_TERMINALS = ["term-1"];
 diff --git a/apps/web/src/components/Sidebar.drag.test.ts b/apps/web/src/components/Sidebar.drag.test.ts
-index 7ec30c3463747432704d6678487111ba4d6a84a2..ad9137c1ab8503960b17f54c465911dcd9a78922 100644
+index 7ec30c3463747432704d6678487111ba4d6a84a2..215f990b073576edf6829808b2304e95974bc18b 100644
 --- a/apps/web/src/components/Sidebar.drag.test.ts
 +++ b/apps/web/src/components/Sidebar.drag.test.ts
-@@ -43,7 +43,11 @@ function layout(
-       item.kind === "group" || (item.kind === "thread" && item.group !== undefined)
-         ? 36 * scale
-         : item.kind === "thread"
--          ? (item.section === "pinned" || item.section === "active" ? cardHeight : 36) * scale
-+          ? (item.section === "pinned" || item.section === "active"
-+              ? cardHeight
-+              : item.twoLines
-+                ? 54
-+                : 36) * scale
-           : boundary
-             ? 24 * scale
-             : (item.marker.endsWith("placeholder") ? 0 : 32) * scale;
-@@ -74,6 +78,74 @@ function preview(
+@@ -74,6 +74,74 @@ function preview(
    );
  }
  
@@ -14766,33 +14783,8 @@ index 7ec30c3463747432704d6678487111ba4d6a84a2..ad9137c1ab8503960b17f54c465911dc
  describe("sidebar collision detection", () => {
    function collisionArgs(blockedAboveSource = false) {
      const rows = [thread("source", "active"), thread("blocked", "active")];
-@@ -437,6 +509,24 @@ describe("sidebar drag projection", () => {
-     expect(strategy({ ...smaller, index: 2 })?.y).toBe(-62.5);
-   });
- 
-+  it("gives a dropped row one line beside a snoozed row with two", () => {
-+    const items: SidebarListItem[] = [
-+      pinnedHeader,
-+      divider,
-+      thread("a", "active"),
-+      marker("snoozed-header"),
-+      { kind: "thread", key: "tall", section: "snoozed", twoLines: true },
-+      settledHeader,
-+      thread("s1", "settled"),
-+      thread("s2", "settled"),
-+    ];
-+    const input = { items, settledExpanded: true };
-+    const settled = preview({ ...input, settledOrder: ["a", "s1", "s2"] }, "a", "s1");
-+    expect(["tall", "s1", "s2"].map((id) => settled.get(id)?.y)).toEqual([-46, -9, -9]);
-+    const lifted = preview({ ...input, settledOrder: ["tall", "s1", "s2"] }, "tall", "s1");
-+    expect(["a", "s1", "s2"].map((id) => lifted.get(id)?.y)).toEqual([0, -51, -51]);
-+  });
-+
-   it("keeps a group heading with its members while a thread or the group moves", () => {
-     const items: SidebarListItem[] = [
-       pinnedHeader,
 diff --git a/apps/web/src/components/Sidebar.drag.ts b/apps/web/src/components/Sidebar.drag.ts
-index fa41c62d3859c2785ca066ce9d761e0e7818995e..12b0663715138b00ba11e541d6fc4c1b5812dfd7 100644
+index fa41c62d3859c2785ca066ce9d761e0e7818995e..05fb788962b59f9e4465bba3cea80af734b73d5f 100644
 --- a/apps/web/src/components/Sidebar.drag.ts
 +++ b/apps/web/src/components/Sidebar.drag.ts
 @@ -1,6 +1,8 @@
@@ -14814,15 +14806,6 @@ index fa41c62d3859c2785ca066ce9d761e0e7818995e..12b0663715138b00ba11e541d6fc4c1b
  
  /**
   * The row a dragged group is over. A heading and its member rows move as one block, which can be
-@@ -231,7 +234,7 @@ export function createSidebarSortingStrategy(input: {
-       if (item.kind === "thread" && item.group === undefined) {
-         if (item.section === "pinned" || item.section === "active" || item.section === "working")
-           cardHeight ??= rects[index]?.height;
--        else slimHeight ??= rects[index]?.height;
-+        else if (!item.twoLines) slimHeight ??= rects[index]?.height;
-       }
-       // A heading whose last listed member is leaving has no row after the drop.
-       const emptied =
 @@ -294,21 +297,24 @@ export function createSidebarSortingStrategy(input: {
      };
      marker("pinned-header");
@@ -15069,7 +15052,7 @@ index b30ce1ea0c6a87035ff614c8a0918acbf06700f4..4e2003fc4def9057c0e8c199299660f6
    it.each([
      {
 diff --git a/apps/web/src/components/Sidebar.logic.ts b/apps/web/src/components/Sidebar.logic.ts
-index f50ab051942d764e140d1d473d25840eb81ae010..c19cc8859278621e9fc2648281b6202a16198b01 100644
+index f50ab051942d764e140d1d473d25840eb81ae010..7bebb87fab3a4e748e7610d663d8eab510dc7b78 100644
 --- a/apps/web/src/components/Sidebar.logic.ts
 +++ b/apps/web/src/components/Sidebar.logic.ts
 @@ -40,6 +40,8 @@ import {
@@ -15144,16 +15127,7 @@ index f50ab051942d764e140d1d473d25840eb81ae010..c19cc8859278621e9fc2648281b6202a
  
  export function sidebarMarkerId(marker: SidebarListMarker): string {
    return `${SIDEBAR_MARKER_PREFIX}${marker}`;
-@@ -229,6 +278,8 @@ export type SidebarListItem =
-       readonly group?: string;
-       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
-       readonly hidden?: true;
-+      /** The row has a second line for its workflow's reason, so its height is no measure for others. */
-+      readonly twoLines?: true;
-     }
-   | {
-       /** A thread group's heading. Its members follow it. */
-@@ -382,9 +433,12 @@ export function resolveSidebarDropTarget(
+@@ -382,9 +431,12 @@ export function resolveSidebarDropTarget(
      const item = moved[index];
      if (!item) return null;
      if (item.kind === "marker") {
@@ -15170,7 +15144,7 @@ index f50ab051942d764e140d1d473d25840eb81ae010..c19cc8859278621e9fc2648281b6202a
          : null;
      }
 diff --git a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
-index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064afddaa758 100644
+index c313b0410454bd652b61ff8047621bf0896f0779..ce39daa6e883d3458b141faa97cd96c8ac82f4b1 100644
 --- a/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
 +++ b/apps/web/src/components/Sidebar.shortcuts.browser.test.tsx
 @@ -1,14 +1,23 @@
@@ -15198,7 +15172,7 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
  } from "../../test/fakeEnvironment";
  import { openApp } from "../../test/openApp";
  
-@@ -73,3 +82,459 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
+@@ -73,3 +82,474 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
    await userEvent.keyboard("{Meta>}1{/Meta}");
    expect(app.router.history.location.pathname).toBe(path(second.id));
  });
@@ -15332,13 +15306,14 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
 +    const owned = run("one", "demo-owner");
 +    showWorkflows([owned, status("Waiting for checks")]);
 +    await expect.poll(() => sectionOf(thread)).toBe("snoozed");
-+    expect(row(thread)!.textContent).toContain("Waiting for checks");
++    expect(row(thread)!.getAttribute("aria-label")).toContain("Waiting for checks");
 +    expect(row(thread)!.querySelector('[aria-label="Un-settle thread"]')).not.toBeNull();
 +    expect(row(thread)!.querySelector('[aria-label="Wake thread now"]')).toBeNull();
 +
 +    showWorkflows([owned, status("Reviewing the change"), agent]);
 +    await expect.poll(() => sectionOf(thread)).toBe("working");
-+    expect(row(thread)!.textContent).toContain("Reviewing the change");
++    expect(row(thread)!.textContent).not.toContain("Reviewing the change");
++    expect(row(thread)!.getAttribute("aria-label")).toContain("Reviewing the change");
 +
 +    showWorkflows([owned, status("Ready for you", { needsPerson: true }), agent]);
 +    await expect.poll(() => sectionOf(thread)).toBe("inbox");
@@ -15352,7 +15327,7 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
 +      [run("two", "demo-owner"), status("Waiting for a reply")],
 +    );
 +    await expect.poll(() => sectionOf(thread)).toBe("snoozed");
-+    expect(row(thread)!.textContent).toContain("and 1 more workflow");
++    expect(row(thread)!.getAttribute("aria-label")).toContain("and 1 more workflow");
 +
 +    showWorkflows();
 +    await expect.poll(() => sectionOf(thread)).toBe("settled");
@@ -15391,7 +15366,7 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
 +    await using _app = await open(home);
 +    await expect.poll(() => sectionOf(thread)).toBe("snoozed");
 +    await expect.poll(() => sectionOf(other)).toBe("settled");
-+    expect(row(thread)!.closest("li")!.offsetHeight).toBe(54);
++    expect(row(thread)!.closest("li")!.offsetHeight).toBe(36);
 +
 +    await userEvent.dragAndDrop(row(thread)!, row(other)!);
 +    await expect
@@ -15541,13 +15516,13 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
 +    const mine = block("DEMO-1 Add a filter");
 +    await userEvent.click(mine);
 +    await expect.element(page.getByRole("region", { name: "Workflow", exact: true })).toBeVisible();
-+    await expect.poll(() => row(other)?.textContent).toContain("First");
++    await expect.poll(() => row(other)?.getAttribute("aria-label")).toContain("First");
 +    const reads = () => readWorkflows().filter((runId) => runId === "mine").length;
 +    const before = reads();
 +
 +    for (const text of ["Second", "Third"]) {
 +      show("Waiting for checks", 1, text);
-+      await expect.poll(() => row(other)?.textContent).toContain(text);
++      await expect.poll(() => row(other)?.getAttribute("aria-label")).toContain(text);
 +    }
 +    expect(reads()).toBe(before);
 +
@@ -15608,58 +15583,72 @@ index c313b0410454bd652b61ff8047621bf0896f0779..b368f74049b1c9d33199677d3af1064a
 +    expect(box(message).bottom).toBeLessThanOrEqual(box(shown).top);
 +  });
 +
-+  it("shows the reason below the name of a snoozed row and keeps other rows at one line", async () => {
++  it("gives a snoozed row one line with an icon and the time, and lists every wait on hover", async () => {
 +    const home = listed("home");
 +    const named = (name: string, title: string): FakeThread => ({ ...settled(name), title });
 +    const waits = named("demo-waits", "DEMO-1234: Growth rate against the previous period");
-+    const cut = named("demo-cut", "DEMO-5");
-+    const others = Array.from({ length: 14 }, (_, index) => settled(`demo-settled-${index}`));
-+    const reason = "Waiting for PR #1234 to merge";
-+    const long = `${reason} and for the nightly checks to finish`;
-+    using _environment = install([home, waits, cut, ...others]);
++    const plain = named("demo-plain", "DEMO-5: Export");
++    const odd = named("demo-odd", "DEMO-6: Import");
++    const idle = named("demo-idle", "DEMO-7: Legend");
++    const all = [waits, plain, odd, idle];
++    using _environment = install([home, ...all]);
++    const merge = "Waiting for PR #1234 to merge";
++    const lucide = (name: string) => ({ kind: "lucide", name });
++    const review = "Checks passed, waiting for a review";
 +    showWorkflows(
-+      [run("waits", "demo-waits"), status(reason)],
-+      [run("cut", "demo-cut"), status(long)],
++      [run("merge", waits.id), status(merge, { waitsFor: "pull-request", icon: lucide("tag") })],
++      [run("review", waits.id), status(review, { waitsFor: "review", icon: lucide("eye") })],
++      [run("plain", plain.id), status("Waiting for something")],
++      [run("odd", odd.id), status("Waiting for the moon", { icon: lucide("no-such-icon") })],
 +    );
 +    await using _app = await open(home);
-+    await expect.poll(() => [waits, cut].map(sectionOf)).toEqual(["snoozed", "snoozed"]);
-+    const part = (thread: FakeThread, text: string) =>
-+      Array.from(row(thread)!.querySelectorAll<HTMLElement>("span.truncate")).find(
-+        (element) => element.textContent === text,
-+      )!;
-+    const box = (element: Element) => element.getBoundingClientRect();
-+    const name = part(waits, waits.title);
-+    const line = part(waits, reason);
-+    expect(box(line).top).toBeGreaterThanOrEqual(box(name).bottom);
-+    expect(box(line.parentElement!).left).toBe(box(name).left);
-+    expect(line.scrollWidth).toBeLessThanOrEqual(line.clientWidth);
-+    expect(name.offsetWidth).toBeGreaterThan(row(waits)!.offsetWidth / 2);
-+    const clipped = part(cut, long);
-+    expect(clipped.scrollWidth).toBeGreaterThan(clipped.clientWidth);
-+    expect(box(row(cut)!).right - box(clipped).right).toBeLessThanOrEqual(10);
++    await expect
++      .poll(() => all.map(sectionOf))
++      .toEqual(["snoozed", "snoozed", "snoozed", "settled"]);
++    const icon = (thread: FakeThread) =>
++      row(thread)!.querySelector(".lucide-eye, .lucide-workflow")?.classList[1];
++    await expect
++      .poll(() => all.map(icon))
++      .toEqual(["lucide-eye", "lucide-workflow", "lucide-workflow", undefined]);
++    expect(row(waits)!.textContent).toMatch(
++      /DEMO-1234: Growth rate against the previous period\d+[a-z]+$/,
++    );
++    expect(row(waits)!.getAttribute("aria-label")).toContain(review);
++    for (const thread of all) expect(row(thread)!.closest("li")!.offsetHeight).toBe(36);
 +
-+    const item = (thread: FakeThread) => row(thread)!.closest("li")!;
-+    const shown = () => others.filter((thread) => row(thread) !== null);
-+    for (const thread of [waits, cut]) {
-+      expect(item(thread).offsetHeight).toBe(54);
-+      expect(getComputedStyle(item(thread)).containIntrinsicHeight).toBe("auto 54px");
-+    }
-+    const before = shown().length;
-+    expect(before).toBeLessThan(others.length);
-+    await userEvent.click(page.getByRole("button", { name: /^Show \d+ more$/ }));
-+    await expect.poll(() => shown().length).toBe(others.length);
-+    for (const thread of shown()) expect(item(thread).offsetHeight).toBe(36);
-+    const tops = [waits, cut].map((thread) => box(item(thread)).top).toSorted((a, b) => a - b);
-+    expect(tops[1]! - tops[0]!).toBe(55);
++    await userEvent.hover(row(waits)!);
++    const lines = () =>
++      Array.from(document.querySelectorAll("div"), (element) => element.textContent).filter(
++        (text) => text === merge || text === review,
++      );
++    await expect.poll(lines).toEqual(expect.arrayContaining([review, merge]));
++  });
 +
-+    await userEvent.hover(row(cut)!);
-+    const tooltip = () =>
-+      Array.from(document.querySelectorAll("div")).some((el) => el.textContent === long);
-+    await expect.poll(tooltip).toBe(true);
++  it("starts every name at the same place, with or without a count or a draft", async () => {
++    const home = listed("home");
++    const asked = settled("demo-asked");
++    const plain = settled("demo-plain");
++    using _environment = install([home, asked, plain]);
++    const { useComposerDraftStore } = await import("~/composerDraftStore");
++    useComposerDraftStore
++      .getState()
++      .setPrompt(scopeThreadRef(ENVIRONMENT_ID, asked.id), "Not sent yet");
++    showWorkflows(
++      [run("asked", asked.id), status("Waiting for checks")],
++      [run("plain", plain.id), status("Waiting for checks")],
++    );
++    await using _app = await open(home);
++    await expect.poll(() => [asked, plain].map(sectionOf)).toEqual(["snoozed", "snoozed"]);
++    const pen = () => row(asked)!.querySelector('[data-testid^="sidebar-draft-indicator"]');
++    await expect.poll(pen).not.toBeNull();
++    const name = (thread: FakeThread) =>
++      row(thread)!.querySelector("span.truncate")!.getBoundingClientRect();
++    expect(name(asked).left).toBe(name(plain).left);
++    expect(pen()!.getBoundingClientRect().left).toBeGreaterThanOrEqual(name(asked).right);
 +  });
 +});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d7064ca4e 100644
+index 51e109708f545aa6c362b861cf95a3241b1f0706..9dac444511d43dff9209ee2116dd292f501b1976 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -1,5 +1,25 @@
@@ -15891,19 +15880,18 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
        0 &&
      (settledCount === 0 || scopedProjectGroups.length > 0);
    const showEmptyState = useComposerDraftStore(
-@@ -2524,7 +2594,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2524,7 +2594,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        list.flatMap((thread): SidebarListItem[] => {
          const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
          const outline = outlines.get(key);
 -        if (!outline) return [{ kind: "thread", key, section }];
 +        if (!outline) {
-+          const twoLines = section === "snoozed" && workflowPlaces.has(key);
-+          return [{ kind: "thread", key, section, ...(twoLines ? { twoLines } : {}) }];
++          return [{ kind: "thread", key, section }];
 +        }
          const group = outline.group.id;
          return [
            ...(outline.members[0] === thread
-@@ -2551,10 +2624,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2551,10 +2623,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      // Boring mode keeps a pinned open project or one the user filtered to, so it can start a thread.
      if (
        !hasProjectFolders &&
@@ -15917,7 +15905,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
          settledCount ===
          0
      ) {
-@@ -2563,6 +2639,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2563,6 +2638,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
      const pinnedRows = rowsOf(pinnedThreads, "pinned");
      items.push(...pinnedRows);
@@ -15925,7 +15913,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
      items.push({ kind: "marker", marker: "pinned-divider" });
      const activeRows = rowsOf(activeThreads, "active");
      items.push({ kind: "marker", marker: "active-placeholder" });
-@@ -2571,11 +2648,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2571,11 +2647,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        items.push({ kind: "marker", marker: "working-header" });
        items.push(...rowsOf(visibleWorkingThreads, "working"));
      }
@@ -15945,18 +15933,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
      const settledRows = rowsOf(renderedSettledThreads, "settled");
      items.push({ kind: "marker", marker: "settled-placeholder" });
      items.push(...settledRows);
-@@ -2593,7 +2677,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-             ? ":" + item.group + (item.hidden ? ":hidden" : "")
-             : item.kind === "group" && item.collapsed
-               ? ":collapsed"
--              : ""),
-+              : item.kind === "thread" && item.twoLines
-+                ? ":two-lines"
-+                : ""),
-     )
-     .join("\n");
-   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
-@@ -2633,12 +2719,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2633,12 +2716,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      snoozedShelfExpanded,
      settledShelfExpanded,
      showEmptyState,
@@ -15974,7 +15951,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
      const shelvesUnchanged = previousShelfLayoutKeyRef.current === shelfLayoutKey;
      previousShelfLayoutKeyRef.current = shelfLayoutKey;
      listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
-@@ -2722,9 +2812,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2722,9 +2809,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      if (thread === undefined || listed === undefined) return null;
      // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
      const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;
@@ -15987,7 +15964,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
        activePinned: thread.pinnedAt != null,
        activeSettled: thread.settledOverride === "settled",
        supportsSettlement: serverConfigs.has(thread.environmentId),
-@@ -2767,7 +2859,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -2767,7 +2856,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        )
          return null;
      }
@@ -16002,7 +15979,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
    };
    const dndCollisionDetection =
      draggedKey === undefined
-@@ -3783,7 +3881,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3783,7 +3878,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
    return (
      <SidebarFolderDrop>
@@ -16018,7 +15995,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
        <SidebarContent
          ref={sidebarContentRef}
          className={cn(
-@@ -4028,7 +4133,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4028,7 +4130,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  settledExpanded={settledShelfExpanded}
                  settledVisibleCount={settledVisibleCount}
                  routeThreadKey={routeRowThreadKey}
@@ -16027,7 +16004,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                >
                  <ul
                    ref={attachTreeRef}
-@@ -4070,6 +4175,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4070,6 +4172,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                        const isCard =
                          section === "active" || section === "pinned" || section === "working";
                        const outline = outlines.get(threadKey);
@@ -16035,7 +16012,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                        const rowVariant = outline
                          ? "outline"
                          : folderRow
-@@ -4079,6 +4185,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4079,6 +4182,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
@@ -16044,7 +16021,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                        return (
                          <MemoSortableThreadRow
                            key={threadKey}
-@@ -4090,6 +4198,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4090,6 +4195,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              optimisticDrop !== null
                            }
                            thread={thread}
@@ -16052,7 +16029,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                            variant={rowVariant}
                            lastInGroup={
                              outline?.collapsed === true || outline?.members.at(-1) === thread
-@@ -4114,10 +4223,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4114,10 +4220,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                ? `shelf:${section}`
                                : undefined)
                            }
@@ -16066,7 +16043,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                                  ? "unsettle"
                                  : "settle"
                            }
-@@ -4128,7 +4238,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4128,7 +4235,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            isPinned={thread.pinnedAt != null}
                            dropVerb={
                              dragState?.activeKey === threadKey
@@ -16080,7 +16057,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                                : null
                            }
                            dragOverPinned={
-@@ -4136,12 +4251,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4136,12 +4248,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            }
                            sweepAction={actionSweep?.keys.has(threadKey) ? actionSweep.action : null}
                            snoozedUntil={
@@ -16100,7 +16077,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                            revealRef={routeRowThreadKey === threadKey ? revealActiveRow : undefined}
                            isRouteThread={routeThreadKey === threadKey}
                            readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
-@@ -4297,6 +4417,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4297,6 +4414,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                          continue;
                        }
@@ -16121,7 +16098,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                        if (projectFolders !== null && item.marker === "active-placeholder") {
                          for (const folder of projectFolders) {
                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
-@@ -4305,6 +4439,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4305,6 +4436,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                              <SidebarProjectFolderHeader
                                key={`project-folder:${folder.group.projectKey}`}
                                group={folder.group}
@@ -16129,7 +16106,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                                collapsed={folder.collapsed}
                                hiddenThreads={folder.hiddenThreads}
                                onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
-@@ -4416,13 +4551,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4416,13 +4548,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                marker="snoozed-header"
                                className={cn(workingThreads.length === 0 && "mt-auto")}
                                label={gt({ context: "sidebar section" })`Snoozed`}
@@ -16153,7 +16130,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                            break;
                          case "settled-header":
                            items.push(
-@@ -4430,10 +4574,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4430,10 +4571,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                key="settled-shelf-header"
                                marker="settled-header"
                                className={cn(
@@ -16169,7 +16146,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                                dragging={from !== null}
                                isDropTarget={dragTargetSection === "settled"}
                                toggle={{
-@@ -4442,6 +4589,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4442,6 +4586,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                }}
                              />,
                            );
@@ -16185,7 +16162,7 @@ index 51e109708f545aa6c362b861cf95a3241b1f0706..9969ada6e07d196240bcd8090b32cc9d
                            break;
                          case "settled-placeholder":
                            items.push(
-@@ -4507,7 +4663,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4507,7 +4660,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            ) : null}
          </SidebarGroup>
        </SidebarContent>
@@ -25211,16 +25188,17 @@ index 9fe3b4e18a249db06f3226818db46dbef22ff06a..fd3ba9f3d07ffa5bd4f8bb2a2776d98c
 +  );
  }
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe598936b0f6d4f 100644
+index c0100efffe19f9567722ba8cd815346a2eb71467..ead143e5edb7af5bcd134ea6c1af9bba89a0c8ca 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -1,3 +1,13 @@
+@@ -1,3 +1,14 @@
 +import { useReportCount } from "../workflows/ReportInbox";
 +import type { ThreadWorkflowPlace } from "../workflows/threadWorkflowPlace";
 +import {
 +  useWorkflowPlaceLabel,
 +  WorkflowPlaceLabel,
-+  WorkflowPlaceTooltipLine,
++  WorkflowPlaceTooltipLines,
++  WorkflowTimeLabel,
 +} from "./WorkflowPlaceLabel";
 +import { WorkflowIcon } from "lucide-react";
 +import type { WorkflowBadge } from "./workflowRows.logic";
@@ -25228,7 +25206,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  import { formatModelSlugName } from "@t3tools/shared/model";
  import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
  import { useAtomMount, useAtomValue } from "@effect/atom-react";
-@@ -51,6 +61,7 @@ import {
+@@ -51,6 +62,7 @@ import {
    CircleDotDashedIcon,
    ClockIcon,
    FolderGit2Icon,
@@ -25236,7 +25214,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    GitBranchIcon,
    PinIcon,
    PinOffIcon,
-@@ -66,7 +77,6 @@ import {
+@@ -66,7 +78,6 @@ import {
    useRef,
    useState,
    useSyncExternalStore,
@@ -25244,7 +25222,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    type KeyboardEvent as ReactKeyboardEvent,
    type MouseEvent as ReactMouseEvent,
    type PointerEvent as ReactPointerEvent,
-@@ -94,6 +104,14 @@ import { parseTimestampDate } from "../../timestampFormat";
+@@ -94,6 +105,14 @@ import { parseTimestampDate } from "../../timestampFormat";
  import type { SidebarThreadSummary } from "../../types";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
  import { cn } from "~/lib/utils";
@@ -25259,7 +25237,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  import { textDirection } from "~/textDirection";
  import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
  import {
-@@ -122,6 +140,7 @@ import {
+@@ -122,6 +141,7 @@ import {
    withoutRemovedCheckout,
    useSidebarRowSubscriptionLease,
    setFileDragActive,
@@ -25267,7 +25245,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  } from "../Sidebar.logic";
  import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
  import {
-@@ -202,6 +221,32 @@ function PendingSyncLabel() {
+@@ -202,6 +222,32 @@ function PendingSyncLabel() {
    );
  }
  
@@ -25300,7 +25278,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  // Subscribes to the minute tick itself, so only the label re-renders each
  // minute. The minute is passed as the clock so it is the formatter's input.
  export function RelativeTimeLabel(props: { timestamp: string | null }) {
-@@ -212,12 +257,6 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
+@@ -212,12 +258,6 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
      : formatCompactRelativeTime(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
  }
  
@@ -25313,7 +25291,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  export function JumpHintBadge(props: { label: string }) {
    return (
      <Kbd aria-hidden data-jump-hint>
-@@ -333,6 +372,8 @@ function SidebarThreadTooltip({
+@@ -333,6 +373,8 @@ function SidebarThreadTooltip({
    branchMismatch,
    terminalStatus,
    terminalProcessCount,
@@ -25322,7 +25300,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  }: {
    thread: SidebarThreadSummary;
    project: ProjectFaviconProject | null;
-@@ -351,6 +392,8 @@ function SidebarThreadTooltip({
+@@ -351,6 +393,8 @@ function SidebarThreadTooltip({
    } | null;
    terminalStatus: TerminalStatusIndicator | null;
    terminalProcessCount: number;
@@ -25331,19 +25309,19 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  }) {
    const driverKind = providerEntry?.driverKind ?? null;
    const worktreePath = thread.worktreePath?.trim();
-@@ -472,7 +515,10 @@ function SidebarThreadTooltip({
+@@ -472,7 +516,10 @@ function SidebarThreadTooltip({
              </div>
            </div>
          ) : null}
 -        {thread.runtime?.lastError ? (
-+        {workflowPlace ? <WorkflowPlaceTooltipLine place={workflowPlace} /> : null}
++        {workflowPlace ? <WorkflowPlaceTooltipLines place={workflowPlace} /> : null}
 +        {limitResetAutoResume != null ? (
 +          <LimitResetTooltipLine autoResume={limitResetAutoResume} />
 +        ) : thread.runtime?.lastError ? (
            <div
              className={cn(
                "flex min-w-0 items-center gap-2",
-@@ -595,23 +641,6 @@ export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
+@@ -595,23 +642,6 @@ export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
  const groupedDraftSurfaceClassName = "bg-warning/8 hover:bg-warning/12";
  export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
  
@@ -25367,7 +25345,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
  // useSortable memoizes on its `disabled` object, so a fresh one per render
  // re-renders every row and marker on each sidebar update.
  /**
-@@ -876,6 +905,9 @@ export function ThreadTopStatusLabel(props: {
+@@ -876,6 +906,9 @@ export function ThreadTopStatusLabel(props: {
  }
  
  type SidebarThreadRowProps = {
@@ -25377,7 +25355,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    thread: SidebarThreadSummary;
    // "folder" is a one-line row inside a boring sidebar project folder;
    // "folder-multiline" adds the card's top and bottom line items under it.
-@@ -908,6 +940,8 @@ type SidebarThreadRowProps = {
+@@ -908,6 +941,8 @@ type SidebarThreadRowProps = {
    snoozedUntil: string | null;
    wokeAt: string | null;
    isActive: boolean;
@@ -25386,7 +25364,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    // Set on the active row only; scrolls it into view when a reveal is owed.
    revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
    // Unlike isActive, never true for the ancestor standing in for an open
-@@ -1136,6 +1170,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1136,6 +1171,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    });
    const isWokeStatus = topStatus?.icon === "woke";
  
@@ -25398,7 +25376,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    const branchMismatch = resolveLocalCheckoutBranchMismatch({
      effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
      activeWorktreePath: thread.worktreePath,
-@@ -1173,6 +1212,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1173,6 +1213,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        branchMismatch={branchMismatch}
        terminalStatus={terminalStatus}
        terminalProcessCount={terminalProcessCount}
@@ -25407,7 +25385,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
      />
    );
  
-@@ -1286,7 +1327,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1286,7 +1328,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      setSnoozeGateClock({ key: snoozeGateKey, now: new Date(snoozeGateOpensAt).toISOString() });
    }
    const showSnoozeButton =
@@ -25419,7 +25397,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    // Closing here, not just masking, keeps the menu from reopening when the button returns.
    if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
    const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-@@ -1306,12 +1350,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1306,12 +1351,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    const groupTint =
      variant === "outline" && props.dragInGroup == null ? props.groupTint : undefined;
    const rowSurfaceClassName = cn(
@@ -25434,7 +25412,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
        : isSelected || props.sweepAction !== null
          ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
          : hasUnsentDraft
-@@ -1319,10 +1363,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1319,10 +1364,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                groupTint ? groupedDraftSurfaceClassName : draftSurfaceClassName,
                "text-sidebar-foreground",
              )
@@ -25448,7 +25426,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
        (status === "preparing" || status === "working") &&
        "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
      isFileDragOver && "ring-1 ring-inset ring-primary/70",
-@@ -1364,9 +1408,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1364,9 +1409,32 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        </span>
      ) : null;
  
@@ -25482,14 +25460,13 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
      projectDisplayName: props.projectDisplayName,
      isActive: props.isActive,
    });
-@@ -1385,6 +1452,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1385,6 +1453,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
      (["top", "middle", "bottom"] as const).some((line) =>
        props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
      );
-+  // A slim row shows the reason under the name. Rows in a project folder share one line for both.
-+  const reasonBelow = variant === "slim" && props.workflowPlace !== undefined;
-+  const sharesLineWithReason =
-+    variant !== "card" && !reasonBelow && props.workflowPlace !== undefined;
++  // Only what needs the user is spelled out. Working and Snoozed rows have an icon and a time.
++  const spellsReason = props.workflowPlace?.section === "active";
++  const sharesLineWithReason = variant !== "card" && spellsReason;
    const title = isRenaming ? (
      <ThreadRenameInput
        title={renamingTitle}
@@ -25528,16 +25505,37 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
                    ? "text-secondary-label"
                    : props.isActive ||
                        isWoke ||
-@@ -1651,6 +1725,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1513,6 +1587,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+       <SquarePenIcon aria-hidden className={draftPenClassName} />
+     </SharedTooltipTrigger>
+   ) : null;
++  // Behind the names, so names start at the same place in every row.
++  const rowBadges = (
++    <>
++      {reportBadge}
++      <SidebarWorkflowBadge badge={props.workflowBadge} compact />
++      {draftIndicator}
++    </>
++  );
+   const showPin =
+     props.isPinned && (!sortable?.isDragging || (props.dragOverPinned && props.dropVerb === null));
+   const pinIndicator = showPin ? (
+@@ -1651,6 +1733,24 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    ) : topStatus ? (
      <ThreadTopStatusLabel topStatus={topStatus} status={status} thread={thread} />
    ) : null;
-+  const workflowPlaceNode = props.workflowPlace ? (
++  const workflowPlaceNode = !props.workflowPlace ? null : !spellsReason ? (
++    <WorkflowTimeLabel place={props.workflowPlace}>
++      <RelativeTimeLabel
++        timestamp={props.workflowPlace.run.saidSince ?? props.workflowPlace.run.since}
++      />
++    </WorkflowTimeLabel>
++  ) : (
 +    <WorkflowPlaceLabel
 +      place={props.workflowPlace}
 +      className={variant === "card" ? "max-w-32" : undefined}
 +    />
-+  ) : null;
++  );
 +  const effectiveStatusNode =
 +    workflowPlaceNode !== null && !pendingSync
 +      ? workflowPlaceNode
@@ -25547,7 +25545,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
    const itemNode = (token: SidebarRowToken): ReactNode => {
      switch (token.id) {
        case "projectIcon":
-@@ -1727,7 +1813,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1727,7 +1827,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          return (
            // Inline, the status shrinks last rather than spilling, and its icon matches the line's text.
            <span className="min-w-0 shrink-[0.01] truncate text-secondary-label text-xs tabular-nums [&_svg]:size-3.5">
@@ -25556,18 +25554,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
            </span>
          );
        case "title":
-@@ -1895,7 +1981,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-           : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-         : outline
-           ? "[contain-intrinsic-size:auto_--spacing(6)]"
--          : "[contain-intrinsic-size:auto_--spacing(9)]",
-+          : reasonBelow
-+            ? "[contain-intrinsic-size:auto_--spacing(13.5)]"
-+            : "[contain-intrinsic-size:auto_--spacing(9)]",
-     );
-     // Outline rows show no time, so the hover controls take their own room instead of covering
-     // the traits at the end of the line.
-@@ -1949,10 +2037,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1949,10 +2049,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            card={detailsTooltip}
            disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
            render={
@@ -25579,389 +25566,70 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
                data-sidebar-row={threadKey}
                data-sidebar-parent={props.navigationParent}
                aria-label={accessibility.label}
-@@ -1970,7 +2056,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-                 outline && skipOffscreenClassName,
-                 multiline
-                   ? "flex flex-col justify-center px-2.5 py-1.5"
--                  : "flex h-9 items-center gap-2.5 px-2.5",
-+                  : reasonBelow
-+                    ? "flex items-start gap-2.5 px-2.5 py-1.5"
-+                    : "flex h-9 items-center gap-2.5 px-2.5",
-                 // Lines titles up with the folder name, past its chevron and icon.
-                 outline ? "ps-3" : inFolder && "ps-9",
-               )}
-@@ -1986,184 +2074,224 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
-         >
-           {/* `contents` keeps one-line rows a single flex row. */}
-           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
--            {inFolder || !shows("projectIcon") ? null : (
--              <span
--                className={cn(
--                  "flex shrink-0 items-center transition-opacity",
--                  (!props.isActive || variantAction === "unsettle") &&
--                    DIMMED_PROJECT_ICON_CLASS_NAME,
--                )}
--              >
--                {props.project ? (
--                  <ProjectFavicon
--                    project={props.project}
--                    fallbackProjects={projectIconFallbacks}
--                    className="size-4"
--                  />
--                ) : null}
--              </span>
--            )}
--            {outline && shows("projectIcon") ? projectFavicon : null}
+@@ -2004,7 +2102,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+               </span>
+             )}
+             {outline && shows("projectIcon") ? projectFavicon : null}
 -            {draftIndicator}
--            {title}
--            {outline ? (
--              // The title keeps most of the line: a long machine name truncates first.
--              <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
--                {titleLineItems}
--              </span>
--            ) : multiline ? (
--              titleLineItems
--            ) : null}
--            {pinIndicator}
--            {hostPressureIcon}
--            {multiline || !shows("terminals") ? null : terminalStatusIcon}
--            {multiline || !shows("issues") ? null : issueBadge}
--            {isRegeneratingTitle ? (
--              <span role="status" className="sr-only">
--                <T>Regenerating title</T>
--              </span>
--            ) : null}
--            {sortable?.isDragging ? (
--              dragDestination
--            ) : (
--              <span
--                className={cn(
--                  "relative flex h-6 shrink-0 items-center justify-end",
--                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
--                  props.sweepAction !== null && "hidden",
--                  jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
--                )}
--              >
-+            <div
-+              className={
-+                reasonBelow ? "flex h-6 shrink-0 items-center gap-2.5 empty:hidden" : "contents"
-+              }
-+            >
-+              {inFolder || !shows("projectIcon") ? null : (
+             {title}
+             {outline ? (
+               // The title keeps most of the line: a long machine name truncates first.
+@@ -2016,6 +2113,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+             ) : null}
+             {pinIndicator}
+             {hostPressureIcon}
++            {rowBadges}
+             {multiline || !shows("terminals") ? null : terminalStatusIcon}
+             {multiline || !shows("issues") ? null : issueBadge}
+             {isRegeneratingTitle ? (
+@@ -2030,13 +2128,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                 className={cn(
+                   "relative flex h-6 shrink-0 items-center justify-end",
+                   outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
++                  sharesLineWithReason && "min-w-14 shrink-[9999]",
+                   props.sweepAction !== null && "hidden",
+                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
+                 )}
+               >
                  <span
                    className={cn(
 -                    "inline-flex justify-end tabular-nums text-secondary-label transition-opacity",
--                    hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
--                    // Snooze and Settle are wider than the time, so they take its place instead of
--                    // covering the title. Hidden, it must not take their clicks.
--                    hoverControlRenders &&
--                      ((variantAction === "settle" && showSnoozeButton) || outline) &&
--                      "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
--                    // The open menu takes the row's hover, so it holds the label where hover put it.
--                    snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
-+                    "flex shrink-0 items-center transition-opacity",
-+                    (!props.isActive || variantAction === "unsettle") &&
-+                      DIMMED_PROJECT_ICON_CLASS_NAME,
-                   )}
-                 >
--                  {pendingSync ? (
--                    <span className="text-xs">
--                      <PendingSyncLabel />
--                    </span>
--                  ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
--                    <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
--                      {/* The clock tells a wake time from an age at a glance. */}
--                      <AlarmClockIcon aria-hidden className="size-3" />
--                      <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
--                    </span>
--                  ) : (inFolder || isWokeStatus) && topStatus ? (
--                    // Folder rows have no status line, so the status takes the time slot.
--                    // Outline rows keep the room for the title and show the icon alone.
-+                  {props.project ? (
-+                    <ProjectFavicon
-+                      project={props.project}
-+                      fallbackProjects={projectIconFallbacks}
-+                      className="size-4"
-+                    />
-+                  ) : null}
-+                </span>
-+              )}
-+              {outline && shows("projectIcon") ? projectFavicon : null}
-+              {reportBadge}
-+              <SidebarWorkflowBadge badge={props.workflowBadge} compact />
-+              {draftIndicator}
-+            </div>
-+            <div className={reasonBelow ? "flex min-w-0 flex-1 flex-col" : "contents"}>
-+              <div className={reasonBelow ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-+                {title}
-+                {outline ? (
-+                  // The title keeps most of the line: a long machine name truncates first.
-+                  <span className="flex max-w-[40%] min-w-0 items-center gap-1.5">
-+                    {titleLineItems}
-+                  </span>
-+                ) : multiline ? (
-+                  titleLineItems
-+                ) : null}
-+                {pinIndicator}
-+                {hostPressureIcon}
-+                {multiline || !shows("terminals") ? null : terminalStatusIcon}
-+                {multiline || !shows("issues") ? null : issueBadge}
-+                {isRegeneratingTitle ? (
-+                  <span role="status" className="sr-only">
-+                    <T>Regenerating title</T>
-+                  </span>
-+                ) : null}
-+                {sortable?.isDragging ? (
-+                  dragDestination
-+                ) : (
-+                  <span
-+                    className={cn(
-+                      "relative flex h-6 shrink-0 items-center justify-end",
-+                      outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
-+                      sharesLineWithReason && "min-w-14 shrink-[9999]",
-+                      props.sweepAction !== null && "hidden",
-+                      jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
-+                    )}
-+                  >
-                     <span
-                       className={cn(
--                        "inline-flex items-center gap-1 text-xs font-medium",
--                        topStatus.className,
-+                        "inline-flex min-w-0 justify-end tabular-nums text-secondary-label transition-opacity",
-+                        hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
-+                        // Snooze and Settle are wider than the time, so they take its place instead of
-+                        // covering the title. Hidden, it must not take their clicks.
-+                        hoverControlRenders &&
-+                          ((variantAction === "settle" && showSnoozeButton) || outline) &&
-+                          "group-any-hover/sidebar-row:pointer-events-none group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0",
-+                        // The open menu takes the row's hover, so it holds the label where hover put it.
-+                        snoozeMenuOpen && "pointer-events-none absolute right-0 opacity-0",
-                       )}
-                     >
--                      <TopStatusIcon icon={topStatus.icon} />
--                      {outline ? null : topStatus.label}
--                    </span>
--                  ) : outline ? null : (
--                    <span className="text-xs">
--                      <RelativeTimeLabel
--                        timestamp={
--                          variantAction === "unsettle"
--                            ? resolveSettledThreadTimestamp(thread)
--                            : resolveThreadActivityTimestamp(thread)
--                        }
--                      />
-+                      {pendingSync ? (
-+                        <span className="text-xs">
-+                          <PendingSyncLabel />
-+                        </span>
-+                      ) : workflowPlaceNode !== null && !reasonBelow ? (
-+                        workflowPlaceNode
-+                      ) : variantAction === "unsnooze" &&
-+                        props.snoozedUntil !== null &&
-+                        props.limitResetAutoResume != null ? (
-+                        <LimitResetWakeLabel
-+                          label={limitResetLabel}
-+                          snoozedUntil={props.snoozedUntil}
-+                        />
-+                      ) : variantAction !== "unsnooze" &&
-+                        inFolder &&
-+                        topStatus &&
-+                        !effectiveTopStatus ? (
-+                        outline ? null : (
-+                          <span className="text-xs">
-+                            <RelativeTimeLabel
-+                              timestamp={
-+                                variantAction === "unsettle"
-+                                  ? resolveSettledThreadTimestamp(thread)
-+                                  : resolveThreadActivityTimestamp(thread)
-+                              }
-+                            />
-+                          </span>
-+                        )
-+                      ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
-+                        <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
-+                          {/* The clock tells a wake time from an age at a glance. */}
-+                          <AlarmClockIcon aria-hidden className="size-3" />
-+                          <SnoozeWakeLabel snoozedUntil={props.snoozedUntil} />
-+                        </span>
-+                      ) : (inFolder || isWokeStatus) && topStatus ? (
-+                        // Folder rows have no status line, so the status takes the time slot.
-+                        // Outline rows keep the room for the title and show the icon alone.
-+                        <span
-+                          className={cn(
-+                            "inline-flex items-center gap-1 text-xs font-medium",
-+                            topStatus.className,
-+                          )}
-+                        >
-+                          <TopStatusIcon icon={topStatus.icon} />
-+                          {outline ? null : topStatus.label}
-+                        </span>
-+                      ) : outline ? null : (
-+                        <span className="text-xs">
-+                          <RelativeTimeLabel
-+                            timestamp={
-+                              variantAction === "unsettle"
-+                                ? resolveSettledThreadTimestamp(thread)
-+                                : resolveThreadActivityTimestamp(thread)
-+                            }
-+                          />
-+                        </span>
-+                      )}
++                    "inline-flex min-w-0 justify-end tabular-nums text-secondary-label transition-opacity",
+                     hoverControlRenders && "group-any-hover/sidebar-row:opacity-0",
+                     // Snooze and Settle are wider than the time, so they take its place instead of
+                     // covering the title. Hidden, it must not take their clicks.
+@@ -2051,6 +2150,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                     <span className="text-xs">
+                       <PendingSyncLabel />
                      </span>
--                  )}
--                </span>
--                {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
--                  <button
--                    type="button"
--                    aria-label={gt`Wake thread now`}
--                    onClick={handleUnsnoozeClick}
--                    onPointerDown={handleActionPointerDown}
--                    className={cn(
--                      "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
--                      controlsTakeRoom,
--                    )}
--                  >
--                    <AlarmClockOffIcon className="mb-px size-3" />
--                  </button>
--                ) : variantAction === "unsettle" ? (
--                  <SharedTooltipTrigger
--                    side="right"
--                    render={
-+                    {!hoverControlRenders ? null : variantAction === "unsnooze" ? (
-                       <button
-                         type="button"
--                        aria-label={gt`Un-settle thread`}
--                        onClick={handleUnsettleClick}
-+                        aria-label={gt`Wake thread now`}
-+                        onClick={handleUnsnoozeClick}
-                         onPointerDown={handleActionPointerDown}
-                         className={cn(
-                           "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-                           controlsTakeRoom,
-                         )}
--                      />
--                    }
--                    label={
--                      <>
--                        <T>Un-settle thread</T>
--                      </>
--                    }
--                  >
--                    <Undo2Icon className="mb-px size-3.5" />
--                  </SharedTooltipTrigger>
--                ) : (
--                  <span
--                    className={cn(
--                      "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
--                      showSnoozeButton && "group-any-hover/sidebar-row:static",
--                      controlsTakeRoom,
--                      showSnoozeButton && "has-[:focus-visible]:static",
--                      snoozeMenuOpen && "pointer-events-auto static opacity-100",
--                    )}
--                  >
--                    {showSnoozeButton ? (
--                      <SnoozeMenuButton
--                        open={snoozeMenuOpen}
--                        onOpenChange={setSnoozeMenuOpen}
--                        onSnooze={handleSnoozePreset}
--                        timestampFormat={props.timestampFormat}
--                        environmentId={thread.environmentId}
--                        onDismissWoke={handleDismissWoke}
--                      />
--                    ) : null}
--                    {props.settlementSupported ? (
-+                      >
-+                        <AlarmClockOffIcon className="mb-px size-3" />
-+                      </button>
-+                    ) : variantAction === "unsettle" ? (
-                       <SharedTooltipTrigger
-                         side="right"
-                         render={
-                           <button
-                             type="button"
--                            aria-label={gt`Settle thread`}
--                            onClick={handleSettleClick}
-+                            aria-label={gt`Un-settle thread`}
-+                            onClick={handleUnsettleClick}
-                             onPointerDown={handleActionPointerDown}
--                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
-+                            className={cn(
-+                              "pointer-events-none absolute inset-y-0 right-0 -mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-+                              controlsTakeRoom,
-+                            )}
-                           />
-                         }
-                         label={
-                           <>
--                            <T>Settle thread</T>
-+                            <T>Un-settle thread</T>
-                           </>
-                         }
-                       >
--                        <CheckIcon className="size-3" />
-+                        <Undo2Icon className="mb-px size-3.5" />
-                       </SharedTooltipTrigger>
--                    ) : null}
-+                    ) : (
-+                      <span
-+                        className={cn(
-+                          "pointer-events-none absolute inset-y-0 right-0 -mr-2 flex items-stretch self-stretch opacity-0 transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:opacity-100",
-+                          showSnoozeButton && "group-any-hover/sidebar-row:static",
-+                          controlsTakeRoom,
-+                          showSnoozeButton && "has-[:focus-visible]:static",
-+                          snoozeMenuOpen && "pointer-events-auto static opacity-100",
-+                        )}
-+                      >
-+                        {showSnoozeButton ? (
-+                          <SnoozeMenuButton
-+                            open={snoozeMenuOpen}
-+                            onOpenChange={setSnoozeMenuOpen}
-+                            onSnooze={handleSnoozePreset}
-+                            timestampFormat={props.timestampFormat}
-+                            environmentId={thread.environmentId}
-+                            onDismissWoke={handleDismissWoke}
-+                          />
-+                        ) : null}
-+                        {props.settlementSupported ? (
-+                          <SharedTooltipTrigger
-+                            side="right"
-+                            render={
-+                              <button
-+                                type="button"
-+                                aria-label={gt`Settle thread`}
-+                                onClick={handleSettleClick}
-+                                onPointerDown={handleActionPointerDown}
-+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
-+                              />
-+                            }
-+                            label={
-+                              <>
-+                                <T>Settle thread</T>
-+                              </>
-+                            }
-+                          >
-+                            <CheckIcon className="size-3" />
-+                          </SharedTooltipTrigger>
-+                        ) : null}
++                  ) : workflowPlaceNode !== null ? (
++                    workflowPlaceNode
++                  ) : variantAction === "unsnooze" &&
++                    props.snoozedUntil !== null &&
++                    props.limitResetAutoResume != null ? (
++                    <LimitResetWakeLabel
++                      label={limitResetLabel}
++                      snoozedUntil={props.snoozedUntil}
++                    />
++                  ) : variantAction !== "unsnooze" &&
++                    inFolder &&
++                    topStatus &&
++                    !effectiveTopStatus ? (
++                    outline ? null : (
++                      <span className="text-xs">
++                        <RelativeTimeLabel
++                          timestamp={
++                            variantAction === "unsettle"
++                              ? resolveSettledThreadTimestamp(thread)
++                              : resolveThreadActivityTimestamp(thread)
++                          }
++                        />
 +                      </span>
-+                    )}
-+                    {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
-                   </span>
-                 )}
--                {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
--              </span>
--            )}
--            {props.sweepAction !== null ? dragDestination : null}
-+                {props.sweepAction !== null ? dragDestination : null}
-+              </div>
-+              {reasonBelow && props.workflowPlace ? (
-+                <WorkflowPlaceLabel place={props.workflowPlace} className="mt-0.5 min-h-4" />
-+              ) : null}
-+            </div>
-           </div>
-           {multiline ? metaLine : null}
-         </ThreadHoverCardTrigger>
-@@ -2172,7 +2300,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
++                    )
+                   ) : variantAction === "unsnooze" && props.snoozedUntil !== null ? (
+                     <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                       {/* The clock tells a wake time from an age at a glance. */}
+@@ -2172,7 +2295,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    }
  
    return (
@@ -25970,7 +25638,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
        data-thread-item={threadKey}
        data-sidebar-section={props.section}
        {...sortableRootProps}
-@@ -2180,7 +2308,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2180,7 +2303,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
        // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
        // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
        className={cn(
@@ -25979,7 +25647,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
          sortable?.isDragging && "relative z-20",
          props.dragInGroup && "ps-5",
        )}
-@@ -2190,10 +2318,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2190,10 +2313,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          card={detailsTooltip}
          disabled={isRenaming || snoozeMenuOpen || sortable?.isDragging || props.preview}
          render={
@@ -25991,7 +25659,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
              data-sidebar-row={threadKey}
              data-sidebar-parent={props.navigationParent}
              aria-label={accessibility.label}
-@@ -2211,15 +2337,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2211,15 +2332,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            />
          }
        >
@@ -26008,16 +25676,22 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
            <div
              className={cn(
                "flex min-w-0 gap-1.5",
-@@ -2234,6 +2352,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2234,13 +2347,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                  LINE_BADGE_ROOM_CLASS_NAME,
                )}
              >
-+              {reportBadge}
-+              <SidebarWorkflowBadge badge={props.workflowBadge} compact />
-               {draftIndicator}
+-              {draftIndicator}
                {renderLine("top", topTokens.slice(0, leadingTopTokens))}
                {/* Left of the status slot, the pin would slide when hover swaps the
-@@ -2266,8 +2386,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+                   label for the wider row controls. */}
+               {pinIndicator}
+               {hostPressureIcon}
+               {renderLine("top", topTokens.slice(leadingTopTokens))}
++              {rowBadges}
+             </div>
+             {sortable?.isDragging ? (
+               dragDestination
+@@ -2266,8 +2379,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                      "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                    )}
                  >
@@ -26028,7 +25702,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
                    ) : timeInStatusSlot ? (
                      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
                    ) : null}
-@@ -2310,7 +2430,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2310,7 +2423,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                          onDismissWoke={handleDismissWoke}
                        />
                      ) : null}
@@ -26057,7 +25731,7 @@ index c0100efffe19f9567722ba8cd815346a2eb71467..9f8e153e7b657ecac9abd0b44fe59893
                        <SharedTooltipTrigger
                          side="right"
                          render={
-@@ -2355,9 +2495,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2355,9 +2488,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              </div>
            )}
            {metaLine}
@@ -26681,14 +26355,16 @@ index 0000000000000000000000000000000000000000..46a0dcbb3a4bf14c7926b202887ddbe3
 +}
 diff --git a/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx b/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..33c148f5f0b79344acaf8d009340b24c5fb15da4
+index 0000000000000000000000000000000000000000..e581d6dd65f4e7ba41bd98e0446123e4c1ad9b9a
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/WorkflowPlaceLabel.tsx
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,82 @@
 +import { part, plural, useGT } from "gt-react";
 +import { WorkflowIcon } from "lucide-react";
++import type { ReactNode } from "react";
 +
 +import { cn } from "../../lib/utils";
++import { NamedIcon } from "../NamedIcon";
 +import type { ThreadWorkflowPlace } from "../workflows/threadWorkflowPlace";
 +
 +export function useWorkflowPlaceLabel(place: ThreadWorkflowPlace | undefined): string | null {
@@ -26696,7 +26372,7 @@ index 0000000000000000000000000000000000000000..33c148f5f0b79344acaf8d009340b24c
 +  if (!place) return null;
 +  const {
 +    run: { reason },
-+    more,
++    others: { length: more },
 +  } = place;
 +  return more === 0
 +    ? reason
@@ -26729,25 +26405,41 @@ index 0000000000000000000000000000000000000000..33c148f5f0b79344acaf8d009340b24c
 +      <span aria-hidden className="truncate" dir="auto">
 +        {place.run.reason}
 +      </span>
-+      {place.more > 0 ? (
++      {place.others.length > 0 ? (
 +        <span aria-hidden className="shrink-0 tabular-nums">
-+          +{place.more}
++          +{place.others.length}
 +        </span>
 +      ) : null}
 +    </span>
 +  );
 +}
 +
-+export function WorkflowPlaceTooltipLine({ place }: { place: ThreadWorkflowPlace }) {
-+  const label = useWorkflowPlaceLabel(place);
++/** What a thread's workflow does or waits for, as an icon before the time it has taken. */
++export function WorkflowTimeLabel({
++  place: { run },
++  children,
++}: {
++  place: ThreadWorkflowPlace;
++  children: ReactNode;
++}) {
 +  return (
-+    <div className="flex min-w-0 items-center gap-2 text-info">
-+      <WorkflowIcon aria-hidden className="size-3 shrink-0 stroke-current" />
++    <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
++      <NamedIcon name={run.icon} className="size-3" />
++      {children}
++    </span>
++  );
++}
++
++/** What every live run of the thread says, the one its row shows first. */
++export function WorkflowPlaceTooltipLines({ place }: { place: ThreadWorkflowPlace }) {
++  return [place.run, ...place.others].map((run) => (
++    <div key={run.runId} className="flex min-w-0 items-center gap-2 text-info">
++      <NamedIcon name={run.icon} className="size-3 shrink-0 stroke-current" />
 +      <div className="min-w-0 wrap-break-word" dir="auto">
-+        {label}
++        {run.reason}
 +      </div>
 +    </div>
-+  );
++  ));
 +}
 diff --git a/apps/web/src/components/sidebar/threadWorkflowPlaces.ts b/apps/web/src/components/sidebar/threadWorkflowPlaces.ts
 new file mode 100644
@@ -35598,10 +35290,10 @@ index 0000000000000000000000000000000000000000..28fde9e7e9e6c2fceb44996915eedda7
 +  });
 diff --git a/apps/web/src/components/workflows/threadWorkflowFacts.ts b/apps/web/src/components/workflows/threadWorkflowFacts.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..f950caaad5d24e53e090230560fb46ad60891821
+index 0000000000000000000000000000000000000000..eaec829b5cdd2abb6b5d9f3ee3dbfa94d3ded340
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowFacts.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,39 @@
 +import type { WorkflowRun } from "@t3tools/contracts/workflow";
 +
 +import type { WorkflowStatus } from "./workflowStatus.logic";
@@ -35623,6 +35315,12 @@ index 0000000000000000000000000000000000000000..f950caaad5d24e53e090230560fb46ad
 +  readonly reason: string;
 +  /** When it last changed. */
 +  readonly since: string;
++  /** One of `WAITS_FOR` in `workflowStatus.logic.ts`, which ranks several waits. */
++  readonly waitsFor?: string | undefined;
++  /** The name of the Lucide icon the run gave its status. */
++  readonly icon?: string | undefined;
++  /** Since when `reason` holds, for the time beside the icon. */
++  readonly saidSince: string;
 +}
 +
 +/**
@@ -35637,10 +35335,10 @@ index 0000000000000000000000000000000000000000..f950caaad5d24e53e090230560fb46ad
 +}
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.test.ts b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff7fdea449e670f829e3348b809be5ec1c455bde
+index 0000000000000000000000000000000000000000..aaeea38520c3e8f9b61a87d6548e4274b4095d17
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.test.ts
-@@ -0,0 +1,123 @@
+@@ -0,0 +1,134 @@
 +import { expect, it } from "vite-plus/test";
 +
 +import {
@@ -35678,7 +35376,7 @@ index 0000000000000000000000000000000000000000..ff7fdea449e670f829e3348b809be5ec
 +  });
 +const shown = (runs: readonly ThreadWorkflowRun[]) => {
 +  const result = place(runs);
-+  return result && [result.section, result.run.runId, result.more];
++  return result && [result.section, result.run.runId, result.others.length];
 +};
 +
 +it("moves only a thread that would sit in Settled", () => {
@@ -35757,6 +35455,17 @@ index 0000000000000000000000000000000000000000..ff7fdea449e670f829e3348b809be5ec
 +  );
 +});
 +
++it("shows the wait that matters most, whatever changed last", () => {
++  const merge = run("merge", { waitsFor: "pull-request", since: at(9) });
++  const review = run("review", { waitsFor: "review" });
++  const unknown = run("unknown", { waitsFor: "moonlight", since: at(20) });
++  const silent = run("silent", { since: at(10) });
++  expect(shown([merge, unknown, review, silent])).toEqual(["snoozed", "review", 3]);
++  expect(shown([silent, merge, unknown])?.[1]).toBe("merge");
++  expect(shown([silent, unknown])?.[1]).toBe("unknown");
++  expect(place([merge, review])?.others).toEqual([merge]);
++});
++
 +it("breaks equal times the same way in any order", () => {
 +  for (const fields of [busy, {}, { needsPerson: true }]) {
 +    const pair = [run("a", fields), run("b", fields)];
@@ -35766,11 +35475,13 @@ index 0000000000000000000000000000000000000000..ff7fdea449e670f829e3348b809be5ec
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowPlace.ts b/apps/web/src/components/workflows/threadWorkflowPlace.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111a6e7383d
+index 0000000000000000000000000000000000000000..4975a78c2bed5103382ea9589c844f358b07995f
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowPlace.ts
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,81 @@
 +import * as Schema from "effect/Schema";
++
++import { knownWait, WAITS_FOR } from "./workflowStatus.logic";
 +
 +/** What the place of a thread depends on, for one live run it owns. */
 +export const ThreadWorkflowRun = Schema.Struct({
@@ -35783,6 +35494,10 @@ index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111
 +  busyFrom: Schema.NullOr(Schema.String),
 +  reason: Schema.String,
 +  since: Schema.String,
++  waitsFor: Schema.optional(Schema.String),
++  icon: Schema.optional(Schema.String),
++  /** Missing in what an older version remembered. */
++  saidSince: Schema.optional(Schema.String),
 +});
 +export type ThreadWorkflowRun = typeof ThreadWorkflowRun.Type;
 +
@@ -35790,8 +35505,8 @@ index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111
 +  readonly section: "active" | "working" | "snoozed";
 +  /** The run that decides, which gives the row its reason. */
 +  readonly run: ThreadWorkflowRun;
-+  /** How many more live runs the thread owns. */
-+  readonly more: number;
++  /** The other live runs the thread owns. */
++  readonly others: readonly ThreadWorkflowRun[];
 +}
 +
 +const latest = (runs: readonly ThreadWorkflowRun[], at: "startedAt" | "since") =>
@@ -35799,6 +35514,8 @@ index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111
 +    (left, right) =>
 +      Date.parse(right[at]) - Date.parse(left[at]) || left.runId.localeCompare(right.runId),
 +  )[0];
++
++const waitRank = (run: ThreadWorkflowRun) => WAITS_FOR.indexOf(knownWait(run.waitsFor));
 +
 +/** Where the sidebar shows a thread instead of Settled, or null to leave it where it is. */
 +export function threadWorkflowPlace(input: {
@@ -35811,23 +35528,29 @@ index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111
 +}): ThreadWorkflowPlace | null {
 +  const { runs } = input;
 +  if (!input.settled || input.settledByUser) return null;
-+  const more = runs.length - 1;
++  const placed = (section: ThreadWorkflowPlace["section"], run: ThreadWorkflowRun) => ({
++    section,
++    run,
++    others: runs.filter((other) => other !== run),
++  });
 +  const person = latest(
 +    runs.filter((run) => run.ask !== "none" || run.needsPerson),
 +    "since",
 +  );
 +  if (person) {
-+    return runs.some((run) => run.ask === "listed")
-+      ? null
-+      : { section: "active", run: person, more };
++    return runs.some((run) => run.ask === "listed") ? null : placed("active", person);
 +  }
 +  const busy = latest(
 +    runs.filter((run) => run.busyFrom !== null && Date.parse(run.busyFrom) <= input.nowMs),
 +    "startedAt",
 +  );
-+  if (busy) return input.workingShelfEnabled ? { section: "working", run: busy, more } : null;
-+  const waiting = latest(runs, "since");
-+  return waiting ? { section: "snoozed", run: waiting, more } : null;
++  if (busy) return input.workingShelfEnabled ? placed("working", busy) : null;
++  const first = Math.min(...runs.map(waitRank));
++  const waiting = latest(
++    runs.filter((run) => waitRank(run) === first),
++    "since",
++  );
++  return waiting ? placed("snoozed", waiting) : null;
 +}
 +
 +/** The runs that wait for a person. An open question is no such wait: it shows on its own. */
@@ -35839,10 +35562,10 @@ index 0000000000000000000000000000000000000000..90b99f7a5387a002acc4719f79c9f111
 +  runs.map(({ busyFrom }) => ({ snoozedUntil: busyFrom }));
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.test.ts b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..3ef03169add1361ec587a7c08547d858619a15d1
+index 0000000000000000000000000000000000000000..a477d44cb5d7ac92cde79dda34af3cac29fed047
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,311 @@
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  WorkflowQuestion,
@@ -36103,6 +35826,40 @@ index 0000000000000000000000000000000000000000..3ef03169add1361ec587a7c08547d858
 +  expect(test.alpha()?.[0]?.busyFrom).toBe("2030-01-01T00:05:00.000Z");
 +});
 +
++it("tells what a run waits for and since when, across short pauses", () => {
++  const test = harness();
++  test.list([run("a")]);
++  const say = (minute: number, now: string, fields = {}) =>
++    status(now, { at: new Date(Date.UTC(2030, 0, 1, 0, minute)).toISOString(), ...fields });
++  const review = { waitsFor: "review" };
++  const since = (...steps: readonly WorkflowStep[]) => {
++    test.answer(run("a"), steps);
++    const { waitsFor, saidSince } = test.alpha()![0]!;
++    return [waitsFor, saidSince?.slice(11, 16)];
++  };
++  const looking = { state: "working", waitsFor: "review" };
++  const steps = [say(1, "Waiting for checks"), say(5, "In review", review)];
++  expect(since()).toEqual([undefined, "00:00"]);
++  expect(since(steps[0]!)).toEqual([undefined, "00:01"]);
++  expect(since(...steps, say(9, "In review", review))).toEqual(["review", "00:05"]);
++  expect(since(...steps, say(8, "Looking", looking))).toEqual([undefined, "00:08"]);
++  expect(since(...steps, say(8, "Looking"), say(9, "In review", review))[1]).toBe("00:05");
++  expect(since(...steps, say(8, "Looking"), say(10, "In review", review))[1]).toBe("00:10");
++});
++
++it("takes the icon a run names, and reads the rest of a status with one it cannot draw", () => {
++  const test = harness();
++  test.list([run("a")]);
++  const icon = (value: unknown) => {
++    test.answer(run("a"), [status("Building", { icon: value })]);
++    const { icon: name, reason } = test.alpha()![0]!;
++    return [name, reason];
++  };
++  expect(icon({ kind: "lucide", name: "pickaxe" })).toEqual(["pickaxe", "Building"]);
++  for (const other of [undefined, null, "pickaxe", { kind: "emoji", emoji: "🌙" }])
++    expect(icon(other)).toEqual([undefined, "Building"]);
++});
++
 +it("lets a layer correct the facts of a run, but not hide its question", () => {
 +  const test = harness({}, (facts, { run: owned, status: said, parent }) =>
 +    owned.workflow === "demo-child" && said?.now === "Ready" && parent
@@ -36122,10 +35879,10 @@ index 0000000000000000000000000000000000000000..3ef03169add1361ec587a7c08547d858
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.ts b/apps/web/src/components/workflows/threadWorkflowRuns.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b8b9a085a4897708e6bced475b5380872701c1da
+index 0000000000000000000000000000000000000000..cc96a9e4bbc2f89f0d6c7f84348331d9f5835c6d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.ts
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,271 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -36151,7 +35908,7 @@ index 0000000000000000000000000000000000000000..b8b9a085a4897708e6bced475b538087
 +} from "./threadWorkflowFacts";
 +import { ThreadWorkflowRun } from "./threadWorkflowPlace";
 +import { unlistedRun, workflowAttentionAtom, type AttentionItem } from "./workflowAttention";
-+import { workflowSituations, type WorkflowSituation } from "./workflowStatus.logic";
++import { statusIconName, workflowSituations, type WorkflowSituation } from "./workflowStatus.logic";
 +
 +const storageKey = "t3:thread-workflow-runs:v1";
 +const EMPTY_RUNS: readonly ThreadWorkflowRun[] = [];
@@ -36178,6 +35935,20 @@ index 0000000000000000000000000000000000000000..b8b9a085a4897708e6bced475b538087
 +
 +const WORKING_COUNTS_AFTER_MS = 2 * 60 * 1000;
 +
++/** Since when a run says what it says now. A shorter pause in between does not start it over. */
++function saidSince(situations: readonly WorkflowSituation[]): string | undefined {
++  const current = situations.at(-1);
++  let since = current?.since;
++  let index = situations.length - 1;
++  while (current && since && --index >= 0) {
++    const { status, since: from } = situations[index]!;
++    const until = situations[index + 1]!.since;
++    if (Date.parse(since) - Date.parse(until) >= WORKING_COUNTS_AFTER_MS) break;
++    if (status.now === current.status.now && status.state === current.status.state) since = from;
++  }
++  return since;
++}
++
 +/** From when a run counts as busy: while an agent runs, or once it has been working for a while. */
 +function busyFrom(
 +  run: WorkflowRun,
@@ -36199,10 +35970,14 @@ index 0000000000000000000000000000000000000000..b8b9a085a4897708e6bced475b538087
 +  { run, status }: OwnedWorkflowRun,
 +  detail: WorkflowRunDetail | null,
 +): WorkflowRunFacts {
++  const situations = workflowSituations(detail?.steps ?? []);
 +  return {
 +    needsPerson: status?.needsPerson === true,
-+    busyFrom: busyFrom(run, detail, workflowSituations(detail?.steps ?? [])),
++    busyFrom: busyFrom(run, detail, situations),
 +    reason: status?.now ?? titleOf(run),
++    waitsFor: status?.state === "waiting" ? status.waitsFor : undefined,
++    icon: statusIconName(status),
++    saidSince: saidSince(situations) ?? run.startedAt,
 +    since: status && Date.parse(status.at) > Date.parse(run.updatedAt) ? status.at : run.updatedAt,
 +  };
 +}
@@ -40206,10 +39981,10 @@ index 0000000000000000000000000000000000000000..e63530f34c9d41da93030c12783f1f6d
 +});
 diff --git a/apps/web/src/components/workflows/workflowStatus.logic.ts b/apps/web/src/components/workflows/workflowStatus.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6b312e1b2a72a6ec02aec222e8465a8262dc990d
+index 0000000000000000000000000000000000000000..8ef6d981ac9693765d706fa95ae6fe0f4e694980
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowStatus.logic.ts
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,100 @@
 +import type { WorkflowStep } from "@t3tools/contracts/workflow";
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
@@ -40223,6 +39998,10 @@ index 0000000000000000000000000000000000000000..6b312e1b2a72a6ec02aec222e8465a82
 +  now: Text,
 +  state: Schema.Literals(["waiting", "working", "blocked", "done"]),
 +  needsPerson: Schema.optional(Schema.Boolean),
++  /** One of `WAITS_FOR`. Any other word counts as `other`. */
++  waitsFor: Schema.optional(Schema.String),
++  /** Unchecked here, so an icon this client cannot draw does not cost the rest of the record. */
++  icon: Schema.optional(Schema.Unknown),
 +  facts: Schema.optional(
 +    Schema.Array(Schema.Struct({ label: Text, value: Text, ok: Schema.NullOr(Schema.Boolean) })),
 +  ),
@@ -40245,6 +40024,33 @@ index 0000000000000000000000000000000000000000..6b312e1b2a72a6ec02aec222e8465a82
 +const decodeStatus = Schema.decodeUnknownOption(StatusRecord);
 +
 +export type WorkflowStatus = typeof StatusRecord.Type;
++
++const decodeIcon = Schema.decodeUnknownOption(
++  Schema.Struct({ kind: Schema.Literal("lucide"), name: Schema.String }),
++);
++
++/** The name of the Lucide icon a status carries, whether or not this client has it. */
++export const statusIconName = (status: WorkflowStatus | null): string | undefined =>
++  Option.getOrUndefined(decodeIcon(status?.icon))?.name;
++
++/** What a run can say it waits for. Of several waits, a row shows the one that comes first here. */
++export const WAITS_FOR = [
++  "approval",
++  "review",
++  "checks",
++  "qa",
++  "reply",
++  "dependency",
++  "machine",
++  "pull-request",
++  "meeting",
++  "release",
++  "other",
++] as const;
++export type WaitsFor = (typeof WAITS_FOR)[number];
++
++export const knownWait = (word: string | undefined): WaitsFor =>
++  WAITS_FOR.find((known) => known === word) ?? "other";
 +
 +/** The situation a workflow journaled as `status/<slug>`, or null when this client cannot read it. */
 +function statusForStep(step: WorkflowStep): WorkflowStatus | null {
