@@ -35562,10 +35562,10 @@ index 0000000000000000000000000000000000000000..4975a78c2bed5103382ea9589c844f35
 +  runs.map(({ busyFrom }) => ({ snoozedUntil: busyFrom }));
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.test.ts b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..a477d44cb5d7ac92cde79dda34af3cac29fed047
+index 0000000000000000000000000000000000000000..47b8a37040697cd9ae2c6ef966000885b0273ef2
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.test.ts
-@@ -0,0 +1,311 @@
+@@ -0,0 +1,316 @@
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type {
 +  WorkflowQuestion,
@@ -35827,7 +35827,7 @@ index 0000000000000000000000000000000000000000..a477d44cb5d7ac92cde79dda34af3cac
 +});
 +
 +it("tells what a run waits for and since when, across short pauses", () => {
-+  const test = harness();
++  const test = harness({}, (facts) => facts);
 +  test.list([run("a")]);
 +  const say = (minute: number, now: string, fields = {}) =>
 +    status(now, { at: new Date(Date.UTC(2030, 0, 1, 0, minute)).toISOString(), ...fields });
@@ -35845,6 +35845,11 @@ index 0000000000000000000000000000000000000000..a477d44cb5d7ac92cde79dda34af3cac
 +  expect(since(...steps, say(8, "Looking", looking))).toEqual([undefined, "00:08"]);
 +  expect(since(...steps, say(8, "Looking"), say(9, "In review", review))[1]).toBe("00:05");
 +  expect(since(...steps, say(8, "Looking"), say(10, "In review", review))[1]).toBe("00:10");
++  const taken = say(5, "In review", { ...review, since: "2029-12-31T20:00:00.000Z" });
++  expect(since(taken)[1]).toBe("20:00");
++  expect(since(taken, say(8, "In review", review))[1]).toBe("20:00");
++  expect(since(taken, say(8, "Looking"), say(9, "In review", review))[1]).toBe("20:00");
++  expect(since(taken, say(8, "Looking"), say(10, "In review", review))[1]).toBe("00:10");
 +});
 +
 +it("takes the icon a run names, and reads the rest of a status with one it cannot draw", () => {
@@ -35879,10 +35884,10 @@ index 0000000000000000000000000000000000000000..a477d44cb5d7ac92cde79dda34af3cac
 +});
 diff --git a/apps/web/src/components/workflows/threadWorkflowRuns.ts b/apps/web/src/components/workflows/threadWorkflowRuns.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..cc96a9e4bbc2f89f0d6c7f84348331d9f5835c6d
+index 0000000000000000000000000000000000000000..143b400a8e35ad7b3fc3a3648db87cbff045c4e4
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadWorkflowRuns.ts
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,281 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -35908,7 +35913,12 @@ index 0000000000000000000000000000000000000000..cc96a9e4bbc2f89f0d6c7f84348331d9
 +} from "./threadWorkflowFacts";
 +import { ThreadWorkflowRun } from "./threadWorkflowPlace";
 +import { unlistedRun, workflowAttentionAtom, type AttentionItem } from "./workflowAttention";
-+import { statusIconName, workflowSituations, type WorkflowSituation } from "./workflowStatus.logic";
++import {
++  earlier,
++  statusIconName,
++  workflowSituations,
++  type WorkflowSituation,
++} from "./workflowStatus.logic";
 +
 +const storageKey = "t3:thread-workflow-runs:v1";
 +const EMPTY_RUNS: readonly ThreadWorkflowRun[] = [];
@@ -35939,14 +35949,19 @@ index 0000000000000000000000000000000000000000..cc96a9e4bbc2f89f0d6c7f84348331d9
 +function saidSince(situations: readonly WorkflowSituation[]): string | undefined {
 +  const current = situations.at(-1);
 +  let since = current?.since;
++  let began = current?.began;
 +  let index = situations.length - 1;
-+  while (current && since && --index >= 0) {
-+    const { status, since: from } = situations[index]!;
++  while (current && since && began && --index >= 0) {
++    const situation = situations[index]!;
++    const { status } = situation;
 +    const until = situations[index + 1]!.since;
 +    if (Date.parse(since) - Date.parse(until) >= WORKING_COUNTS_AFTER_MS) break;
-+    if (status.now === current.status.now && status.state === current.status.state) since = from;
++    if (status.now === current.status.now && status.state === current.status.state) {
++      since = situation.since;
++      began = earlier(began, situation.began);
++    }
 +  }
-+  return since;
++  return began;
 +}
 +
 +/** From when a run counts as busy: while an agent runs, or once it has been working for a while. */
@@ -39684,7 +39699,7 @@ index 0000000000000000000000000000000000000000..4961f27c41739948dd865821834b7a38
 +}
 diff --git a/apps/web/src/components/workflows/workflowRunView.logic.ts b/apps/web/src/components/workflows/workflowRunView.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ed8cfebab1c76c6b9a4400d42d786bff96a9d542
+index 0000000000000000000000000000000000000000..b519b7760d5fdd1d9dba91eba4293ccbef84996e
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowRunView.logic.ts
 @@ -0,0 +1,111 @@
@@ -39773,7 +39788,7 @@ index 0000000000000000000000000000000000000000..ed8cfebab1c76c6b9a4400d42d786bff
 +    line: status.now,
 +    heading: status.now,
 +    tone: tones[status.state],
-+    since: current.since,
++    since: current.began,
 +  };
 +}
 +
@@ -39801,10 +39816,10 @@ index 0000000000000000000000000000000000000000..ed8cfebab1c76c6b9a4400d42d786bff
 +}
 diff --git a/apps/web/src/components/workflows/workflowStatus.logic.test.ts b/apps/web/src/components/workflows/workflowStatus.logic.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..e63530f34c9d41da93030c12783f1f6db62ff903
+index 0000000000000000000000000000000000000000..32924b24a4a7494d85b69197ef8e6e79c0c6d0db
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowStatus.logic.test.ts
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,188 @@
 +import type { WorkflowRunNode } from "@t3tools/client-runtime/workflows";
 +import type { WorkflowRun, WorkflowStep } from "@t3tools/contracts/workflow";
 +import { describe, expect, it } from "vite-plus/test";
@@ -39902,6 +39917,20 @@ index 0000000000000000000000000000000000000000..e63530f34c9d41da93030c12783f1f6d
 +    expect(rest).toEqual([]);
 +    expect(only).toMatchObject({ since: at(1), status: { facts } });
 +  });
++
++  it.each([
++    ["an earlier start", at(1), at(1)],
++    ["a start in another time zone", "2030-01-01T02:01:00+02:00", "2030-01-01T02:01:00+02:00"],
++    ["no start", undefined, at(5)],
++    ["a start that is no time", "yesterday", at(5)],
++    ["a start that is no text", 7, at(5)],
++    ["a start after the record", at(9), at(5)],
++  ])("reads when a wait began from a record with %s", (_name, since, began) => {
++    const steps = [step("status/a", record("Waiting for a review", 5, { since }))];
++    const [only] = workflowSituations(steps);
++    expect(only).toMatchObject({ since: at(5), began });
++    expect(workflowRunView(node(), only).since).toBe(began);
++  });
 +});
 +
 +describe("how a run reads", () => {
@@ -39981,15 +40010,20 @@ index 0000000000000000000000000000000000000000..e63530f34c9d41da93030c12783f1f6d
 +});
 diff --git a/apps/web/src/components/workflows/workflowStatus.logic.ts b/apps/web/src/components/workflows/workflowStatus.logic.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ef6d981ac9693765d706fa95ae6fe0f4e694980
+index 0000000000000000000000000000000000000000..326d66b8c832aa97223bacd79eeefb0c2bab7c2a
 --- /dev/null
 +++ b/apps/web/src/components/workflows/workflowStatus.logic.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,115 @@
 +import type { WorkflowStep } from "@t3tools/contracts/workflow";
 +import * as Option from "effect/Option";
 +import * as Schema from "effect/Schema";
 +
 +const Text = Schema.String.check(Schema.makeFilter((text: string) => text.trim() !== ""));
++
++const isTime = (value: unknown): value is string =>
++  typeof value === "string" &&
++  /^\d{4}-\d{2}-\d{2}T/.test(value) &&
++  !Number.isNaN(Date.parse(value));
 +
 +const StatusRecord = Schema.Struct({
 +  schema: Schema.Literal("t3wf/status"),
@@ -40014,11 +40048,9 @@ index 0000000000000000000000000000000000000000..8ef6d981ac9693765d706fa95ae6fe0f
 +      connector: Schema.optional(Text),
 +    }),
 +  ),
-+  at: Schema.String.check(
-+    Schema.makeFilter(
-+      (at: string) => /^\d{4}-\d{2}-\d{2}T/.test(at) && !Number.isNaN(Date.parse(at)),
-+    ),
-+  ),
++  at: Schema.String.check(Schema.makeFilter(isTime)),
++  /** When the wait began, if that was before `at`. Unchecked here, for the same reason as `icon`. */
++  since: Schema.optional(Schema.Unknown),
 +});
 +
 +const decodeStatus = Schema.decodeUnknownOption(StatusRecord);
@@ -40064,8 +40096,16 @@ index 0000000000000000000000000000000000000000..8ef6d981ac9693765d706fa95ae6fe0f
 +  readonly status: WorkflowStatus;
 +  /** When the run first said it; a record that changes only its facts keeps it. */
 +  readonly since: string;
++  /** When what it says began, which can be before the run did if it took over from another one. */
++  readonly began: string;
 +  readonly step: string;
 +}
++
++export const earlier = (left: string, right: string): string =>
++  Date.parse(right) < Date.parse(left) ? right : left;
++
++const beganAt = ({ since, at }: WorkflowStatus): string =>
++  isTime(since) ? earlier(at, since) : at;
 +
 +/**
 + * What a run has reported, in journal order, which is the order of `steps`. The last entry is its
@@ -40080,8 +40120,12 @@ index 0000000000000000000000000000000000000000..8ef6d981ac9693765d706fa95ae6fe0f
 +    if (status === null) continue;
 +    const last = situations.at(-1);
 +    if (last?.status.now === status.now && last.status.state === status.state) {
-+      situations[situations.length - 1] = { ...last, status };
-+    } else situations.push({ status, since: status.at, step: step.name });
++      situations[situations.length - 1] = {
++        ...last,
++        status,
++        began: earlier(last.began, beganAt(status)),
++      };
++    } else situations.push({ status, since: status.at, began: beganAt(status), step: step.name });
 +  }
 +  return situations;
 +}
