@@ -5,6 +5,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,6 +49,155 @@ def committed(project):
     return git(project, "rev-parse", "HEAD")
 
 
+DAY = 24 * 60 * 60
+REPLAY = "replay-[a-z0-9_]{8}"
+WORK = "work-[0-9a-f]{32}"
+# All that `replay` and `test` put into a copy. One with anything else in it is kept.
+RUN_FILE = re.compile(
+    r"(config|baseline|status|result|unit|browser)\.json"
+    r"|(dependencies|check|build|unit|browser|python|node)\.log|source|" + WORK
+)
+# What installs, checks and builds leave in a tree, as Git lists it.
+GENERATED = re.compile(
+    r"(.+/)?node_modules/|apps/[^/]+/dist/|apps/marketing/\.astro/|\.vite-hooks/_/"
+)
+STATUS = (
+    *("--no-optional-locks", "status", "--porcelain", "-z"),
+    *("--untracked-files=all", "--ignored=matching"),
+)
+UNFINISHED = (
+    "rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG",
+)
+
+
+def real_directory(path):
+    return os.path.lexists(path) and stat.S_ISDIR(path.lstat().st_mode)
+
+
+def source_trees(run):
+    """The source trees of a copy, or none unless they are real folders inside it and its only ones."""
+    trees = [run / "source", *(path for path in run.iterdir() if re.fullmatch(WORK, path.name))]
+    if not all(map(real_directory, (run, run / "source/.git", *trees))):
+        return []
+    listed = git(run / "source", "worktree", "list", "--porcelain", "-z").split("\0")
+    registered = {row.removeprefix("worktree ") for row in listed if row.startswith("worktree ")}
+    return trees if registered == set(map(str, trees)) else []
+
+
+def used_since(run, moment):
+    """Whether a file in the copy changed. Installed packages count by when they were installed."""
+    folders = [run]
+    while folders:
+        with os.scandir(folders.pop()) as entries:
+            for entry in entries:
+                folder = entry.is_dir(follow_symlinks=False)
+                packages = entry.name == "node_modules"
+                if folder and not packages:
+                    folders.append(entry.path)
+                elif entry.stat(follow_symlinks=False).st_mtime > moment:
+                    return True
+    return False
+
+
+def untouched(run, trees):
+    """Whether a replay is only what the tool made, so the same commit can make it again."""
+    baseline = read(run / "baseline.json")
+    # Asked in every tree, since a worktree can have refs of its own.
+    refs = dict(
+        reversed(line.split())
+        for tree in trees
+        for line in git(tree, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()
+    )
+    made = ("refs/frontend/candidates/", "refs/frontend/releases/")
+    own = {name: refs[name] for name in refs if not name.startswith(made)}
+    known = {refs[name] for name in refs if name.startswith("refs/frontend/candidates/")}
+    if own != {"refs/heads/" + baseline["branch"]: baseline["tip"]} or not all(
+        RUN_FILE.fullmatch(path.name) for path in run.iterdir()
+    ):
+        return False
+    for tree in trees:
+        state = Path(git(tree, "rev-parse", "--absolute-git-dir"))
+        rows = git(tree, *STATUS).split("\0")
+        if (
+            git(tree, "rev-parse", "HEAD") not in known | {baseline["tip"]}
+            or any(os.path.lexists(state / name) for name in UNFINISHED)
+            # Git hides changes in files it was told to assume unchanged or to skip.
+            or any(row[:2] != "H " for row in git(tree, "ls-files", "-v").splitlines())
+            or not all(row[:3] == "!! " and GENERATED.fullmatch(row[3:]) for row in rows if row)
+        ):
+            return False
+    return True
+
+
+def remove(path, parent):
+    # Renamed first, so the next run can finish an interrupted removal.
+    old = parent / ("old-" + uuid.uuid4().hex)
+    path.rename(old)
+    shutil.rmtree(old)
+
+
+def remove_replay(run, moment):
+    """Take the copy away from its path, then look again, so a late change brings it back."""
+    held = run.with_name("held-" + run.name)
+    run.rename(held)
+    if used_since(held, moment):
+        held.rename(run)
+    else:
+        remove(held, run.parent)
+
+
+def tidy_copy(run, moment):
+    if re.fullmatch("old-[0-9a-f]{32}", run.name) and real_directory(run):
+        shutil.rmtree(run)
+        return
+    if re.fullmatch("held-" + REPLAY, run.name) and real_directory(run):
+        home = run.with_name(run.name.removeprefix("held-"))
+        require(not os.path.lexists(home), f"{home.name} exists too")
+        run = run.rename(home)
+    replayed = re.fullmatch(REPLAY, run.name)
+    if not (replayed or re.fullmatch("[0-9a-f]{64}", run.name)):
+        return
+    trees = source_trees(run)
+    if not trees or used_since(run, moment):
+        return
+    if replayed and untouched(run, trees):
+        remove_replay(run, moment)
+        return
+    for tree in trees:
+        if (
+            real_directory(tree / "node_modules")
+            and git(tree, *STATUS, "--", "node_modules") == "!! node_modules/\0"
+        ):
+            remove(tree / "node_modules", run.parent)
+
+
+def tidy(project):
+    """Free the space of this checkout's copies that have not been used for a day.
+
+    A replay that is only what the tool made goes. Any other replay and earlier editing checkouts
+    only lose their installed packages, which `vp i` restores. The current editing checkout and
+    the logs of `test` stay. Whatever goes wrong is reported and never stops the command.
+    """
+    problems = (OSError, ValueError, LookupError, TypeError, AttributeError, subprocess.SubprocessError)
+    current = workspace(project)
+    moment = time.time() - DAY
+    if not os.path.lexists(current.parent):
+        return
+    try:
+        # A link here could lead to the copies of another checkout.
+        require(all(map(real_directory, current.parents[:2])), f"{current.parent} is not a folder")
+        runs = sorted(current.parent.resolve().iterdir())
+    except (OSError, ValueError) as error:
+        print(f"Could not tidy: {error}", file=sys.stderr)
+        return
+    for run in runs:
+        if run.name != current.name:
+            try:
+                tidy_copy(run, moment)
+            except problems as error:
+                print(f"Could not tidy {run}: {error}", file=sys.stderr)
+
+
 def replay(project, version, parents=None):
     commit = committed(project)
     target = (
@@ -58,6 +209,7 @@ def replay(project, version, parents=None):
         target = ci.latest_stable() if local else ci.pr_target()
     parent = workspace(project).parent
     parent.mkdir(parents=True, exist_ok=True)
+    tidy(project)
     run = Path(tempfile.mkdtemp(prefix="replay-", dir=parent))
     app = installation(run)
     app.local_parents = parents
@@ -180,6 +332,7 @@ def editing_checkout(project, version, parents=None):
     if version is not None and ci.stable_version(version) != target:
         return replay(project, version, parents)
     require(app.snapshot()["tip"] == baseline["tip"], "Capture and commit source edits first")
+    tidy(project)
     run = Path(tempfile.mkdtemp(prefix="test-", dir=app.root.parent))
     tree = git(app.repo, "rev-parse", "HEAD^{tree}")
     print(f"v{target} tree {tree}", file=sys.stderr)
