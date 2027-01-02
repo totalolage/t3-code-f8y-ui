@@ -135219,7 +135219,7 @@ index b17d1af02411d8e8053de7ebcbefe642749f0654..3af15dc8cd3adf7833d281c8291cbd00
        }
        void navigate({
 diff --git a/apps/web/src/terminal/ghostty/surface.test.ts b/apps/web/src/terminal/ghostty/surface.test.ts
-index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..16c18269f12f49890a83f9cbf1a0ae7fc88c2a70 100644
+index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..33ec2152542cfcd41dbeca9c7b55965b1169f57a 100644
 --- a/apps/web/src/terminal/ghostty/surface.test.ts
 +++ b/apps/web/src/terminal/ghostty/surface.test.ts
 @@ -563,6 +563,77 @@ describe("GhosttyTerminalSurface visibility", () => {
@@ -135300,6 +135300,46 @@ index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..16c18269f12f49890a83f9cbf1a0ae7f
    it("reports Kitty releases only for presses encoded by this surface", async () => {
      const harness = createHarness();
      const surface = await harness.create({ beforeKey: () => true });
+@@ -760,6 +831,39 @@ describe("GhosttyTerminalSurface visibility", () => {
+     expect(harness.onData.mock.calls).toEqual([[press.sent], ["fresh"]]);
+   });
+ 
++  it.each([
++    { name: "Alt+C", key: "c", code: "KeyC", sent: "\x03" },
++    { name: "Alt+D", key: "d", code: "KeyD", sent: "\x04" },
++  ])(
++    "does not send a pending paste into the next prompt after $name on Linux desktop",
++    async (press) => {
++      let finishRead!: (text: string) => void;
++      const pendingRead = new Promise<string>((resolve) => {
++        finishRead = resolve;
++      });
++      const readText = vi.fn(() => pendingRead);
++      vi.stubGlobal("navigator", {
++        platform: "Linux x86_64",
++        clipboard: { readText },
++        permissions: { query: async () => ({ state: "granted" }) },
++      });
++      const harness = createHarness();
++      Object.assign(window, { desktopBridge: {} });
++      Object.assign(document, { documentElement: { dataset: {} } });
++      const surface = await harness.create({ beforeKey: () => true });
++
++      key(surface, "v", "KeyV", { ctrlKey: true });
++      await vi.advanceTimersByTimeAsync(0);
++      expect(readText).toHaveBeenCalledOnce();
++      key(surface, press.key, press.code, { altKey: true });
++      expect(harness.onData.mock.calls).toEqual([[press.sent]]);
++
++      finishRead("stale");
++      await pendingRead;
++      expect(harness.onData.mock.calls).toEqual([[press.sent]]);
++    },
++  );
++
+   it.each(["hidden", "blurred"])(
+     "drops an unfinished paste shortcut when the terminal is %s",
+     async (leave) => {
 diff --git a/apps/web/src/themeCss.ts b/apps/web/src/themeCss.ts
 index 3fc3cd48bb965389e2d1acb0fbbf8d93abffdcab..dd69beabbfbdeb44b1c66bf6aee8758bb9e2e310 100644
 --- a/apps/web/src/themeCss.ts
@@ -136971,7 +137011,7 @@ index c06d0998c1aca49dfa19daadac5a03595e93da5b..df97e669a46a4564381fa2a55a3907cf
        ...LOCAL_FILE_LINK_SCHEMES,
      ],
 diff --git a/packages/terminal-ghostty/src/surface.ts b/packages/terminal-ghostty/src/surface.ts
-index aed5bf09885544754e7e2d896b96c0993cca346d..5ea46484ee9794c92b89bfb22c1b00258dd06c7d 100644
+index aed5bf09885544754e7e2d896b96c0993cca346d..3bcabeb6b7e82a52d15b928ebaefe6ba76689aec 100644
 --- a/packages/terminal-ghostty/src/surface.ts
 +++ b/packages/terminal-ghostty/src/surface.ts
 @@ -381,6 +381,30 @@ export function terminalLinkAtPositionWithRange(
@@ -137025,7 +137065,7 @@ index aed5bf09885544754e7e2d896b96c0993cca346d..5ea46484ee9794c92b89bfb22c1b0025
      this.canvas = canvas;
      this.input = input;
      this.scrollbar = scrollbar;
-@@ -1408,6 +1438,16 @@ export class GhosttyTerminalSurface {
+@@ -1408,6 +1438,17 @@ export class GhosttyTerminalSurface {
      if (isTerminalCompositionKey(event, this.composing)) {
        return;
      }
@@ -137035,6 +137075,7 @@ index aed5bf09885544754e7e2d896b96c0993cca346d..5ea46484ee9794c92b89bfb22c1b0025
 +        event.preventDefault();
 +        event.stopPropagation();
 +        this.clearPrimedCopy();
++        if (byte === "\x03" || byte === "\x04") this.cancelPendingPaste();
 +        this.options.onData(byte);
 +        return;
 +      }
@@ -137042,7 +137083,7 @@ index aed5bf09885544754e7e2d896b96c0993cca346d..5ea46484ee9794c92b89bfb22c1b0025
      const mac = isMacPlatform(navigator.platform);
      const primaryModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
      const selectAllShortcut =
-@@ -1487,12 +1527,15 @@ export class GhosttyTerminalSurface {
+@@ -1487,12 +1528,15 @@ export class GhosttyTerminalSurface {
        primaryModifier &&
        !event.altKey &&
        (mac ? !event.shiftKey : event.shiftKey || event.key.toLowerCase() === "insert");
