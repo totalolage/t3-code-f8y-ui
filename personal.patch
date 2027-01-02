@@ -1065,10 +1065,10 @@ index 0000000000000000000000000000000000000000..3d83a683746fd577eefa4adbe6e73aa7
 +export { CAT_CANVAS, drawSheet as drawCat } from "./live/stage/catPicture";
 diff --git a/apps/web/src/cat/catBody.test.ts b/apps/web/src/cat/catBody.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e9454bbaa4a6c1cdb3a51c615360e09cf092bc0
+index 0000000000000000000000000000000000000000..308fe9bc9496bfdc938f041dae4365104027f3b1
 --- /dev/null
 +++ b/apps/web/src/cat/catBody.test.ts
-@@ -0,0 +1,1656 @@
+@@ -0,0 +1,1676 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import type { CatBeats, CatGoOptions } from "./catBody";
@@ -1809,6 +1809,26 @@ index 0000000000000000000000000000000000000000..5e9454bbaa4a6c1cdb3a51c615360e09
 +          });
 +          expect(way.at(-1)).toBe(0);
 +        }
++    });
++
++    it("keeps the paw up, or lifts it on from where it is, when he is to scratch again", () => {
++      const height = (base: string) => {
++        const [, rising, index] = /^scratch(up)?_(\d)$/.exec(base) ?? [];
++        return index === undefined ? 0 : rising ? Number(index) + 1 : 7;
++      };
++      for (let at = 40; at < 1400; at += 70) {
++        const { body, live, shots } = setUp({ pose: "sit" });
++        body.play(body.groom("scratch", 5000, 0));
++        live(at);
++        body.play(body.groom("scratch", 1500, 0));
++        live(1000);
++        const way = shots.map(({ base }) => height(base));
++        way.slice(1).forEach((now, index) => {
++          expect(now).toBeGreaterThanOrEqual(way[index]!);
++          expect(now - way[index]!).toBeLessThanOrEqual(1);
++        });
++        expect(way.at(-1)).toBe(7);
++      }
 +    });
 +
 +    it("washes lying down where he cannot sit up", () => {
@@ -2727,10 +2747,10 @@ index 0000000000000000000000000000000000000000..5e9454bbaa4a6c1cdb3a51c615360e09
 +}
 diff --git a/apps/web/src/cat/catBody.ts b/apps/web/src/cat/catBody.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..96a97f837de0014d5c9f8b69e833d69346d71ce9
+index 0000000000000000000000000000000000000000..5ee102c98bd9e6f1bb8e9f070253de114d4c60c6
 --- /dev/null
 +++ b/apps/web/src/cat/catBody.ts
-@@ -0,0 +1,3403 @@
+@@ -0,0 +1,3410 @@
 +import { firstBelow, moved, seenAt } from "./catArena";
 +import {
 +  anchorOf,
@@ -3784,13 +3804,20 @@ index 0000000000000000000000000000000000000000..96a97f837de0014d5c9f8b69e833d693
 +    if (!next.startsWith("scratch")) yield* this.pawDown();
 +  }
 +
++  /** How many steps his hind paw is up: none on the floor, one more than `PAW_RISES` at his ear. */
++  private get pawHeight(): number {
++    const [, rising, index] = /^scratch(up)?_(\d)$/.exec(this.base) ?? [];
++    if (index === undefined) return 0;
++    return rising ? Number(index) + 1 : PAW_RISES + 1;
++  }
++
 +  /** Puts his hind paw down from wherever it is on the way to his ear; startled, in half the frames. */
 +  private *pawDown(): CatBeats {
-+    const [, rising, index] = /^scratch(up)?_(\d)$/.exec(this.base) ?? [];
-+    if (index === undefined) return;
++    const height = this.pawHeight;
++    if (height === 0) return;
 +    // An interruption may come long after the last tick, and every step of the way must still be seen.
 +    this.dueAt = this.now;
-+    const way = frames("scratchup", rising ? Number(index) : PAW_RISES).toReversed();
++    const way = frames("scratchup", Math.min(height - 1, PAW_RISES)).toReversed();
 +    for (const base of this.rash ? way.filter((_, at) => at % 2 === 1) : way)
 +      yield* this.raw(base, this.rash ? 40 : 80);
 +  }
@@ -4096,7 +4123,7 @@ index 0000000000000000000000000000000000000000..96a97f837de0014d5c9f8b69e833d693
 +    }
 +    if (part === "scratch") {
 +      this.dueAt = this.now;
-+      yield* this.run(frames("scratchup", PAW_RISES), 80);
++      yield* this.run(frames("scratchup", PAW_RISES).slice(this.pawHeight), 80);
 +      while (this.now < until) {
 +        // About 13 strokes at 5.6 a second, then the paw hangs at his ear.
 +        const burst = this.count(8, 11);
@@ -4106,7 +4133,7 @@ index 0000000000000000000000000000000000000000..96a97f837de0014d5c9f8b69e833d693
 +      }
 +    } else {
 +      const [name, beat] = loops[part];
-+      if (part === "flank") yield* this.show("flankup_0", 150);
++      if (part === "flank" && !this.base.startsWith("flank")) yield* this.show("flankup_0", 150);
 +      while (this.now < until) yield* this.run(frames(name, 4), beat);
 +      if (part === "flank" && pauseMs > 0) return yield* this.show("flankup_0", pauseMs);
 +    }
@@ -6456,10 +6483,10 @@ index 0000000000000000000000000000000000000000..4696379dc7957d99c5418fc8412383d2
 +}
 diff --git a/apps/web/src/cat/catBrain.test.ts b/apps/web/src/cat/catBrain.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..60b761fd8a66dc31cdcad759b5e9248352482c89
+index 0000000000000000000000000000000000000000..0f9cb11c702c1d9bc0e6e10efbb1ac6167932248
 --- /dev/null
 +++ b/apps/web/src/cat/catBrain.test.ts
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,852 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import { look } from "./catArena";
@@ -6708,6 +6735,20 @@ index 0000000000000000000000000000000000000000..60b761fd8a66dc31cdcad759b5e92483
 +      }
 +    },
 +  );
++
++  it("never drops his paw in the middle of a long scratch", () => {
++    const { brain, live } = onCard();
++    brain.ask("wake");
++    live(5000);
++    brain.ask("scratch");
++    expect(live(MINUTE, () => brain.frame.startsWith("scratch_"))).toBe(true);
++    const seen = new Set<string>();
++    for (let time = 0; time < 9000; time += 600) {
++      brain.ask("scratch");
++      live(600, () => void seen.add(act(brain.frame)));
++    }
++    expect([...seen]).toEqual(["scratch"]);
++  });
 +
 +  describe("when the page moves", () => {
 +    it("rides along asleep", () => {
