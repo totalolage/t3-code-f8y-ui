@@ -102358,7 +102358,7 @@ index fb4f46d842f75ab0a1d30453c9498b74ee617ae0..da5fea78057984d31e4416590a678c19
      if (threadLink) {
        const written = hastPlainTextDeep(node);
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index c2dc3f3c383f5b756708fc1df458dbbf924a33a1..84c7916697ae298cc4cb2b5558a7c5a1cc58c3bc 100644
+index c2dc3f3c383f5b756708fc1df458dbbf924a33a1..3a3a79bc69fdc7f90f9e574dcc56a291928a2a38 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -8,6 +8,7 @@ import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -102386,7 +102386,7 @@ index c2dc3f3c383f5b756708fc1df458dbbf924a33a1..84c7916697ae298cc4cb2b5558a7c5a1
    // The end of the timeline holds the thread's present and next turns: what it is doing now,
    // its lifecycle status, guest messages awaiting you, then your queued messages.
    const timelineFooter =
-@@ -4324,6 +4328,15 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4324,9 +4328,19 @@ export default function ChatView(props: ChatViewProps) {
                    canOperateThread={canOperateThread}
                    threadDetailRef={routeThreadDetailRef}
                    entriesInput={timelineEntriesInput}
@@ -102402,7 +102402,11 @@ index c2dc3f3c383f5b756708fc1df458dbbf924a33a1..84c7916697ae298cc4cb2b5558a7c5a1
                    draftEntries={isServerThread ? null : draftTimelineEntries}
                    activeThreadKey={activeThreadKey}
                    syncing={threadSyncPhase !== null}
-@@ -4374,7 +4387,16 @@ export default function ChatView(props: ChatViewProps) {
++                  catchingUp={threadSyncPhase === "syncing"}
+                   detailLoading={threadDetailLoading}
+                   citationRequest={citationRequest}
+                   citationHistory={citationHistory}
+@@ -4374,7 +4388,16 @@ export default function ChatView(props: ChatViewProps) {
                      : {})}
                    {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
                    isPreparingWorktree={isPreparingWorktree}
@@ -102420,7 +102424,7 @@ index c2dc3f3c383f5b756708fc1df458dbbf924a33a1..84c7916697ae298cc4cb2b5558a7c5a1
                    footerStatus={
                      shownThreadSyncPhase === null ? null : (
                        <ThreadSyncStatus phase={shownThreadSyncPhase} loadError={threadLoadError} />
-@@ -4499,6 +4521,14 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4499,6 +4522,14 @@ export default function ChatView(props: ChatViewProps) {
                        threadRef={activeThreadRef}
                        onOpenThread={onOpenRelatedThreadStable}
                      />
@@ -105668,7 +105672,7 @@ index cd148954a782128c8ffbd52d71cedef0a0a4299e..3637aa58819ed7161e463782ebaf807d
        const bw = b as typeof a;
        return (
 diff --git a/apps/web/src/components/chat/MessagesTimeline.tsx b/apps/web/src/components/chat/MessagesTimeline.tsx
-index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b0da1249e 100644
+index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..1d3197bece18a332d5bc3f34822d4d78c229fa6c 100644
 --- a/apps/web/src/components/chat/MessagesTimeline.tsx
 +++ b/apps/web/src/components/chat/MessagesTimeline.tsx
 @@ -69,6 +69,7 @@ import {
@@ -105705,7 +105709,16 @@ index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b
    pendingApprovals?: ReadonlyArray<PendingApproval>;
    heldApprovalRequestIds?: ReadonlySet<string> | undefined;
    respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
-@@ -311,6 +317,8 @@ interface MessagesTimelineProps {
+@@ -289,6 +295,8 @@ interface MessagesTimelineProps {
+   isWorking: boolean;
+   /** The thread is catching up from a cached copy, whose working state may be stale. */
+   syncing?: boolean;
++  /** Newer messages are on their way: a cached copy without any may not be empty. */
++  catchingUp?: boolean;
+   runlessWorkActive?: boolean;
+   activeTurnStartedAt?: string | null;
+   /** Replaces "Thinking" while the active run's provider has not started a turn. */
+@@ -311,6 +319,8 @@ interface MessagesTimelineProps {
  
    listRef: React.RefObject<LegendListRef | null>;
    timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -105714,7 +105727,7 @@ index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b
    latestRun: TimelineLatestRun | null;
    /** The run the screen reader announcer follows; see announcedRun. */
    announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
-@@ -421,6 +429,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
+@@ -421,6 +431,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
  }
  
  const ConversationTimeline = memo(function ConversationTimeline({
@@ -105722,7 +105735,15 @@ index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b
    pendingApprovals = EMPTY_PENDING_APPROVALS,
    heldApprovalRequestIds,
    respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
-@@ -452,6 +461,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -434,6 +445,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   onReplyToResponse,
+   isWorking,
+   syncing = false,
++  catchingUp = false,
+   runlessWorkActive = false,
+   activeTurnStartedAt = null,
+   providerStartingLabel = null,
+@@ -452,6 +464,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
    awaitingRequestId = null,
    listRef,
    timelineEntries,
@@ -105730,16 +105751,40 @@ index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b
    findOpen = false,
    findExpanded = false,
    findQuery = "",
-@@ -771,6 +781,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -756,6 +769,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   const pendingApprovalRequestIds = new Set(
+     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
+   );
++  // Known to have no messages once it has caught up, which a later reconnect does not undo.
++  const [caughtUpOn, setCaughtUpOn] = useState<string | null>(null);
++  if (!hideEmptyPlaceholder && !catchingUp && caughtUpOn !== listIdentityKey) {
++    setCaughtUpOn(listIdentityKey);
++  }
++  const loadingMessages = hideEmptyPlaceholder || (catchingUp && caughtUpOn !== listIdentityKey);
++  const hidesPlaceholder = hideEmptyPlaceholder || (loadingMessages && workflowReports.length > 0);
+   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
+     timelineEntries,
+     pendingApprovalRequestIds,
+@@ -771,6 +791,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
      turnDiffSummaries,
      supportsConversationRollback,
      threadStartCheckpointAvailable,
 +    workflowReports,
 +    hasMoreHistory: historyControls?.hasMoreHistory ?? false,
++    loading: loadingMessages,
      historyGaps: historyControls?.gaps?.length ? historyControls.gaps : undefined,
      availableRevertTurnCounts,
      worktreeSetup,
-@@ -1852,6 +1864,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
+@@ -879,7 +902,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+   );
+   // A fresh LegendList hides its rows until it measures them. Keep the measured
+   // viewport across a cold switch, with no rows from the previous thread.
+-  const loading = empty && syncing && hideEmptyPlaceholder;
++  const loading = empty && syncing && hidesPlaceholder;
+   const showsEmptyState = empty && !(loading && listOpening.mounted);
+   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
+   if (nextOpening !== listOpening) setListOpening(nextOpening);
+@@ -1852,14 +1875,32 @@ const ConversationTimeline = memo(function ConversationTimeline({
      </TimelineListFooter>
    );
  
@@ -105764,7 +105809,26 @@ index 8d2ee4c0899d013ae45ede4f886073b02813e5f3..f5cb28ebdf47a786bbdf26d223df582b
    if (showsEmptyState) {
      return (
        <>
-@@ -2224,10 +2254,22 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
+         {activityAnnouncer}
+         <div
+           className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+-          data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+-          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
++          data-timeline-loading={hidesPlaceholder ? "true" : undefined}
++          style={{ paddingBottom: hidesPlaceholder ? undefined : emptyPlaceholderInset }}
+         >
+           {footerStatus === null ? null : (
+             <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+@@ -1867,7 +1908,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
+               {footerStatus}
+             </div>
+           )}
+-          {hideEmptyPlaceholder ? null : (
++          {hidesPlaceholder ? null : (
+             <Empty size="compact">
+               <EmptyMedia variant="icon">
+                 <MessageSquareIcon />
+@@ -2224,10 +2265,22 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
        {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
        {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
        {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
@@ -111537,7 +111601,7 @@ index 0000000000000000000000000000000000000000..c84212d1e7f9de597ca192bf361801c7
 +  return { owner, workflows: byUrgency(workflows), monitors };
 +}
 diff --git a/apps/web/src/components/chat/useTimelineRows.ts b/apps/web/src/components/chat/useTimelineRows.ts
-index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b56264d27 100644
+index 85058a930220f7215f56e52cac94af8b7c5b3513..010a1904a6dc8e61e9cc918562eb43714d380633 100644
 --- a/apps/web/src/components/chat/useTimelineRows.ts
 +++ b/apps/web/src/components/chat/useTimelineRows.ts
 @@ -10,6 +10,8 @@ import {
@@ -111549,7 +111613,7 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
  import { type HandoffTimelineRun } from "./V2LifecycleRow";
  
  const EMPTY_TIMELINE_RUNS: ReadonlyArray<HandoffTimelineRun> = [];
-@@ -82,13 +84,21 @@ function createRowsProjector() {
+@@ -82,13 +84,23 @@ function createRowsProjector() {
   */
  export function useIncrementalTimelineRows(
    identity: string,
@@ -111557,10 +111621,12 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
 +  {
 +    workflowReports,
 +    hasMoreHistory,
++    loading,
 +    ...input
 +  }: MessagesTimelineRowsInput & {
 +    workflowReports: readonly WorkflowReport[];
 +    hasMoreHistory: boolean;
++    loading: boolean;
 +  },
  ): MessagesTimelineRow[] {
    // Keyed on the locale: without a GTProvider, useMessages() returns a new function every render.
@@ -111569,7 +111635,7 @@ index 85058a930220f7215f56e52cac94af8b7c5b3513..310025b3a96f977c33f729d97a28483b
    const [project] = useState(createRowsProjector);
 -  return project(identity, locale, { ...input, locale }, resolve);
 +  const rows = project(identity, locale, { ...input, locale }, resolve);
-+  return withReportRows(rows, workflowReports, hasMoreHistory);
++  return withReportRows(rows, workflowReports, hasMoreHistory, loading);
  }
  
  function createStableRowsProjector() {
@@ -115911,10 +115977,10 @@ index 0000000000000000000000000000000000000000..a69fe09a74e9ba131f8988a0601fd5b9
 +}
 diff --git a/apps/web/src/components/workflows/ThreadReports.browser.test.tsx b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..79dd7773605161937766476a3032fc45bc77e52e
+index 0000000000000000000000000000000000000000..6f32b96f2c2e5deeac3ccee21b0d4d4d65df5c88
 --- /dev/null
 +++ b/apps/web/src/components/workflows/ThreadReports.browser.test.tsx
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,293 @@
 +import "../../index.css";
 +import { RegistryContext } from "@effect/atom-react";
 +import type { LegendListRef } from "@legendapp/list/react";
@@ -115977,7 +116043,25 @@ index 0000000000000000000000000000000000000000..79dd7773605161937766476a3032fc45
 +  },
 +});
 +
-+function Timeline({ reports }: { reports: readonly WorkflowReport[] }) {
++const conversation = [
++  entry("First question", "user", 10),
++  entry("First answer", "assistant", 11),
++  entry("Second question", "user", 30),
++];
++
++function Timeline({
++  reports,
++  entries = conversation,
++  loading = false,
++  catchingUp = false,
++  failed = false,
++}: {
++  reports: readonly WorkflowReport[];
++  entries?: typeof conversation;
++  loading?: boolean;
++  catchingUp?: boolean;
++  failed?: boolean;
++}) {
 +  return (
 +    <div style={{ height: 900, width: 800, display: "flex", flexDirection: "column" }}>
 +      <MessagesTimeline
@@ -116005,11 +116089,10 @@ index 0000000000000000000000000000000000000000..79dd7773605161937766476a3032fc45
 +        emptyPlaceholderInset={0}
 +        liveFollowEnabled
 +        onIsAtEndChange={() => {}}
-+        timelineEntries={[
-+          entry("First question", "user", 10),
-+          entry("First answer", "assistant", 11),
-+          entry("Second question", "user", 30),
-+        ]}
++        hideEmptyPlaceholder={loading}
++        syncing={loading || catchingUp || failed}
++        catchingUp={catchingUp}
++        timelineEntries={entries}
 +        workflowReports={reports}
 +      />
 +    </div>
@@ -116040,6 +116123,72 @@ index 0000000000000000000000000000000000000000..79dd7773605161937766476a3032fc45
 +  await expect.element(screen.getByText("Review requested")).toBeVisible();
 +  await screen.getByRole("button", { name: "Hide earlier updates" }).click();
 +  await expect.element(screen.getByText("Review requested")).not.toBeInTheDocument();
++});
++
++it("shows the reports of a thread without messages instead of the empty view", async () => {
++  const url = "https://github.com/acme/app/pull/12";
++  const reports = [
++    note(
++      "your-turn/draft/1",
++      20,
++      false,
++      `Your turn: mark it ready\n\nThe checks passed.\n\n${url}`,
++    ),
++  ].map((step) => reportForStep(environmentId, run("one", "workflow-ticket:DEMO-1"), step)!);
++  const none: typeof conversation = [];
++  await using screen = await render(<Timeline reports={[]} entries={none} />);
++  const empty = screen.getByText("No messages yet", { exact: false });
++  await expect.element(empty).toBeVisible();
++
++  await screen.rerender(<Timeline reports={reports} entries={none} loading />);
++  await expect.element(empty).not.toBeInTheDocument();
++  expect(screen.container.textContent).not.toContain("The checks passed.");
++
++  await screen.rerender(<Timeline reports={reports} entries={none} />);
++  await expect.element(screen.getByText("The checks passed.")).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: "Review #12" })).toBeVisible();
++  await expect.element(empty).not.toBeInTheDocument();
++});
++
++it("holds the reports of a cached empty thread until it has caught up", async () => {
++  const reports = [
++    reportForStep(
++      environmentId,
++      run("one"),
++      note("decide", 40, true, "Pick a name\n\nBoth free."),
++    )!,
++  ];
++  const none: typeof conversation = [];
++  await using screen = await render(<Timeline reports={reports} entries={none} catchingUp />);
++  const card = screen.getByText("Both free.");
++  const empty = screen.getByText("No messages yet", { exact: false });
++  await expect.element(card).not.toBeInTheDocument();
++  await expect.element(empty).not.toBeInTheDocument();
++
++  await screen.rerender(<Timeline reports={reports} />);
++  await expect.element(card).toBeVisible();
++  const text = screen.container.textContent ?? "";
++  expect(text.indexOf("Second question")).toBeLessThan(text.indexOf("Both free."));
++
++  await screen.rerender(<Timeline reports={reports} entries={none} />);
++  await expect.element(card).toBeVisible();
++  await screen.rerender(<Timeline reports={reports} entries={none} catchingUp />);
++  await expect.element(card).toBeVisible();
++});
++
++it("shows the reports of a cached empty thread when catching up fails", async () => {
++  const reports = [
++    reportForStep(
++      environmentId,
++      run("one"),
++      note("decide", 40, true, "Pick a name\n\nBoth free."),
++    )!,
++  ];
++  const none: typeof conversation = [];
++  await using screen = await render(<Timeline reports={reports} entries={none} catchingUp />);
++  await expect.element(screen.getByText("Both free.")).not.toBeInTheDocument();
++  await screen.rerender(<Timeline reports={reports} entries={none} failed />);
++  await expect.element(screen.getByText("Both free.")).toBeVisible();
 +});
 +
 +it("finds a thread's reports in live runs and in older runs about it and its links", async () => {
@@ -123782,10 +123931,10 @@ index 0000000000000000000000000000000000000000..a6626c26f2184be3f5b8d320b057ff95
 +}
 diff --git a/apps/web/src/components/workflows/threadReports.test.ts b/apps/web/src/components/workflows/threadReports.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..561595d843c89ffee0c6cc7cc10da7270fbb2efd
+index 0000000000000000000000000000000000000000..6d65b98bf71713f308ab976e044a21849605129d
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.test.ts
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,209 @@
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import { type WorkflowRun, type WorkflowStep } from "@t3tools/contracts/workflow";
 +import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
@@ -123975,7 +124124,14 @@ index 0000000000000000000000000000000000000000..561595d843c89ffee0c6cc7cc10da727
 +      ["new"],
 +    ]);
 +    expect(withReportRows(rows, [reports[0]!], true)).toBe(rows);
-+    expect(withReportRows([], reports, false)).toEqual([]);
++  });
++
++  it("shows the reports of a thread without messages once it is known to have none", () => {
++    const reports = [report("old", minute(5)), report("new", minute(45), true)];
++    expect(shown(withReportRows([], reports, false))).toEqual([["old"], ["new"]]);
++    expect(withReportRows([], reports, false, true)).toEqual([]);
++    expect(withReportRows([], reports, true)).toEqual([]);
++    expect(shown(withReportRows(rows, reports, false, true)).at(-1)).toEqual(["new"]);
 +  });
 +
 +  it("keeps a row's identity when a report joins it, and sees a changed report", () => {
@@ -123990,10 +124146,10 @@ index 0000000000000000000000000000000000000000..561595d843c89ffee0c6cc7cc10da727
 +});
 diff --git a/apps/web/src/components/workflows/threadReports.ts b/apps/web/src/components/workflows/threadReports.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..28fde9e7e9e6c2fceb44996915eedda7c3f69307
+index 0000000000000000000000000000000000000000..588dce01008cd91b5d569eb820e3bace0ac01f43
 --- /dev/null
 +++ b/apps/web/src/components/workflows/threadReports.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,133 @@
 +import type { MessagesTimelineRow } from "../chat/MessagesTimeline.logic";
 +import { workflowReportKey, type WorkflowReport } from "./workflowReports.discovery";
 +
@@ -124077,13 +124233,15 @@ index 0000000000000000000000000000000000000000..28fde9e7e9e6c2fceb44996915eedda7
 + * The timeline with the reports of the workflows this thread owns. A turn is folded, regrouped and
 + * streamed as a whole, so a report never splits one: it shows before the next turn sent after it.
 + * With older messages still to load, the reports from before the loaded ones wait for them.
++ * A thread can hold reports and no messages. One whose messages still load shows neither.
 + */
 +export function withReportRows(
 +  rows: MessagesTimelineRow[],
 +  reports: readonly WorkflowReport[],
 +  hasMoreHistory: boolean,
++  loading = false,
 +): MessagesTimelineRow[] {
-+  if (rows.length === 0 || reports.length === 0) return rows;
++  if (reports.length === 0 || (loading && rows.length === 0)) return rows;
 +  const loadedFrom = hasMoreHistory
 +    ? time(rows.find((row) => !Number.isNaN(time(row.createdAt)))?.createdAt)
 +    : Number.NEGATIVE_INFINITY;
