@@ -135219,22 +135219,25 @@ index b17d1af02411d8e8053de7ebcbefe642749f0654..3af15dc8cd3adf7833d281c8291cbd00
        }
        void navigate({
 diff --git a/apps/web/src/terminal/ghostty/surface.test.ts b/apps/web/src/terminal/ghostty/surface.test.ts
-index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..6d829456b3045e208a8bc77bff24f36c7f89f3d1 100644
+index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..16c18269f12f49890a83f9cbf1a0ae7fc88c2a70 100644
 --- a/apps/web/src/terminal/ghostty/surface.test.ts
 +++ b/apps/web/src/terminal/ghostty/surface.test.ts
-@@ -563,6 +563,72 @@ describe("GhosttyTerminalSurface visibility", () => {
+@@ -563,6 +563,77 @@ describe("GhosttyTerminalSurface visibility", () => {
      expect(harness.onData).not.toHaveBeenCalled();
    });
  
 +  it.each([
-+    ["Linux x86_64", true, true, true],
-+    ["MacIntel", true, true, false],
-+    ["Win32", true, true, false],
-+    ["Linux x86_64", false, true, false],
-+    ["Linux x86_64", true, false, false],
++    ["Linux x86_64", true, undefined, true],
++    ["Linux x86_64", true, "true", true],
++    ["MacIntel", true, undefined, false],
++    ["MacIntel", true, "true", false],
++    ["Win32", true, undefined, false],
++    ["Linux x86_64", false, undefined, false],
++    ["Linux x86_64", false, "true", false],
++    ["Linux x86_64", true, "false", false],
 +  ] as const)(
-+    "gates terminal controls on %s desktop=%s enabled=%s",
-+    async (platform, desktop, enabled, active) => {
++    "gates terminal controls on %s desktop=%s setting=%s",
++    async (platform, desktop, setting, active) => {
 +      const readText = vi.fn(async () => "pasted");
 +      vi.stubGlobal("navigator", {
 +        platform,
@@ -135244,7 +135247,9 @@ index 1f0191ac7b94a3a358afc81798ad57d3c239ddfd..6d829456b3045e208a8bc77bff24f36c
 +      const harness = createHarness();
 +      if (desktop) Object.assign(window, { desktopBridge: {} });
 +      Object.assign(document, {
-+        documentElement: { dataset: { terminalAltControls: String(enabled) } },
++        documentElement: {
++          dataset: setting === undefined ? {} : { terminalAltControls: setting },
++        },
 +      });
 +      const surface = await harness.create({ beforeKey: () => true });
 +      key(surface, "c", "KeyC", { ctrlKey: true });
@@ -136966,7 +136971,7 @@ index c06d0998c1aca49dfa19daadac5a03595e93da5b..df97e669a46a4564381fa2a55a3907cf
        ...LOCAL_FILE_LINK_SCHEMES,
      ],
 diff --git a/packages/terminal-ghostty/src/surface.ts b/packages/terminal-ghostty/src/surface.ts
-index aed5bf09885544754e7e2d896b96c0993cca346d..e41ddf50f87170816b1bcac678b6892d5c95f0a1 100644
+index aed5bf09885544754e7e2d896b96c0993cca346d..5ea46484ee9794c92b89bfb22c1b00258dd06c7d 100644
 --- a/packages/terminal-ghostty/src/surface.ts
 +++ b/packages/terminal-ghostty/src/surface.ts
 @@ -381,6 +381,30 @@ export function terminalLinkAtPositionWithRange(
@@ -137016,7 +137021,7 @@ index aed5bf09885544754e7e2d896b96c0993cca346d..e41ddf50f87170816b1bcac678b6892d
 +      /^Linux\b/.test(this.view.navigator.platform) &&
 +      "desktopBridge" in this.view &&
 +      Boolean((this.view as { desktopBridge?: unknown }).desktopBridge) &&
-+      mount.ownerDocument.documentElement.dataset.terminalAltControls === "true";
++      mount.ownerDocument.documentElement?.dataset?.terminalAltControls !== "false";
      this.canvas = canvas;
      this.input = input;
      this.scrollbar = scrollbar;
